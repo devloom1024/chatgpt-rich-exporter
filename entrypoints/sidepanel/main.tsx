@@ -3,9 +3,10 @@ import { createRoot } from "react-dom/client";
 import { downloadExportAsync } from "../../src/core/export";
 import type { ExportFormat, Message, MessagesErrorResponse, MessagesResponse, ExportResult } from "../../src/core/contracts";
 import { orderedSelectedIds, reconcileSnapshot } from "../../src/core/panel";
+import { identifyPage } from "../../src/core/page";
 
 declare const chrome: {
-  tabs: { query(query: { active: boolean; currentWindow: boolean }, callback: (tabs: Array<{ id?: number }>) => void): void; sendMessage(tabId: number, message: unknown, callback: (response: unknown) => void): void };
+  tabs: { query(query: { active: boolean; currentWindow: boolean }, callback: (tabs: Array<{ id?: number; url?: string }>) => void): void; sendMessage(tabId: number, message: unknown, callback: (response: unknown) => void): void };
   runtime: { lastError?: { message?: string }; onMessage: { addListener(listener: (message: unknown) => void): void; removeListener(listener: (message: unknown) => void): void } };
   downloads: { download(options: { url: string; filename: string; saveAs: boolean }, callback?: (id?: number) => void): void };
 };
@@ -18,8 +19,11 @@ const errorLabel = (code: string) => ({ UNSUPPORTED_PAGE: "请打开 chatgpt.com
 function activeTabMessage(message: unknown): Promise<unknown> {
   if (typeof chrome === "undefined" || !chrome.tabs) return Promise.resolve({ ok: false, errorCode: "CONTENT_DISCONNECTED", message: errorLabel("CONTENT_DISCONNECTED") });
   return new Promise((resolve) => chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-    const id = tabs[0]?.id;
+    const tab = tabs[0];
+    const id = tab?.id;
     if (id == null) { resolve({ ok: false, errorCode: "CONTENT_DISCONNECTED", message: errorLabel("CONTENT_DISCONNECTED") }); return; }
+    const page = tab.url ? identifyPage(tab.url) : { supported: false, message: errorLabel("UNSUPPORTED_PAGE") };
+    if (!page.supported) { resolve({ ok: false, errorCode: "UNSUPPORTED_PAGE", message: page.message }); return; }
     try {
       chrome.tabs.sendMessage(id, message, (response) => {
         const runtimeError = chrome.runtime.lastError;
