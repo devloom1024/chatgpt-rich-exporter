@@ -52,7 +52,18 @@ export function getMessagesResponse(
     url,
     title,
     source,
-    summaries: messages.map(({ id, role, label, order }) => ({ id, role, label, order })),
+    summaries: messages.map(({ id, role, label, order, blocks }) => ({
+      id, role, label, order,
+      excerpt: blocks.map((block) => {
+        switch (block.type) {
+          case "text": case "formula": return block.value;
+          case "image": return block.alt || "图片";
+          case "link": return block.label;
+          case "table": return block.headers.join(" · ");
+          case "unknown": return block.fallback || "未知组件";
+        }
+      }).join(" ").slice(0, 140)
+    })),
     messageIds: messages.map(({ id }) => id)
   };
 }

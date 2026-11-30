@@ -55,8 +55,9 @@ export type MessagesResponse = {
   url: string;
   title: string;
   source: ParseSource;
-  summaries: Array<{ id: string; role: MessageRole; label: string; order: number }>;
+  summaries: Array<{ id: string; role: MessageRole; label: string; order: number; excerpt?: string }>;
   messageIds: string[];
+  revision?: string;
 };
 
 export type MessagesErrorResponse = {
