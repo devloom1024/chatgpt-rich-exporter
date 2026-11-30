@@ -1,0 +1,81 @@
+import type { ErrorCode, Message, MessagesResponse, PanelSnapshot, ParseSource } from "./contracts";
+
+export function createPanelSnapshot(messages: Message[]): PanelSnapshot {
+  return { messages, selectedIds: [] };
+}
+
+export function toggleSelection(snapshot: PanelSnapshot, id: string): PanelSnapshot {
+  return {
+    ...snapshot,
+    selectedIds: snapshot.selectedIds.includes(id)
+      ? snapshot.selectedIds.filter((selectedId) => selectedId !== id)
+      : [...snapshot.selectedIds, id]
+  };
+}
+
+export function selectAll(snapshot: PanelSnapshot): PanelSnapshot {
+  return { ...snapshot, selectedIds: snapshot.messages.map((message) => message.id) };
+}
+
+export function clearSelection(snapshot: PanelSnapshot): PanelSnapshot {
+  return { ...snapshot, selectedIds: [] };
+}
+
+export function reconcileSnapshot(snapshot: PanelSnapshot, messages: Message[]): PanelSnapshot {
+  const validIds = new Set(messages.map((message) => message.id));
+  const selectedIds = snapshot.selectedIds.filter((id) => validIds.has(id));
+  return {
+    messages,
+    selectedIds,
+    ...(selectedIds.length !== snapshot.selectedIds.length
+      ? { notice: "PARTIAL_SELECTION_INVALIDATED" as const }
+      : {})
+  };
+}
+
+export function orderedSelectedIds(snapshot: PanelSnapshot): string[] {
+  const selected = new Set(snapshot.selectedIds);
+  return snapshot.messages.filter((message) => selected.has(message.id)).map((message) => message.id);
+}
+
+export function panelError(code: ErrorCode): PanelSnapshot {
+  return { messages: [], selectedIds: [], notice: code };
+}
+
+export function getMessagesResponse(
+  url: string,
+  title: string,
+  source: ParseSource,
+  messages: Message[]
+): MessagesResponse {
+  return {
+    url,
+    title,
+    source,
+    summaries: messages.map(({ id, role, label, order }) => ({ id, role, label, order })),
+    messageIds: messages.map(({ id }) => id)
+  };
+}
+
+export function markDisconnected(snapshot: PanelSnapshot): PanelSnapshot {
+  return { ...snapshot, notice: "CONTENT_DISCONNECTED" };
+}
+
+export function recoverConnection(snapshot: PanelSnapshot): PanelSnapshot {
+  return { ...snapshot, notice: undefined };
+}
+
+export function buildPreview(
+  snapshot: PanelSnapshot,
+  renderPreview: (messages: Message[]) => string
+): { content?: string; errorCode?: "PARSE_FAILED" } {
+  try {
+    if (snapshot.selectedIds.length === 0) return { content: "" };
+    const selected = new Set(snapshot.selectedIds);
+    return {
+      content: renderPreview(snapshot.messages.filter((message) => selected.has(message.id)))
+    };
+  } catch {
+    return { errorCode: "PARSE_FAILED" };
+  }
+}

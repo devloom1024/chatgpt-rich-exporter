@@ -1,0 +1,94 @@
+import { describe, expect, it } from "vitest";
+import { downloadExport, exportSelected } from "../src/core/export";
+import { renderHtml, renderMarkdown } from "../src/core/render";
+import { message, text } from "./fixtures";
+
+const completeMessages = [
+  message("m1", "user", [text("你好，🌏")], 0),
+  message("m2", "assistant", [
+    { type: "table", headers: ["名称", "值"], rows: [["温度", "20°C"]] },
+    { type: "formula", value: "\\[E=mc^2\\]", display: "block" },
+    { type: "image", src: "https://cdn.example.test/a.png", alt: "示例图" },
+    { type: "link", href: "https://openai.com", label: "OpenAI" }
+  ], 1)
+];
+
+describe("Markdown 和 HTML 导出", () => {
+  it("SP-039 导出完整 Markdown 消息及下载元数据", () => {
+    const result = exportSelected(completeMessages, ["m1", "m2"], "markdown");
+
+    expect(result).toMatchObject({ ok: true, mime: "text/markdown;charset=utf-8", extension: "md" });
+    if (result.ok) {
+      expect(result.content).toContain("## user");
+      expect(result.content).toContain("## assistant");
+      expect(result.content).toContain("20°C");
+      expect(result.content).toContain("E=mc^2");
+      expect(result.content).toContain("![示例图]");
+      expect(result.content).toContain("[OpenAI]");
+    }
+  });
+
+  it("SP-040 导出完整 HTML 文档及下载元数据", () => {
+    const result = exportSelected(completeMessages, ["m1", "m2"], "html");
+
+    expect(result).toMatchObject({ ok: true, mime: "text/html;charset=utf-8", extension: "html" });
+    if (result.ok) {
+      expect(result.content).toMatch(/<!doctype html>[\s\S]*<html[\s\S]*<head>[\s\S]*<body>/i);
+      expect(result.content).toMatch(/<article[\s\S]*<table[\s\S]*<code[^>]*class=["']formula/);
+      expect(result.content).toContain("<img");
+      expect(result.content).toContain("<a");
+    }
+  });
+
+  it("SP-041 HTML 文本和属性正确转义", () => {
+    const messages = [message("m1", "user", [
+      text("<script>alert(1)</script>"),
+      { type: "link", href: "https://example.com/?q=1&x=2", label: "<b>名称</b>" }
+    ])];
+    const html = renderHtml(messages);
+    const markdown = renderMarkdown(messages);
+
+    expect(html).not.toContain("<script>alert(1)</script>");
+    expect(html).toContain("&lt;script&gt;");
+    expect(html).toContain("&lt;b&gt;名称&lt;/b&gt;");
+    expect(markdown).toContain("<script>alert(1)</script>");
+  });
+
+  it("SP-042 Markdown 导出保持 Unicode 和 UTF-8 MIME", () => {
+    const result = exportSelected([message("m1", "user", [text("中文、emoji 😀、é")])], ["m1"], "markdown");
+
+    expect(result).toMatchObject({ ok: true, mime: "text/markdown;charset=utf-8" });
+    if (result.ok) expect(result.content).toContain("中文、emoji 😀、é");
+  });
+
+  it("SP-043 下载 API 失败返回 DOWNLOAD_FAILED 且不改变预览输入", () => {
+    const rendered = {
+      ok: true as const,
+      content: "## user\n\n你好",
+      mime: "text/markdown;charset=utf-8",
+      extension: "md" as const
+    };
+    const failed = downloadExport(rendered, () => {
+      throw new Error("downloads.download failed");
+    });
+
+    expect(failed).toEqual({ ok: false, errorCode: "DOWNLOAD_FAILED" });
+    expect(rendered).toMatchObject({ ok: true });
+  });
+
+  it("SP-044 不支持的导出格式返回 UNSUPPORTED_FORMAT 且不下载", () => {
+    const result = exportSelected(completeMessages, ["m1"], "pdf");
+
+    expect(result).toEqual({ ok: false, errorCode: "UNSUPPORTED_FORMAT" });
+  });
+
+  it("SP-045 选中消息没有可见内容时返回 EMPTY_EXPORT", () => {
+    const result = exportSelected([message("m1", "assistant", [{
+      type: "unknown",
+      component: "empty_widget",
+      fallback: ""
+    }])], ["m1"], "markdown");
+
+    expect(result).toEqual({ ok: false, errorCode: "EMPTY_EXPORT" });
+  });
+});
