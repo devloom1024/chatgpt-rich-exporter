@@ -47,7 +47,7 @@ export function parseDom(document: Document): Message[] {
     const role = roleFrom(element.getAttribute("data-role") || element.getAttribute("data-message-author-role") || element.getAttribute("aria-label"));
     const blocks = blocksFromDom(element);
     if (!blocks.length) continue;
-    const message = makeMessage({ id, role, blocks, occurrence: nextOccurrence(localOccurrences, role, blocks), order: messages.length });
+    const message = makeMessage({ id, role, blocks, occurrence: id ? 0 : nextOccurrence(localOccurrences, role, blocks), order: messages.length });
     if (messages.some((existing) => existing.id === message.id)) continue;
     messages.push(message);
     seen.add(element);
@@ -90,11 +90,13 @@ function normalizeMessages(arrays: unknown[][]): Message[] {
       const record = value as Record<string, unknown>;
       const blocks = blocksFromJson(record);
       if (!blocks.length) continue;
+      const id = stringValue(record.id) || stringValue(record.message_id) || stringValue(record.uuid);
+      const role = roleFrom(stringValue(record.role) || stringValue((record.author as Record<string, unknown> | undefined)?.role));
       const message = makeMessage({
-        id: stringValue(record.id) || stringValue(record.message_id) || stringValue(record.uuid),
-        role: roleFrom(stringValue(record.role) || stringValue((record.author as Record<string, unknown> | undefined)?.role)),
+        id,
+        role,
         blocks,
-        occurrence: nextOccurrence(localOccurrences, roleFrom(stringValue(record.role) || stringValue((record.author as Record<string, unknown> | undefined)?.role)), blocks),
+        occurrence: id ? 0 : nextOccurrence(localOccurrences, role, blocks),
         order: messages.length
       });
       if (ids.has(message.id)) continue;

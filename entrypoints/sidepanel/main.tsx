@@ -37,11 +37,12 @@ function App() {
   const [format, setFormat] = useState<ExportFormat>("markdown");
   const [notice, setNotice] = useState("");
   const [preview, setPreview] = useState("");
+  const [pageBlocked, setPageBlocked] = useState(false);
   const messages = useMemo<Message[]>(() => response ? summaryMessages(response) : [], [response]);
   const applyResponse = (value: unknown) => {
     if (isErrorResponse(value)) {
       setNotice(value.errorCode);
-      if (["NO_MESSAGES", "PARSE_FAILED", "UNSUPPORTED_PAGE"].includes(value.errorCode)) { setResponse(null); setSelected([]); setPreview(""); }
+      setPageBlocked(true);
       return;
     }
     if (!value || typeof value !== "object" || !("messageIds" in value)) { setNotice("CONTENT_DISCONNECTED"); return; }
@@ -49,6 +50,7 @@ function App() {
     const reconciled = reconcileSnapshot({ messages, selectedIds: selected }, summaryMessages(next));
     setResponse(next);
     setSelected(reconciled.selectedIds);
+    setPageBlocked(false);
     setNotice(reconciled.notice === "PARTIAL_SELECTION_INVALIDATED" ? "PARTIAL_SELECTION_INVALIDATED" : "");
   };
   const refresh = () => { setNotice(""); void activeTabMessage({ type: "REFRESH_MESSAGES" }).then(applyResponse); };
@@ -60,12 +62,12 @@ function App() {
   const ids = response?.messageIds || [];
   const toggle = (id: string) => setSelected((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
   useEffect(() => {
-    if (!selected.length) { setPreview(""); return; }
+    if (!selected.length || pageBlocked) { setPreview(pageBlocked ? "页面暂时不可用，请刷新/重连" : ""); return; }
     void activeTabMessage({ type: "EXPORT_PREVIEW", selectedIds: orderedSelectedIds({ messages, selectedIds: selected }), format }).then((value) => {
       if (value && typeof value === "object" && "content" in value) setPreview(String((value as { content: string }).content));
       else if (isErrorResponse(value)) setNotice(value.errorCode); else setNotice("PARSE_FAILED");
     });
-  }, [selected, format, response]);
+  }, [selected, format, response, pageBlocked]);
   const download = async () => {
     const value = await activeTabMessage({ type: "EXPORT_DOWNLOAD", selectedIds: orderedSelectedIds({ messages, selectedIds: selected }), format });
     const result = (value && typeof value === "object" ? value : { ok: false, errorCode: "DOWNLOAD_FAILED" }) as ExportResult;
@@ -86,7 +88,7 @@ function App() {
     if (!downloaded.ok) setNotice(downloaded.errorCode); else setNotice("");
   };
   const displayNotice = notice === "PARTIAL_SELECTION_INVALIDATED" ? "部分选择已失效" : errorLabel(notice);
-  return h("main", { className: "panel" }, h("style", null, `body{margin:0;font:14px system-ui;color:#17202a;background:#f7f8fa}.panel{padding:16px}.toolbar{display:flex;gap:8px;align-items:center;margin:12px 0}.messages{display:grid;gap:8px}.message{background:#fff;border:1px solid #dde2e8;border-radius:8px;padding:10px}.excerpt{display:block;color:#59636e;margin:6px 0 0 22px}.preview{white-space:pre-wrap;background:#fff;border:1px solid #dde2e8;border-radius:8px;padding:12px;max-height:40vh;overflow:auto}.error{color:#b42318}.meta{color:#59636e;font-size:12px}`), h("h1", null, "共享对话导出"), response && h("p", { className: "meta" }, response.title, " · ", sourceLabel(response.source)), notice && h("p", { className: "error" }, displayNotice), h("div", { className: "toolbar" }, h("button", { onClick: refresh }, "刷新/重连"), h("button", { onClick: () => setSelected(ids) }, "全选"), h("button", { onClick: () => setSelected([]) }, "清空"), h("select", { value: format, onChange: (event: Event) => setFormat((event.target as HTMLSelectElement).value as ExportFormat) }, h("option", { value: "markdown" }, "Markdown"), h("option", { value: "html" }, "HTML")), h("button", { disabled: !selected.length, onClick: download }, "导出")), h("section", { className: "messages" }, response?.summaries.map((summary) => h("label", { className: "message", key: summary.id }, h("input", { type: "checkbox", checked: selected.includes(summary.id), onChange: () => toggle(summary.id) }), ` ${summary.label} · ${summary.role} · ${summary.id}`, summary.excerpt && h("span", { className: "excerpt" }, summary.excerpt)))), h("h2", null, "预览"), h("pre", { className: "preview" }, preview || "请选择消息"));
+  return h("main", { className: "panel" }, h("style", null, `body{margin:0;font:14px system-ui;color:#17202a;background:#f7f8fa}.panel{padding:16px}.toolbar{display:flex;gap:8px;align-items:center;margin:12px 0}.messages{display:grid;gap:8px}.message{background:#fff;border:1px solid #dde2e8;border-radius:8px;padding:10px}.excerpt{display:block;color:#59636e;margin:6px 0 0 22px}.preview{white-space:pre-wrap;background:#fff;border:1px solid #dde2e8;border-radius:8px;padding:12px;max-height:40vh;overflow:auto}.error{color:#b42318}.meta{color:#59636e;font-size:12px}`), h("h1", null, "共享对话导出"), response && h("p", { className: "meta" }, response.title, " · ", sourceLabel(response.source)), notice && h("p", { className: "error" }, displayNotice), h("div", { className: "toolbar" }, h("button", { onClick: refresh }, "刷新/重连"), h("button", { onClick: () => setSelected(ids) }, "全选"), h("button", { onClick: () => setSelected([]) }, "清空"), h("select", { value: format, onChange: (event: Event) => setFormat((event.target as HTMLSelectElement).value as ExportFormat) }, h("option", { value: "markdown" }, "Markdown"), h("option", { value: "html" }, "HTML")), h("button", { disabled: pageBlocked || !selected.length, onClick: download }, "导出")), h("section", { className: "messages" }, response?.summaries.map((summary) => h("label", { className: "message", key: summary.id }, h("input", { type: "checkbox", checked: selected.includes(summary.id), onChange: () => toggle(summary.id) }), ` ${summary.label} · ${summary.role} · ${summary.id}`, summary.excerpt && h("span", { className: "excerpt" }, summary.excerpt)))), h("h2", null, "预览"), h("pre", { className: "preview" }, preview || "请选择消息"));
 }
 
 createRoot(document.getElementById("root")!).render(h(App, null));
