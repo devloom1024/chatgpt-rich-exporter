@@ -1,0 +1,7 @@
+{
+  "version": 3,
+  "sources": ["../entrypoints/background.ts"],
+  "sourcesContent": ["declare const chrome: {\n  sidePanel?: { setPanelBehavior(options: { openPanelOnActionClick: boolean }): Promise<void> };\n};\n\nexport default function registerBackground(): void {\n  chrome.sidePanel?.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => undefined);\n}\n\nregisterBackground();\n"],
+  "mappings": ";;;AAIe,WAAR,qBAA4C;AACjD,WAAO,WAAW,iBAAiB,EAAE,wBAAwB,KAAK,CAAC,EAAE,MAAM,MAAM,MAAS;AAAA,EAC5F;AAEA,qBAAmB;",
+  "names": []
+}

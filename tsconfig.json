@@ -8,5 +8,5 @@
     "types": ["vitest/globals", "node"],
     "lib": ["ES2022", "DOM"]
   },
-  "include": ["src", "tests", "vitest.config.ts"]
+  "include": ["src", "entrypoints", "tests", "vitest.config.ts", "wxt.config.ts"]
 }

@@ -12,6 +12,17 @@ export function exportSelected(
   }
 
   const selected = messages.filter((message) => selectedIds.includes(message.id));
+  const hasVisibleContent = selected.some((message) => message.blocks.some((block) => {
+    switch (block.type) {
+      case "text":
+      case "formula": return Boolean(block.value.trim());
+      case "link": return Boolean((block.label || block.href).trim());
+      case "image": return Boolean(block.src.trim());
+      case "table": return block.headers.length > 0 || block.rows.length > 0;
+      case "unknown": return Boolean(block.fallback.trim());
+    }
+  }));
+  if (!hasVisibleContent) return { ok: false, errorCode: "EMPTY_EXPORT" };
   const content = render(selected, format);
   if (!content.trim()) return { ok: false, errorCode: "EMPTY_EXPORT" };
   return format === "markdown"
