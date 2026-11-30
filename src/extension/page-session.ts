@@ -29,7 +29,7 @@ export function handlePageRequest(request: unknown, document: Document, url: str
     if ("errorCode" in response || type === "GET_MESSAGES" || type === "REFRESH_MESSAGES") return response;
     const { selectedIds, format } = request as { selectedIds?: unknown; format?: unknown };
     const ids = Array.isArray(selectedIds) ? selectedIds.filter((id): id is string => typeof id === "string") : [];
-    if (ids.some((id) => !parsed.messages.some((message) => message.id === id))) return { ok: false, errorCode: "STALE_SELECTION" };
+    if (ids.some((id) => !parsed.messages.some((message) => message.id === id))) return { ok: false, errorCode: "STALE_SELECTION", message: "当前页面消息已更新，请重新选择" };
     return exportSelected(parsed.messages, ids, typeof format === "string" ? format : "");
   } catch { return { ok: false, errorCode: "PARSE_FAILED", message: "解析共享对话失败，请刷新后重试" }; }
 }

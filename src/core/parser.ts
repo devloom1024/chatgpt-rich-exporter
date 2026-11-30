@@ -39,6 +39,7 @@ export function parseDom(document: Document): Message[] {
     "article[data-role]"
   ].join(",");
   const seen = new Set<Element>();
+  const localOccurrences = new Map<string, number>();
   const messages: Message[] = [];
   for (const element of Array.from(document.querySelectorAll(selectors))) {
     if (seen.has(element) || !isVisible(element)) continue;
@@ -46,7 +47,7 @@ export function parseDom(document: Document): Message[] {
     const role = roleFrom(element.getAttribute("data-role") || element.getAttribute("data-message-author-role") || element.getAttribute("aria-label"));
     const blocks = blocksFromDom(element);
     if (!blocks.length) continue;
-    const message = makeMessage({ id, role, blocks, index: messages.length });
+    const message = makeMessage({ id, role, blocks, occurrence: nextOccurrence(localOccurrences, role, blocks), order: messages.length });
     if (messages.some((existing) => existing.id === message.id)) continue;
     messages.push(message);
     seen.add(element);
@@ -82,6 +83,7 @@ function isMessageLike(value: unknown): boolean {
 function normalizeMessages(arrays: unknown[][]): Message[] {
   const messages: Message[] = [];
   const ids = new Set<string>();
+  const localOccurrences = new Map<string, number>();
   for (const array of arrays) {
     for (const value of array) {
       if (!isMessageLike(value)) continue;
@@ -92,7 +94,8 @@ function normalizeMessages(arrays: unknown[][]): Message[] {
         id: stringValue(record.id) || stringValue(record.message_id) || stringValue(record.uuid),
         role: roleFrom(stringValue(record.role) || stringValue((record.author as Record<string, unknown> | undefined)?.role)),
         blocks,
-        index: messages.length
+        occurrence: nextOccurrence(localOccurrences, roleFrom(stringValue(record.role) || stringValue((record.author as Record<string, unknown> | undefined)?.role)), blocks),
+        order: messages.length
       });
       if (ids.has(message.id)) continue;
       ids.add(message.id);
@@ -103,13 +106,13 @@ function normalizeMessages(arrays: unknown[][]): Message[] {
   return messages;
 }
 
-function makeMessage(input: { id?: string; role: MessageRole; blocks: Block[]; index: number }): Message {
+function makeMessage(input: { id?: string; role: MessageRole; blocks: Block[]; occurrence: number; order: number }): Message {
   return {
-    id: input.id || `local-${input.index}-${stableBlockKey(input.blocks)}`,
+    id: input.id || localMessageId(input.role, input.blocks, input.occurrence),
     role: input.role,
     label: input.role === "unknown" ? "未知角色" : input.role,
     blocks: input.blocks,
-    order: input.index
+    order: input.order
   };
 }
 
@@ -174,7 +177,28 @@ function blocksFromDom(element: Element): Block[] {
 
 function cleanBlocks(blocks: Block[]): Block[] { return blocks.filter((block) => block.type !== "text" || block.value.trim() || blocks.length === 1); }
 function stableBlockKey(blocks: Block[]): string { return blocks.map((block) => `${block.type}:${block.type === "text" ? block.value : JSON.stringify(block)}`).join("|").slice(0, 64).replace(/[^\w-]+/g, "-"); }
-function isVisible(element: Element): boolean { const html = element as HTMLElement; return !element.hasAttribute("hidden") && html.getAttribute("aria-hidden") !== "true" && html.style?.display !== "none"; }
+function nextOccurrence(occurrences: Map<string, number>, role: MessageRole, blocks: Block[]): number {
+  const key = `${role}:${stableBlockKey(blocks)}`;
+  const occurrence = occurrences.get(key) || 0;
+  occurrences.set(key, occurrence + 1);
+  return occurrence;
+}
+function localMessageId(role: MessageRole, blocks: Block[], occurrence: number): string { return `local-${role}-${stableBlockKey(blocks)}-${occurrence}`; }
+function isVisible(element: Element): boolean {
+  let current: Element | null = element;
+  while (current) {
+    const html = current as HTMLElement;
+    if (current.hasAttribute("hidden") || current.getAttribute("aria-hidden") === "true") return false;
+    if (html.style?.display === "none" || html.style?.visibility === "hidden" || html.style?.visibility === "collapse") return false;
+    const view = current.ownerDocument.defaultView;
+    if (view) {
+      const computed = view.getComputedStyle(html);
+      if (computed.display === "none" || computed.visibility === "hidden" || computed.visibility === "collapse") return false;
+    }
+    current = current.parentElement;
+  }
+  return true;
+}
 function roleFrom(value?: string | null): MessageRole { const role = (value || "").toLowerCase(); return role === "user" || role === "assistant" || role === "system" ? role : "unknown"; }
 function stringValue(value: unknown): string { return typeof value === "string" ? value : value == null ? "" : typeof value === "number" || typeof value === "boolean" ? String(value) : ""; }
 function stringifyCell(value: unknown): string { return typeof value === "string" ? value : value == null ? "" : JSON.stringify(value); }

@@ -13,7 +13,7 @@ declare const chrome: {
 const h = createElement;
 const isErrorResponse = (value: unknown): value is MessagesErrorResponse => Boolean(value && typeof value === "object" && (value as { ok?: boolean }).ok === false && "errorCode" in value);
 const sourceLabel = (source: MessagesResponse["source"]) => source === "embedded-json" ? "内嵌 JSON" : source === "dom" ? "DOM 降级" : "无消息";
-const errorLabel = (code: string) => ({ UNSUPPORTED_PAGE: "请打开 chatgpt.com 的共享对话页面", NO_MESSAGES: "未识别到共享对话消息", PARSE_FAILED: "解析共享对话失败，请刷新后重试", CONTENT_DISCONNECTED: "页面连接已断开，请重新连接", DOWNLOAD_FAILED: "下载失败，请重试", NO_SELECTION: "请先选择消息", EMPTY_EXPORT: "选中的消息没有可导出的内容", UNSUPPORTED_FORMAT: "仅支持 Markdown 和 HTML" }[code] || code);
+const errorLabel = (code: string) => ({ UNSUPPORTED_PAGE: "请打开 chatgpt.com 的共享对话页面", NO_MESSAGES: "未识别到共享对话消息", PARSE_FAILED: "解析共享对话失败，请刷新后重试", CONTENT_DISCONNECTED: "页面连接已断开，请重新连接", DOWNLOAD_FAILED: "下载失败，请重试", NO_SELECTION: "请先选择消息", EMPTY_EXPORT: "选中的消息没有可导出的内容", UNSUPPORTED_FORMAT: "仅支持 Markdown 和 HTML", STALE_SELECTION: "当前页面消息已更新，请重新选择" }[code] || code);
 
 function activeTabMessage(message: unknown): Promise<unknown> {
   if (typeof chrome === "undefined" || !chrome.tabs) return Promise.resolve({ ok: false, errorCode: "CONTENT_DISCONNECTED", message: errorLabel("CONTENT_DISCONNECTED") });
@@ -39,7 +39,11 @@ function App() {
   const [preview, setPreview] = useState("");
   const messages = useMemo<Message[]>(() => response ? summaryMessages(response) : [], [response]);
   const applyResponse = (value: unknown) => {
-    if (isErrorResponse(value)) { setNotice(value.errorCode); return; }
+    if (isErrorResponse(value)) {
+      setNotice(value.errorCode);
+      if (["NO_MESSAGES", "PARSE_FAILED", "UNSUPPORTED_PAGE"].includes(value.errorCode)) { setResponse(null); setSelected([]); setPreview(""); }
+      return;
+    }
     if (!value || typeof value !== "object" || !("messageIds" in value)) { setNotice("CONTENT_DISCONNECTED"); return; }
     const next = value as MessagesResponse;
     const reconciled = reconcileSnapshot({ messages, selectedIds: selected }, summaryMessages(next));
