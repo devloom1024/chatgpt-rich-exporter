@@ -38,8 +38,8 @@ export function orderedSelectedIds(snapshot: PanelSnapshot): string[] {
   return snapshot.messages.filter((message) => selected.has(message.id)).map((message) => message.id);
 }
 
-export function panelError(code: ErrorCode): PanelSnapshot {
-  return { messages: [], selectedIds: [], notice: code };
+export function panelError(code: ErrorCode, previous?: PanelSnapshot): PanelSnapshot {
+  return previous ? { ...previous, notice: code } : { messages: [], selectedIds: [], notice: code };
 }
 
 export function getMessagesResponse(

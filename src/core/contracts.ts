@@ -58,3 +58,9 @@ export type MessagesResponse = {
   summaries: Array<{ id: string; role: MessageRole; label: string; order: number }>;
   messageIds: string[];
 };
+
+export type MessagesErrorResponse = {
+  ok: false;
+  errorCode: ErrorCode;
+  message: string;
+};

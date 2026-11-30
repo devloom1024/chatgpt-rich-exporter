@@ -1,12 +1,15 @@
 {
   "name": "chatgpt-shared-conversation-exporter",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "scripts": {
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
-    "build": "node scripts/build.mjs"
+    "build": "wxt build",
+    "dev": "wxt --no-open",
+    "preview": "vite --host 127.0.0.1 --port 4174"
   },
   "dependencies": {
     "react": "^19.0.0",
@@ -18,9 +21,7 @@
     "typescript": "^5.7.3",
     "vitest": "^3.0.5",
     "wxt": "^0.20.6",
-    "@wxt-dev/module-react": "^1.1.0",
     "@types/react": "^19.0.0",
-    "@types/react-dom": "^19.0.0",
-    "esbuild": "^0.25.0"
+    "@types/react-dom": "^19.0.0"
   }
 }

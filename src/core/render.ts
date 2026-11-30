@@ -3,21 +3,33 @@ import type { ExportFormat, Message } from "./contracts";
 const roleLabel = (message: Message) => message.role === "user" || message.role === "assistant" || message.role === "system" ? message.role : "未知角色";
 const visibleFallback = (value: string) => value || "暂不支持的组件";
 const safeUrl = (value: string) => { try { const url = new URL(value); return ["http:", "https:", "mailto:"].includes(url.protocol) ? value : ""; } catch { return ""; } };
-const mdCell = (value: string) => value.replace(/\|/g, "\\|").replace(/[\r\n]+/g, " ");
+// Code delimiters preserve literal HTML (including the readable source) without
+// letting Markdown readers interpret it as markup. Delimiters cannot be closed by input.
+export const mdText = (value: string): string => {
+  if (/<\/?[a-z][^>]*>/i.test(value)) {
+    const length = Math.max(0, ...(value.match(/`+/g) || []).map((run) => run.length)) + 1;
+    const delimiter = "`".repeat(value.includes("\n") ? Math.max(3, length) : length);
+    return value.includes("\n") ? `${delimiter}text\n${value}\n${delimiter}` : `${delimiter} ${value} ${delimiter}`;
+  }
+  return value.replace(/&/g, "&amp;").replace(/([\\`*_{}\[\]()#+.!|<>~\-])/g, "\\$1");
+};
+const mdLabel = (value: string) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/([\\`*_\[\]])/g, "\\$1").replace(/[\r\n]+/g, " ");
+const mdCell = (value: string) => mdLabel(value).replace(/\|/g, "\\|");
+const mdUrl = (value: string) => value.replace(/[\s()<>\\"']/g, (character) => encodeURIComponent(character));
 const htmlEscape = (value: string) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 
 function markdownBlock(block: Message["blocks"][number]): string {
   switch (block.type) {
-    case "text": return block.value;
+    case "text": return mdText(block.value);
     case "table": {
       const header = block.headers.length ? block.headers : (block.rows[0] || []).map(() => "");
       const rows = block.headers.length ? block.rows : block.rows.slice(1);
       return [`| ${header.map(mdCell).join(" | ")} |`, `| ${header.map(() => "---").join(" | ")} |`, ...rows.map((row) => `| ${header.map((_, index) => mdCell(row[index] || "")).join(" | ")} |`)].join("\n");
     }
     case "formula": return block.value;
-    case "image": return `![${block.alt || ""}](${safeUrl(block.src) || ""})`;
-    case "link": { const url = safeUrl(block.href); return url ? `[${block.label}](${url})` : block.label || block.href; }
-    case "unknown": return visibleFallback(block.fallback);
+    case "image": { const url = safeImageUrl(block.src); return url ? `![${mdLabel(block.alt || "")}](${mdUrl(url)})` : mdText(block.alt || "图片地址不受支持"); }
+    case "link": { const url = safeUrl(block.href); return url ? `[${mdLabel(block.label)}](${mdUrl(url)})` : mdText(block.label || "链接地址不受支持"); }
+    case "unknown": return `（未知组件）${mdText(visibleFallback(block.fallback))}`;
   }
 }
 
@@ -30,16 +42,18 @@ function htmlBlock(block: Message["blocks"][number]): string {
     case "text": return `<p>${htmlEscape(block.value).replace(/\r?\n/g, "<br>\n")}</p>`;
     case "table": return `<table><thead><tr>${block.headers.map((cell) => `<th>${htmlEscape(cell)}</th>`).join("")}</tr></thead><tbody>${block.rows.map((row) => `<tr>${row.map((cell) => `<td>${htmlEscape(cell)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
     case "formula": return `<code class="formula" data-display="${block.display}">${htmlEscape(block.value)}</code>`;
-    case "image": return `<img src="${htmlEscape(safeUrl(block.src))}" alt="${htmlEscape(block.alt || "")}">`;
-    case "link": { const url = safeUrl(block.href); return url ? `<a href="${htmlEscape(url)}" target="_blank" rel="noopener noreferrer">${htmlEscape(block.label)}</a>` : `<span>${htmlEscape(block.label || block.href)}</span>`; }
+    case "image": { const url = safeImageUrl(block.src); return url ? `<img src="${htmlEscape(url)}" alt="${htmlEscape(block.alt || "")}" referrerpolicy="no-referrer">` : `<span>${htmlEscape(block.alt || "图片地址不受支持")}</span>`; }
+    case "link": { const url = safeUrl(block.href); return url ? `<a href="${htmlEscape(url)}" target="_blank" rel="noopener noreferrer">${htmlEscape(block.label)}</a>` : `<span>${htmlEscape(block.label || "链接地址不受支持")}</span>`; }
     case "unknown": return `<p class="unknown-component">${htmlEscape(visibleFallback(block.fallback))} <small>（未知组件）</small></p>`;
   }
 }
 
 export function renderHtml(messages: Message[]): string {
   const body = messages.map((message) => `<article data-message-id="${htmlEscape(message.id)}"><h2>${htmlEscape(roleLabel(message))}</h2>${message.blocks.map(htmlBlock).join("")}</article>`).join("\n");
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>共享对话导出</title></head><body>${body}</body></html>`;
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: http:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><title>共享对话导出</title><style>body{font:15px/1.65 system-ui;color:#17202a;margin:24px auto;padding:0 16px;max-width:860px;overflow-wrap:anywhere}article{border-bottom:1px solid #ddd;padding:12px 0}table{border-collapse:collapse;display:block;overflow:auto}td,th{border:1px solid #ccc;padding:6px 10px;white-space:pre-wrap}img{max-width:100%;height:auto}.formula{white-space:pre-wrap}code[data-display=block]{display:block;padding:12px;background:#f5f5f5}.unknown-component{color:#59636e}</style></head><body>${body}</body></html>`;
 }
+
+function safeImageUrl(value: string): string { const url = safeUrl(value); return /^https?:/i.test(url) ? url : ""; }
 
 export function render(_messages: Message[], format: ExportFormat): string {
   return format === "markdown" ? renderMarkdown(_messages) : renderHtml(_messages);

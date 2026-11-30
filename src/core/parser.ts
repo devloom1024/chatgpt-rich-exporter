@@ -141,23 +141,32 @@ function appendJsonBlock(blocks: Block[], item: unknown): void {
   if (type === "image" || object.src || object.image_url) { blocks.push({ type: "image", src: stringValue(object.src) || stringValue(object.image_url), alt: stringValue(object.alt) }); return; }
   if (type === "link" || object.href || object.url) { blocks.push({ type: "link", href: stringValue(object.href) || stringValue(object.url), label: stringValue(object.label) || text }); return; }
   if (type === "formula" || object.latex) { blocks.push({ type: "formula", value: stringValue(object.value) || stringValue(object.latex), display: object.display === "block" ? "block" : "inline" }); return; }
-  if (text.trim()) blocks.push({ type: "text", value: text });
-  else if (type) blocks.push({ type: "unknown", component: type, fallback: stringValue(object.fallback) });
+  if (type) blocks.push({ type: "unknown", component: type, fallback: text || stringValue(object.fallback) });
+  else if (text.trim()) blocks.push({ type: "text", value: text });
 }
 
 function blocksFromDom(element: Element): Block[] {
   const blocks: Block[] = [];
   const clone = element.cloneNode(true) as Element;
   clone.querySelectorAll("script,style,template").forEach((node) => node.remove());
-  clone.querySelectorAll("img").forEach((img) => blocks.push({ type: "image", src: img.getAttribute("src") || "", alt: img.getAttribute("alt") || "" }));
-  clone.querySelectorAll("a[href]").forEach((link) => blocks.push({ type: "link", href: link.getAttribute("href") || "", label: link.textContent?.trim() || "" }));
+  const extracted = new Set<Element>();
+  clone.querySelectorAll("img").forEach((img) => { blocks.push({ type: "image", src: img.getAttribute("src") || "", alt: img.getAttribute("alt") || "" }); extracted.add(img); });
+  clone.querySelectorAll("a[href]").forEach((link) => { blocks.push({ type: "link", href: link.getAttribute("href") || "", label: link.textContent?.trim() || "" }); extracted.add(link); });
   clone.querySelectorAll("table").forEach((table) => {
     const rows = Array.from(table.querySelectorAll("tr")).map((row) => Array.from(row.querySelectorAll("th,td")).map((cell) => cell.textContent?.trim() || ""));
     const headers = rows.shift() || [];
     if (table.querySelector("th") && (rows.length || headers.length)) blocks.push({ type: "table", headers, rows });
-    else if (table.textContent?.trim()) blocks.push({ type: "unknown", component: "table", fallback: "表格暂不支持" });
+    else if (table.textContent?.trim()) blocks.push({ type: "unknown", component: "table", fallback: table.textContent.trim() || "表格暂不支持" });
+    extracted.add(table);
   });
-  clone.querySelectorAll(".math-inline,[data-formula],code.formula").forEach((formula) => blocks.push({ type: "formula", value: formula.textContent || "", display: formula.classList.contains("math-inline") ? "inline" : "block" }));
+  clone.querySelectorAll(".math-inline,[data-formula],code.formula").forEach((formula) => { blocks.push({ type: "formula", value: formula.textContent || "", display: formula.classList.contains("math-inline") ? "inline" : "block" }); extracted.add(formula); });
+  clone.querySelectorAll("[data-component],[data-block-type],[data-testid*='widget']").forEach((component) => {
+    if (component === element || extracted.has(component)) return;
+    const componentName = component.getAttribute("data-component") || component.getAttribute("data-block-type") || component.getAttribute("data-testid") || "unknown";
+    blocks.push({ type: "unknown", component: componentName, fallback: component.textContent?.trim() || "" });
+    extracted.add(component);
+  });
+  extracted.forEach((node) => node.remove());
   const text = clone.textContent?.trim() || "";
   if (text) blocks.unshift({ type: "text", value: text });
   return cleanBlocks(blocks);

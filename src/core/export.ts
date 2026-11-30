@@ -42,3 +42,16 @@ export function downloadExport(
     return { ok: false, errorCode: "DOWNLOAD_FAILED" };
   }
 }
+
+export async function downloadExportAsync(
+  result: ExportResult,
+  download: (content: string, mime: string, extension: string) => Promise<void>
+): Promise<ExportResult> {
+  if (!result.ok) return result;
+  try {
+    await download(result.content, result.mime, result.extension);
+    return result;
+  } catch {
+    return { ok: false, errorCode: "DOWNLOAD_FAILED" };
+  }
+}
