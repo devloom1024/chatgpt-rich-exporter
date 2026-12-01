@@ -89,8 +89,11 @@ type Message = {
 
 type Block =
   | { type: "text"; value: string }
+  | { type: "markdown"; value: string }
   | { type: "table"; headers: string[]; rows: string[][] }
   | { type: "formula"; value: string; display: "inline" | "block" }
+  | { type: "mathml"; markup: string; display: "inline" | "block" }
+  | { type: "svg"; markup: string }
   | { type: "image"; src: string; alt: string }
   | { type: "link"; href: string; label: string }
   | { type: "unknown"; component: string; fallback: string }
@@ -122,7 +125,7 @@ type Block =
 - `data-role`
 - `article[data-role]`
 
-DOM 解析会清理脚本、样式和模板节点，然后提取图片、链接、表格、公式和未知组件。
+DOM 解析会清理脚本、样式和模板节点，然后提取图片、链接、表格、公式、MathML、SVG 和未知组件。图形标记会移除脚本节点、事件属性和 javascript 协议属性。
 
 ### 5.3 接口监听边界
 
@@ -137,7 +140,8 @@ Markdown 是默认格式，支持：
 - 用户、助手和系统消息标题。
 - 普通文本。
 - 表格。
-- 数学公式原文。
+- 数学公式原文和可保留的 MathML 标记。
+- SVG 图形标记。
 - 图片外链。
 - 安全协议范围内的链接。
 - 未识别组件的文本降级。
@@ -152,7 +156,7 @@ HTML 使用独立 CSS，适合离线查看和保留基本结构。
 
 - 消息文章结构。
 - 标题、段落、表格、图片和链接。
-- 公式代码块。
+- 公式代码块、MathML 和 SVG。
 - 未知组件的文本提示。
 - `default-src 'none'` 的基础内容安全策略。
 
@@ -196,10 +200,10 @@ Side Panel 当前提供：
 
 当前测试覆盖：
 
-- 49 个 Vitest 测试。
+- 53 个 Vitest 测试。
 - JSON 消息数组解析。
 - DOM 消息解析。
-- 表格、公式、图片、链接和未知组件。
+- 表格、公式、MathML、SVG、图片、链接和未知组件。
 - 空选择、无效格式和下载失败。
 - 页面更新后的选择恢复。
 
@@ -222,11 +226,13 @@ Side Panel 当前提供：
 - 下载流程。
 - 错误状态和连接恢复。
 - 自动化测试。
+- SVG 和 MathML 的 DOM 降级提取及安全清理。
+- HTML 快照对共享页原始图形结构的保留和脚本属性清理。
 
 待增强：
 
 - 增加真实共享页的浏览器端端到端自动化导出验证。
-- 增加 Math、SVG 和动态组件的专用 React 渲染器。
+- 增加更完整的动态组件专用渲染器。
 - 增加图片本地化和资源包导出。
 - 优化 Side Panel 的视觉布局。
 

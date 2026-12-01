@@ -5,6 +5,8 @@ export type Block =
   | { type: "markdown"; value: string }
   | { type: "table"; headers: string[]; rows: string[][] }
   | { type: "formula"; value: string; display: "inline" | "block" }
+  | { type: "mathml"; markup: string; display: "inline" | "block" }
+  | { type: "svg"; markup: string }
   | { type: "image"; src: string; alt: string }
   | { type: "link"; href: string; label: string }
   | { type: "unknown"; component: string; fallback: string };

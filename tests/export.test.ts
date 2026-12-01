@@ -91,4 +91,17 @@ describe("Markdown 和 HTML 导出", () => {
 
     expect(result).toEqual({ ok: false, errorCode: "EMPTY_EXPORT" });
   });
+
+  it("SP-046 仅包含 SVG 或 MathML 的消息可以导出", () => {
+    const result = exportSelected([message("m1", "assistant", [
+      { type: "svg", markup: "<svg><path d=\"M0 0\"/></svg>" },
+      { type: "mathml", markup: "<math><mi>x</mi></math>", display: "inline" }
+    ])], ["m1"], "markdown");
+
+    expect(result).toMatchObject({ ok: true, extension: "md" });
+    if (result.ok) {
+      expect(result.content).toContain("<svg>");
+      expect(result.content).toContain("<math>");
+    }
+  });
 });

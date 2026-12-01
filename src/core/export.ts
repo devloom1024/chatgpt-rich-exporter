@@ -17,6 +17,8 @@ export function exportSelected(
       case "text":
       case "markdown":
       case "formula": return Boolean(block.value.trim());
+      case "mathml":
+      case "svg": return Boolean(block.markup.trim());
       case "link": return Boolean((block.label || block.href).trim());
       case "image": return Boolean(block.src.trim());
       case "table": return block.headers.length > 0 || block.rows.length > 0;

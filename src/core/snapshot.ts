@@ -16,8 +16,8 @@ export function renderSnapshotHtml(document: Document, messages: Message[], sele
     const item = items[message.order];
     if (!item) return "";
     const clone = item.cloneNode(true) as Element;
-    clone.querySelectorAll("button, [role=button], h4[aria-label], form, textarea").forEach((node) => node.remove());
-    return `<article data-message-id="${escapeHtml(message.id)}"><h2>${escapeHtml(roleLabel(message))}</h2>${clone.innerHTML}</article>`;
+    clone.querySelectorAll("button, [role=button], h4[aria-label], form, textarea, script").forEach((node) => node.remove());
+    return `<article data-message-id="${escapeHtml(message.id)}"><h2>${escapeHtml(roleLabel(message))}</h2>${sanitizeMarkup(clone.innerHTML)}</article>`;
   }).filter(Boolean).join("\n");
 
   if (!body) return undefined;
@@ -50,4 +50,11 @@ function safeStylesheetUrl(value: string): string {
 
 function escapeHtml(value: string): string {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
+function sanitizeMarkup(value: string): string {
+  return value
+    .replace(/<script[\s\S]*?<\/script>/gi, "")
+    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+    .replace(/\s(?:href|xlink:href)\s*=\s*["']\s*javascript:[^"']*["']/gi, "");
 }

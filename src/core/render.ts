@@ -22,6 +22,8 @@ function markdownBlock(block: Message["blocks"][number]): string {
   switch (block.type) {
     case "text": return mdText(block.value);
     case "markdown": return block.value;
+    case "mathml": return sanitizeMarkup(block.markup);
+    case "svg": return sanitizeMarkup(block.markup);
     case "table": {
       const header = block.headers.length ? block.headers : (block.rows[0] || []).map(() => "");
       const rows = block.headers.length ? block.rows : block.rows.slice(1);
@@ -42,6 +44,8 @@ function htmlBlock(block: Message["blocks"][number]): string {
   switch (block.type) {
     case "text": return `<p>${htmlEscape(block.value).replace(/\r?\n/g, "<br>\n")}</p>`;
     case "markdown": return markdownToHtml(block.value);
+    case "mathml": return sanitizeMarkup(block.markup);
+    case "svg": return sanitizeMarkup(block.markup);
     case "table": return `<table><thead><tr>${block.headers.map((cell) => `<th>${htmlEscape(cell)}</th>`).join("")}</tr></thead><tbody>${block.rows.map((row) => `<tr>${row.map((cell) => `<td>${htmlEscape(cell)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
     case "formula": return `<code class="formula" data-display="${block.display}">${htmlEscape(block.value)}</code>`;
     case "image": { const url = safeImageUrl(block.src); return url ? `<img src="${htmlEscape(url)}" alt="${htmlEscape(block.alt || "")}" referrerpolicy="no-referrer">` : `<span>${htmlEscape(block.alt || "图片地址不受支持")}</span>`; }
@@ -109,6 +113,13 @@ export function renderHtml(messages: Message[]): string {
 }
 
 function safeImageUrl(value: string): string { const url = safeUrl(value); return /^https?:/i.test(url) ? url : ""; }
+
+function sanitizeMarkup(value: string): string {
+  return value
+    .replace(/<script[\s\S]*?<\/script>/gi, "")
+    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+    .replace(/\s(?:href|xlink:href)\s*=\s*["']\s*javascript:[^"']*["']/gi, "");
+}
 
 export function render(_messages: Message[], format: ExportFormat): string {
   return format === "markdown" ? renderMarkdown(_messages) : renderHtml(_messages);

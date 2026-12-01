@@ -136,4 +136,17 @@ describe("内容归一化与组件降级", () => {
     expect(html).toContain("<strong>重点</strong>");
     expect(html).toContain("<li>一项</li>");
   });
+
+  it("SP-030B SVG and MathML keep visual markup without event handlers", () => {
+    const messages = [message("m1", "assistant", [
+      { type: "svg", markup: "<svg onload=\"alert(1)\"><path d=\"M0 0\"/></svg>" },
+      { type: "mathml", markup: "<math><mi>x</mi></math>", display: "inline" }
+    ])];
+    const markdown = renderMarkdown(messages);
+    const html = renderHtml(messages);
+
+    expect(markdown).toContain("<svg");
+    expect(html).toContain("<math>");
+    expect(html).not.toContain("onload");
+  });
 });

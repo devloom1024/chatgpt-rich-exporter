@@ -57,6 +57,7 @@ export function getMessagesResponse(
       excerpt: blocks.map((block) => {
         switch (block.type) {
           case "text": case "markdown": case "formula": return block.value;
+          case "mathml": case "svg": return "图形或公式";
           case "image": return block.alt || "图片";
           case "link": return block.label;
           case "table": return block.headers.join(" · ");

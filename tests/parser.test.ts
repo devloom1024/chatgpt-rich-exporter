@@ -217,4 +217,16 @@ describe("DOM 降级解析", () => {
     expect(blocks.some((block) => block.type === "unknown")).toBe(true);
     expect(JSON.stringify(blocks)).toContain("后文");
   });
+
+  it("SP-020A DOM 图形和 MathML 被保留并清理脚本属性", () => {
+    const document = documentFrom(
+      "<article data-message-id='m1' data-role='assistant'><svg onload='alert(1)'><path d='M0 0'/></svg><math><mi>x</mi></math></article>"
+    );
+    const result = parsePage({ url: targetUrl, document });
+    const blocks = result.messages[0]?.blocks ?? [];
+
+    expect(blocks.some((block) => block.type === "svg")).toBe(true);
+    expect(blocks.some((block) => block.type === "mathml")).toBe(true);
+    expect(JSON.stringify(blocks)).not.toContain("onload");
+  });
 });

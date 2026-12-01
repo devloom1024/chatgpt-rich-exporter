@@ -161,6 +161,7 @@ function blocksFromDom(element: Element): Block[] {
   clone.querySelectorAll("script,style,template").forEach((node) => node.remove());
   const extracted = new Set<Element>();
   clone.querySelectorAll("img").forEach((img) => { blocks.push({ type: "image", src: img.getAttribute("src") || "", alt: img.getAttribute("alt") || "" }); extracted.add(img); });
+  clone.querySelectorAll("svg").forEach((svg) => { blocks.push({ type: "svg", markup: sanitizeMarkup(svg.outerHTML) }); extracted.add(svg); });
   clone.querySelectorAll("a[href]").forEach((link) => { blocks.push({ type: "link", href: link.getAttribute("href") || "", label: link.textContent?.trim() || "" }); extracted.add(link); });
   clone.querySelectorAll("table").forEach((table) => {
     const rows = Array.from(table.querySelectorAll("tr")).map((row) => Array.from(row.querySelectorAll("th,td")).map((cell) => cell.textContent?.trim() || ""));
@@ -170,6 +171,7 @@ function blocksFromDom(element: Element): Block[] {
     extracted.add(table);
   });
   clone.querySelectorAll(".math-inline,[data-formula],code.formula").forEach((formula) => { blocks.push({ type: "formula", value: formula.textContent || "", display: formula.classList.contains("math-inline") ? "inline" : "block" }); extracted.add(formula); });
+  clone.querySelectorAll("math,mjx-container,.katex").forEach((formula) => { blocks.push({ type: "mathml", markup: sanitizeMarkup(formula.outerHTML), display: formula.matches(".math-inline,.katex") ? "inline" : "block" }); extracted.add(formula); });
   clone.querySelectorAll("[data-component],[data-block-type],[data-testid*='widget']").forEach((component) => {
     if (component === element || extracted.has(component)) return;
     const componentName = component.getAttribute("data-component") || component.getAttribute("data-block-type") || component.getAttribute("data-testid") || "unknown";
@@ -209,3 +211,10 @@ function isVisible(element: Element): boolean {
 function roleFrom(value?: string | null): MessageRole { const role = (value || "").toLowerCase(); return role === "user" || role === "assistant" || role === "system" ? role : "unknown"; }
 function stringValue(value: unknown): string { return typeof value === "string" ? value : value == null ? "" : typeof value === "number" || typeof value === "boolean" ? String(value) : ""; }
 function stringifyCell(value: unknown): string { return typeof value === "string" ? value : value == null ? "" : JSON.stringify(value); }
+
+function sanitizeMarkup(value: string): string {
+  return value
+    .replace(/<script[\s\S]*?<\/script>/gi, "")
+    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+    .replace(/\s(?:href|xlink:href)\s*=\s*["']\s*javascript:[^"']*["']/gi, "");
+}

@@ -23,4 +23,23 @@ describe("共享页 HTML 快照", () => {
       expect(result.content).not.toContain("<h4");
     }
   });
+
+  it("保留图形结构并移除快照中的脚本和事件属性", () => {
+    const state = JSON.stringify({ conversation: { messages: [
+      { id: "m1", role: "assistant", content: "图形" }
+    ] } });
+    const document = documentFrom(
+      "<ol aria-label='对话'><li><p>图形</p><svg onload='alert(1)'><path d='M0 0'/></svg><script>alert(2)</script></li></ol>",
+      [state]
+    );
+    const messages = parsePage({ url: "https://chatgpt.com/share/abc123", document }).messages;
+    const result = renderSnapshotHtml(document, messages, ["m1"]);
+
+    expect(result?.ok).toBe(true);
+    if (result?.ok) {
+      expect(result.content).toContain("<svg");
+      expect(result.content).not.toContain("onload");
+      expect(result.content).not.toContain("<script");
+    }
+  });
 });
