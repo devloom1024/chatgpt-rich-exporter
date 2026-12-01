@@ -2,6 +2,7 @@ export type MessageRole = "user" | "assistant" | "system" | "unknown";
 
 export type Block =
   | { type: "text"; value: string }
+  | { type: "markdown"; value: string }
   | { type: "table"; headers: string[]; rows: string[][] }
   | { type: "formula"; value: string; display: "inline" | "block" }
   | { type: "image"; src: string; alt: string }

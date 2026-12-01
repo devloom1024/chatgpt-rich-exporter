@@ -124,4 +124,16 @@ describe("内容归一化与组件降级", () => {
     expect(renderHtml(messages)).toContain("未知角色");
     expect(renderHtml(messages)).not.toContain("<tool>");
   });
+
+  it("SP-030A Markdown block keeps source syntax and renders a safe preview", () => {
+    const messages = [message("m1", "assistant", [{ type: "markdown", value: "# 标题\n\n**重点**\n\n- 一项" }])];
+    const markdown = renderMarkdown(messages);
+    const html = renderHtml(messages);
+
+    expect(markdown).toContain("# 标题");
+    expect(markdown).toContain("**重点**");
+    expect(html).toContain("<h1>标题</h1>");
+    expect(html).toContain("<strong>重点</strong>");
+    expect(html).toContain("<li>一项</li>");
+  });
 });

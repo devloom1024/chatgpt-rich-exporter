@@ -15,6 +15,7 @@ export function exportSelected(
   const hasVisibleContent = selected.some((message) => message.blocks.some((block) => {
     switch (block.type) {
       case "text":
+      case "markdown":
       case "formula": return Boolean(block.value.trim());
       case "link": return Boolean((block.label || block.href).trim());
       case "image": return Boolean(block.src.trim());

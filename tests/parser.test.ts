@@ -145,6 +145,15 @@ describe("内嵌 JSON 解析", () => {
     expect(result.messages[0]).toMatchObject({ id: "m1", role: "unknown", label: "未知角色" });
     expect(result.messages[0]?.blocks).toContainEqual({ type: "text", value: "无角色文本" });
   });
+
+  it("SP-014A 助手消息优先保留 fallbackMarkdown", () => {
+    const fixture = JSON.stringify({ conversation: { messages: [
+      { id: "m1", role: "assistant", content: "纯文本", source: { dil: { fallbackMarkdown: "# 标题\n\n**重点**" } } }
+    ] } });
+    const result = parsePage({ url: targetUrl, document: documentFrom("", [fixture]) });
+
+    expect(result.messages[0]?.blocks).toEqual([{ type: "markdown", value: "# 标题\n\n**重点**" }]);
+  });
 });
 
 describe("DOM 降级解析", () => {

@@ -119,8 +119,13 @@ function makeMessage(input: { id?: string; role: MessageRole; blocks: Block[]; o
 }
 
 function blocksFromJson(record: Record<string, unknown>): Block[] {
+  const source = record.source && typeof record.source === "object" ? record.source as Record<string, unknown> : undefined;
+  const dil = source?.dil && typeof source.dil === "object" ? source.dil as Record<string, unknown> : undefined;
+  const fallbackMarkdown = stringValue(dil?.fallbackMarkdown);
   const content = record.content ?? record.message ?? record.blocks ?? record.parts ?? record.text;
   const blocks: Block[] = [];
+  if (fallbackMarkdown && stringValue(record.role) === "assistant") blocks.push({ type: "markdown", value: fallbackMarkdown });
+  if (blocks.length) return blocks;
   if (typeof content === "string") blocks.push({ type: "text", value: content });
   else if (Array.isArray(content)) content.forEach((item) => appendJsonBlock(blocks, item));
   else if (content && typeof content === "object") {

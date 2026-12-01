@@ -3,6 +3,7 @@ import { exportSelected } from "../core/export";
 import { parsePage } from "../core/parser";
 import { identifyPage } from "../core/page";
 import { getMessagesResponse } from "../core/panel";
+import { renderSnapshotHtml } from "../core/snapshot";
 
 export type PageResponse = MessagesResponse | MessagesErrorResponse;
 
@@ -30,7 +31,12 @@ export function handlePageRequest(request: unknown, document: Document, url: str
     const { selectedIds, format } = request as { selectedIds?: unknown; format?: unknown };
     const ids = Array.isArray(selectedIds) ? selectedIds.filter((id): id is string => typeof id === "string") : [];
     if (ids.some((id) => !parsed.messages.some((message) => message.id === id))) return { ok: false, errorCode: "STALE_SELECTION", message: "当前页面消息已更新，请重新选择" };
-    return exportSelected(parsed.messages, ids, typeof format === "string" ? format : "");
+    const requestedFormat = typeof format === "string" ? format : "";
+    if (requestedFormat === "html") {
+      const snapshot = renderSnapshotHtml(document, parsed.messages, ids);
+      if (snapshot) return snapshot;
+    }
+    return exportSelected(parsed.messages, ids, requestedFormat);
   } catch { return { ok: false, errorCode: "PARSE_FAILED", message: "解析共享对话失败，请刷新后重试" }; }
 }
 
