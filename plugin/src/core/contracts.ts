@@ -19,6 +19,49 @@ export type Message = {
   order: number;
 };
 
+export type ExportAsset = {
+  id: string;
+  kind: "image" | "svg" | "font" | "other";
+  mime: string;
+  sourceUrl?: string;
+  localPath?: string;
+  content?: string | Uint8Array;
+  status: "embedded" | "downloaded" | "external" | "failed";
+};
+
+export type FidelitySnapshot = {
+  messageFragments: Record<string, string>;
+  stylesheets: string[];
+  inlineStyles: string[];
+};
+
+export type ConversationMetadata = {
+  capturedAt?: string;
+  messageCount: number;
+};
+
+export type ConversationDocument = {
+  id: string;
+  title: string;
+  sourceUrl: string;
+  source: ParseSource;
+  messages: Message[];
+  assets: ExportAsset[];
+  metadata: ConversationMetadata;
+  fidelity?: FidelitySnapshot;
+};
+
+export type ExportBundleFile = {
+  path: string;
+  mime: string;
+  content: string | Uint8Array;
+};
+
+export type ExportBundle = {
+  entry: string;
+  files: ExportBundleFile[];
+};
+
 export type ParseSource = "embedded-json" | "dom" | "none";
 export type ErrorCode =
   | "UNSUPPORTED_PAGE"
@@ -43,9 +86,9 @@ export type PageResult = {
   message: string;
 };
 
-export type ExportFormat = "markdown" | "html";
+export type ExportFormat = "markdown" | "markdown-package" | "mdx-package" | "html";
 export type ExportResult =
-  | { ok: true; content: string; mime: string; extension: "md" | "html" }
+  | { ok: true; content: string | Uint8Array; mime: string; extension: "md" | "html" | "zip" }
   | { ok: false; errorCode: ErrorCode };
 
 export type PanelSnapshot = {

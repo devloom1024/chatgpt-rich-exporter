@@ -18,26 +18,33 @@ const mdCell = (value: string) => mdLabel(value).replace(/\|/g, "\\|");
 const mdUrl = (value: string) => value.replace(/[\s()<>\\"']/g, (character) => encodeURIComponent(character));
 const htmlEscape = (value: string) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 
-function markdownBlock(block: Message["blocks"][number]): string {
+function markdownBlock(block: Message["blocks"][number], assetPaths?: Map<string, string>): string {
   switch (block.type) {
     case "text": return mdText(block.value);
     case "markdown": return block.value;
     case "mathml": return sanitizeMarkup(block.markup);
-    case "svg": return sanitizeMarkup(block.markup);
+    case "svg": return assetPaths?.get(block.markup)
+      ? `![SVG 图形](${assetPaths.get(block.markup)})`
+      : sanitizeMarkup(block.markup);
     case "table": {
       const header = block.headers.length ? block.headers : (block.rows[0] || []).map(() => "");
       const rows = block.headers.length ? block.rows : block.rows.slice(1);
       return [`| ${header.map(mdCell).join(" | ")} |`, `| ${header.map(() => "---").join(" | ")} |`, ...rows.map((row) => `| ${header.map((_, index) => mdCell(row[index] || "")).join(" | ")} |`)].join("\n");
     }
     case "formula": return block.value;
-    case "image": { const url = safeImageUrl(block.src); return url ? `![${mdLabel(block.alt || "")}](${mdUrl(url)})` : mdText(block.alt || "图片地址不受支持"); }
+    case "image": {
+      const assetPath = assetPaths?.get(block.src);
+      if (assetPath) return `![${mdLabel(block.alt || "")}](${assetPath})`;
+      const url = safeImageUrl(block.src);
+      return url ? `![${mdLabel(block.alt || "")}](${mdUrl(url)})` : mdText(block.alt || "图片地址不受支持");
+    }
     case "link": { const url = safeUrl(block.href); return url ? `[${mdLabel(block.label)}](${mdUrl(url)})` : mdText(block.label || "链接地址不受支持"); }
     case "unknown": return `（未知组件）${mdText(visibleFallback(block.fallback))}`;
   }
 }
 
-export function renderMarkdown(messages: Message[]): string {
-  return messages.map((message) => `## ${roleLabel(message)}\n\n${message.blocks.map(markdownBlock).filter(Boolean).join("\n\n")}`).filter(Boolean).join("\n\n");
+export function renderMarkdown(messages: Message[], assetPaths?: Map<string, string>): string {
+  return messages.map((message) => `## ${roleLabel(message)}\n\n${message.blocks.map((block) => markdownBlock(block, assetPaths)).filter(Boolean).join("\n\n")}`).filter(Boolean).join("\n\n");
 }
 
 function htmlBlock(block: Message["blocks"][number]): string {
@@ -121,6 +128,6 @@ function sanitizeMarkup(value: string): string {
     .replace(/\s(?:href|xlink:href)\s*=\s*["']\s*javascript:[^"']*["']/gi, "");
 }
 
-export function render(_messages: Message[], format: ExportFormat): string {
+export function render(_messages: Message[], format: Extract<ExportFormat, "markdown" | "html">): string {
   return format === "markdown" ? renderMarkdown(_messages) : renderHtml(_messages);
 }

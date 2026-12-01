@@ -1,27 +1,21 @@
 {
-  "name": "chatgpt-shared-conversation-exporter",
-  "version": "0.1.0",
+  "name": "chatgpt-content-exporter-workspace",
   "private": true,
-  "type": "module",
+  "workspaces": [
+    "plugin",
+    "mdx-preview"
+  ],
   "scripts": {
-    "test": "vitest run",
-    "test:watch": "vitest",
-    "typecheck": "tsc --noEmit",
-    "build": "wxt build",
-    "dev": "wxt --no-open",
-    "preview": "vite --host 127.0.0.1 --port 4174"
-  },
-  "dependencies": {
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0"
-  },
-  "devDependencies": {
-    "@types/jsdom": "^21.1.7",
-    "jsdom": "^26.0.0",
-    "typescript": "^5.7.3",
-    "vitest": "^3.0.5",
-    "wxt": "^0.20.6",
-    "@types/react": "^19.0.0",
-    "@types/react-dom": "^19.0.0"
+    "test": "npm run test:plugin && npm run test:mdx",
+    "test:plugin": "npm --workspace plugin run test",
+    "test:mdx": "npm --workspace mdx-preview run test",
+    "typecheck": "npm run typecheck:plugin && npm run typecheck:mdx",
+    "typecheck:plugin": "npm --workspace plugin run typecheck",
+    "typecheck:mdx": "npm --workspace mdx-preview run typecheck",
+    "build": "npm run build:plugin && npm run build:mdx",
+    "build:plugin": "npm --workspace plugin run build",
+    "build:mdx": "npm --workspace mdx-preview run build",
+    "dev:plugin": "npm --workspace plugin run dev",
+    "dev:mdx": "npm --workspace mdx-preview run dev"
   }
 }

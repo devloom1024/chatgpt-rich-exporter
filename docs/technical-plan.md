@@ -21,6 +21,11 @@
 
 当前仓库采用 WXT、React、TypeScript 和 Vitest。
 
+当前目录采用两个 workspace：
+
+- `plugin/` 提供 Chrome Manifest V3 插件。
+- `mdx-preview/` 提供 React + MDX 预览应用。
+
 ## 2. 页面数据评估
 
 目标共享页当前会把会话数据嵌入 `script[type="application/json"]`。其中可以找到包含 `conversation.messages` 的状态对象。
@@ -48,11 +53,15 @@ Content Script
     +-- DOM 降级解析器
     |
     v
-统一消息模型
+ConversationDocument
     |
     +-- Side Panel 选择和预览
     |
     +-- Markdown 渲染器
+    |
+    +-- Markdown 资源包
+    |
+    +-- MDX 资源包
     |
     +-- HTML 渲染器
     |
@@ -103,7 +112,7 @@ type Block =
   | { type: "unknown"; component: string; fallback: string }
 ```
 
-统一模型让解析、选择、预览和导出彼此解耦。
+`ConversationDocument` 包含标题、来源、消息、资源表和可选的高保真 HTML 快照。统一模型让解析、选择、预览和导出彼此解耦。
 
 ## 5. 数据获取策略
 
@@ -174,7 +183,7 @@ Side Panel 当前提供：
 - 数据来源标识。
 - 消息逐条勾选。
 - 全选和清空。
-- Markdown 与 HTML 格式切换。
+- Markdown、Markdown 资源包、MDX 资源包与 HTML 格式切换。
 - 选中内容预览。
 - 刷新或重新连接。
 - 错误和失效选择提示。
@@ -188,6 +197,7 @@ Side Panel 当前提供：
 
 - `sidePanel` 用于展示导出控制面板。
 - `downloads` 用于保存 Markdown 和 HTML 文件。
+- `downloads` 也用于保存 ZIP 资源包。
 - `tabs` 用于查询当前活动页面。
 - `https://chatgpt.com/share/*` 用于注入 Content Script。
 
@@ -204,12 +214,15 @@ Side Panel 当前提供：
 
 当前测试覆盖：
 
-- 53 个 Vitest 测试。
+- 59 个 Vitest 测试，其中插件 56 个，MDX 预览 3 个。
 - JSON 消息数组解析。
 - DOM 消息解析。
 - 表格、公式、MathML、SVG、图片、链接和未知组件。
 - 空选择、无效格式和下载失败。
 - 页面更新后的选择恢复。
+- Markdown 资源包 ZIP 文件清单。
+- MDX 资源包 ZIP 文件清单。
+- MDX 组件编译和资源包加载。
 
 ## 10. 当前完成状态
 
@@ -233,14 +246,17 @@ Side Panel 当前提供：
 - SVG 和 MathML 的 DOM 降级提取及安全清理。
 - HTML 快照对共享页原始图形结构的保留和脚本属性清理。
 - 统一导出文档、资源表和导出产物方案。
+- `plugin/` 和 `mdx-preview/` workspace 重组。
+- `ConversationDocument` 和 `ExportBundle`。
+- Markdown 资源包导出。
+- MDX 资源包导出。
+- MDX 预览应用和 ZIP 资源包加载。
+- ego-browser 对 MDX 预览页面和 ZIP 资源包的验证。
 
 待增强：
 
-- 重组为 `plugin/` 和 `mdx-preview/` 两个 workspace。
-- 将现有消息模型升级为 `ConversationDocument`。
-- 增加 Markdown 资源包和 MDX 资源包。
 - 增加更完整的动态组件专用渲染器。
-- 增加图片本地化和资源包导出。
+- 增加远程图片的本地化下载。
 - 优化 Side Panel 的视觉布局。
 
 ## 11. 验收标准
@@ -249,7 +265,10 @@ Side Panel 当前提供：
 - 可以识别全部可见消息。
 - 可以单独选择消息并保持原顺序。
 - Markdown 下载内容与选中消息一致。
+- Markdown 资源包包含 `conversation.md`、`manifest.json` 和 SVG 资源。
+- MDX 资源包包含 `conversation.mdx`、`conversation-data.json` 和清单。
 - HTML 下载文件可以直接打开。
+- `mdx-preview` 可以加载 JSON、MDX 和 ZIP 资源包。
 - 无效页面、空消息、连接断开和失效选择都有明确提示。
 - `npm run typecheck` 通过。
 - `npm test -- --run` 通过。

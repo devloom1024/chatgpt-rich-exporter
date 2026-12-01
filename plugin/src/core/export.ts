@@ -1,4 +1,6 @@
-import type { ExportFormat, ExportResult, Message } from "./contracts";
+import { zipSync, strToU8 } from "fflate";
+import type { ConversationDocument, ExportFormat, ExportResult, Message } from "./contracts";
+import { createMarkdownBundle, createMdxBundle } from "./bundle";
 import { render } from "./render";
 
 export function exportSelected(
@@ -26,16 +28,55 @@ export function exportSelected(
     }
   }));
   if (!hasVisibleContent) return { ok: false, errorCode: "EMPTY_EXPORT" };
-  const content = render(selected, format);
+  const content = render(selected, format as "markdown" | "html");
   if (!content.trim()) return { ok: false, errorCode: "EMPTY_EXPORT" };
   return format === "markdown"
     ? { ok: true, content, mime: "text/markdown;charset=utf-8", extension: "md" }
     : { ok: true, content, mime: "text/html;charset=utf-8", extension: "html" };
 }
 
+export function exportBundleSelected(
+  document: ConversationDocument,
+  selectedIds: string[],
+  format: ExportFormat | string
+): ExportResult {
+  if (selectedIds.length === 0) return { ok: false, errorCode: "NO_SELECTION" };
+  if (format !== "markdown-package" && format !== "mdx-package") {
+    return { ok: false, errorCode: "UNSUPPORTED_FORMAT" };
+  }
+
+  const bundle = format === "markdown-package"
+    ? createMarkdownBundle(document, selectedIds)
+    : createMdxBundle(document, selectedIds);
+  if (!bundle.files.some((file) => typeof file.content === "string" && file.content.trim())) {
+    return { ok: false, errorCode: "EMPTY_EXPORT" };
+  }
+  const archive = zipSync(Object.fromEntries(bundle.files.map((file) => [
+    file.path,
+    typeof file.content === "string" ? strToU8(file.content) : file.content
+  ])));
+  return {
+    ok: true,
+    content: archive,
+    mime: "application/zip",
+    extension: "zip"
+  };
+}
+
+export function exportDocumentSelected(
+  document: ConversationDocument,
+  selectedIds: string[],
+  format: ExportFormat | string
+): ExportResult {
+  if (format === "markdown-package" || format === "mdx-package") {
+    return exportBundleSelected(document, selectedIds, format);
+  }
+  return exportSelected(document.messages, selectedIds, format);
+}
+
 export function downloadExport(
   result: ExportResult,
-  download: (content: string, mime: string, extension: string) => void
+  download: (content: string | Uint8Array, mime: string, extension: string) => void
 ): ExportResult {
   if (!result.ok) return result;
   try {
@@ -48,7 +89,7 @@ export function downloadExport(
 
 export async function downloadExportAsync(
   result: ExportResult,
-  download: (content: string, mime: string, extension: string) => Promise<void>
+  download: (content: string | Uint8Array, mime: string, extension: string) => Promise<void>
 ): Promise<ExportResult> {
   if (!result.ok) return result;
   try {

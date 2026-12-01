@@ -1,0 +1,230 @@
+import type { ConversationDocument, ExportAsset, ExportBundle, Message } from "./contracts";
+import { renderMarkdown } from "./render";
+import { selectMessages } from "./document";
+
+export function createMarkdownBundle(
+  document: ConversationDocument,
+  selectedIds: string[]
+): ExportBundle {
+  const selected = selectMessages(document, selectedIds);
+  const assets = collectAssets(selected);
+  const files: ExportBundle["files"] = [
+    {
+      path: "conversation.md",
+      mime: "text/markdown;charset=utf-8",
+      content: renderMarkdown(selected.messages, assets.paths)
+    },
+    {
+      path: "manifest.json",
+      mime: "application/json;charset=utf-8",
+      content: JSON.stringify(manifestFor(selected, assets.items), null, 2)
+    }
+  ];
+
+  for (const asset of assets.items) {
+    if (!asset.localPath || asset.content == null) continue;
+    files.push({
+      path: asset.localPath,
+      mime: asset.mime,
+      content: asset.content
+    });
+  }
+
+  return { entry: "conversation.md", files };
+}
+
+export function createMdxBundle(
+  document: ConversationDocument,
+  selectedIds: string[]
+): ExportBundle {
+  const selected = selectMessages(document, selectedIds);
+  const assets = collectAssets(selected);
+  const files: ExportBundle["files"] = [
+    {
+      path: "conversation.mdx",
+      mime: "text/mdx;charset=utf-8",
+      content: renderMdx(selected.messages, assets.items)
+    },
+    {
+      path: "conversation-data.json",
+      mime: "application/json;charset=utf-8",
+      content: JSON.stringify(selected, null, 2)
+    },
+    {
+      path: "manifest.json",
+      mime: "application/json;charset=utf-8",
+      content: JSON.stringify(manifestFor(selected, assets.items), null, 2)
+    },
+    {
+      path: "README.md",
+      mime: "text/markdown;charset=utf-8",
+      content: "# ChatGPT 共享对话 MDX 导出\n\n使用 `mdx-preview` 或 React + MDX 环境打开 `conversation.mdx`。\n"
+    },
+    {
+      path: "runtime/components.tsx",
+      mime: "text/typescript;charset=utf-8",
+      content: mdxRuntimeComponents
+    },
+    {
+      path: "package.json",
+      mime: "application/json;charset=utf-8",
+      content: JSON.stringify({
+        private: true,
+        type: "module",
+        dependencies: {
+          "@mdx-js/react": "^3.1.0",
+          "react": "^19.0.0"
+        }
+      }, null, 2)
+    }
+  ];
+
+  for (const asset of assets.items) {
+    if (!asset.localPath || asset.content == null) continue;
+    files.push({
+      path: asset.localPath,
+      mime: asset.mime,
+      content: asset.content
+    });
+  }
+
+  return { entry: "conversation.mdx", files };
+}
+
+function manifestFor(document: ConversationDocument, assets: ExportAsset[]) {
+  return {
+    version: 1,
+    id: document.id,
+    title: document.title,
+    sourceUrl: document.sourceUrl,
+    source: document.source,
+    messageIds: document.messages.map((message) => message.id),
+    assets: assets.map(({ content: _content, ...asset }) => asset)
+  };
+}
+
+function renderMdx(messages: Message[], assets: ExportAsset[]): string {
+  const assetPaths = new Map(assets.flatMap((asset) => {
+    const path = asset.localPath || asset.sourceUrl || "";
+    return path ? [[asset.id, path], [asset.sourceUrl || asset.id, path], [typeof asset.content === "string" ? asset.content : "", path]] : [];
+  }));
+  const body = messages.map((message) => {
+    const blocks = message.blocks.map((block) => {
+      switch (block.type) {
+        case "text": return `<TextBlock value={${JSON.stringify(block.value)}} />`;
+        case "markdown": return `<MarkdownBlock value={${JSON.stringify(block.value)}} />`;
+        case "table": return `<ConversationTable headers={${JSON.stringify(block.headers)}} rows={${JSON.stringify(block.rows)}} />`;
+        case "formula": return `<Formula value={${JSON.stringify(block.value)}} display=${JSON.stringify(block.display)} />`;
+        case "mathml": return `<Formula value={${JSON.stringify(block.markup)}} display=${JSON.stringify(block.display)} />`;
+        case "svg": return `<SvgBlock src={${JSON.stringify(assetPaths.get(block.markup) || "")}} markup={${JSON.stringify(block.markup)}} />`;
+        case "image": return `<ImageBlock src={${JSON.stringify(assetPaths.get(block.src) || block.src)}} alt={${JSON.stringify(block.alt)}} />`;
+        case "link": return `<LinkBlock href={${JSON.stringify(block.href)}} label={${JSON.stringify(block.label)}} />`;
+        case "unknown": return `<UnknownBlock component={${JSON.stringify(block.component)}} fallback={${JSON.stringify(block.fallback)}} />`;
+      }
+    }).filter(Boolean).join("\n\n");
+    return `<Message role={${JSON.stringify(message.role)}} label={${JSON.stringify(message.label)}}>\n\n${blocks}\n\n</Message>`;
+  }).join("\n\n");
+  return `import { Message, TextBlock, MarkdownBlock, ConversationTable, Formula, SvgBlock, ImageBlock, LinkBlock, UnknownBlock } from "./runtime/components";\n\n${body}\n`;
+}
+
+const mdxRuntimeComponents = `import type { ReactNode } from "react";
+
+export function Message({ role, label, children }: { role?: string; label?: string; children?: ReactNode }) {
+  return <article><h2>{label || role || "消息"}</h2>{children}</article>;
+}
+
+export function TextBlock({ value }: { value: string }) {
+  return <p>{value}</p>;
+}
+
+export function MarkdownBlock({ value }: { value: string }) {
+  return <pre>{value}</pre>;
+}
+
+export function ConversationTable({ headers, rows }: { headers: string[]; rows: string[][] }) {
+  return <table><thead><tr>{headers.map((header) => <th key={header}>{header}</th>)}</tr></thead><tbody>{rows.map((row, rowIndex) => <tr key={rowIndex}>{row.map((cell, cellIndex) => <td key={cellIndex}>{cell}</td>)}</tr>)}</tbody></table>;
+}
+
+export function Formula({ value }: { value: string }) {
+  return <code>{value}</code>;
+}
+
+export function SvgBlock({ src, markup }: { src?: string; markup?: string }) {
+  return markup ? <span dangerouslySetInnerHTML={{ __html: sanitizeMarkup(markup) }} /> : <img src={src} alt="SVG 图形" />;
+}
+
+export function ImageBlock({ src, alt }: { src: string; alt?: string }) {
+  return <img src={src} alt={alt || ""} />;
+}
+
+export function LinkBlock({ href, label }: { href: string; label: string }) {
+  return <a href={href}>{label}</a>;
+}
+
+export function UnknownBlock({ component, fallback }: { component: string; fallback?: ReactNode }) {
+  return <p>（{component}）{fallback || "暂不支持的组件"}</p>;
+}
+
+function sanitizeMarkup(value: string): string {
+  return value
+    .replace(/<script[\\s\\S]*?<\\/script>/gi, "")
+    .replace(/\\son[a-z]+\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s>]+)/gi, "")
+    .replace(/\\s(?:href|xlink:href)\\s*=\\s*["']\\s*javascript:[^"']*["']/gi, "");
+}
+`;
+
+function collectAssets(document: ConversationDocument): {
+  items: ExportAsset[];
+  paths: Map<string, string>;
+} {
+  const items = [...document.assets];
+  const paths = new Map<string, string>();
+  const add = (asset: ExportAsset, keys: string[]) => {
+    items.push(asset);
+    const path = asset.localPath || asset.sourceUrl || "";
+    for (const key of keys) if (path) paths.set(key, path);
+  };
+
+  for (const message of document.messages) {
+    for (const block of message.blocks) {
+      if (block.type === "svg" && !paths.has(block.markup)) {
+        const asset = createEmbeddedAsset("svg", "image/svg+xml", block.markup, message.id, items.length);
+        add(asset, [block.markup, asset.id]);
+      }
+      if (block.type === "image" && !paths.has(block.src)) {
+        const asset = createExternalAsset(block.src, message.id, items.length);
+        add(asset, [block.src, asset.id]);
+      }
+    }
+  }
+  return { items, paths };
+}
+
+function createEmbeddedAsset(
+  kind: ExportAsset["kind"],
+  mime: string,
+  content: string,
+  messageId: string,
+  index: number
+): ExportAsset {
+  const id = `${kind}-${messageId}-${index}`;
+  return {
+    id,
+    kind,
+    mime,
+    localPath: `assets/${kind}/${id}.${kind === "svg" ? "svg" : "bin"}`,
+    content,
+    status: "embedded"
+  };
+}
+
+function createExternalAsset(sourceUrl: string, messageId: string, index: number): ExportAsset {
+  const id = `image-${messageId}-${index}`;
+  return {
+    id,
+    kind: "image",
+    mime: "application/octet-stream",
+    sourceUrl,
+    status: "external"
+  };
+}

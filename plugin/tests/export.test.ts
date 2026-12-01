@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { downloadExport, exportSelected } from "../src/core/export";
+import { unzipSync, strFromU8 } from "fflate";
+import { downloadExport, exportBundleSelected, exportSelected } from "../src/core/export";
+import { documentFromMessages } from "../src/core/document";
 import { renderHtml, renderMarkdown } from "../src/core/render";
 import { message, text } from "./fixtures";
 
@@ -102,6 +104,41 @@ describe("Markdown 和 HTML 导出", () => {
     if (result.ok) {
       expect(result.content).toContain("<svg>");
       expect(result.content).toContain("<math>");
+    }
+  });
+
+  it("SP-047 Markdown 资源包包含入口、清单和 SVG 资源", () => {
+    const document = documentFromMessages([message("m1", "assistant", [
+      { type: "svg", markup: "<svg><path d=\"M0 0\"/></svg>" }
+    ])]);
+    const result = exportBundleSelected(document, ["m1"], "markdown-package");
+
+    expect(result).toMatchObject({ ok: true, mime: "application/zip", extension: "zip" });
+    if (result.ok) {
+      const files = unzipSync(result.content as Uint8Array);
+      expect(Object.keys(files)).toEqual(expect.arrayContaining([
+        "conversation.md",
+        "manifest.json",
+        expect.stringMatching(/^assets\/svg\//)
+      ]));
+      expect(strFromU8(files["conversation.md"])).toContain("assets/svg/");
+    }
+  });
+
+  it("SP-048 MDX 资源包引用受控组件", () => {
+    const document = documentFromMessages([message("m1", "assistant", [
+      text("你好")
+    ])]);
+    const result = exportBundleSelected(document, ["m1"], "mdx-package");
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      const files = unzipSync(result.content as Uint8Array);
+      const mdx = strFromU8(files["conversation.mdx"]);
+      expect(mdx).toContain("<Message");
+      expect(mdx).toContain("./runtime/components");
+      expect(files["runtime/components.tsx"]).toBeDefined();
+      expect(strFromU8(files["conversation-data.json"])).toContain("\"messageCount\": 1");
     }
   });
 });
