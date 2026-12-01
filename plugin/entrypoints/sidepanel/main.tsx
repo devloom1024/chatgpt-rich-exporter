@@ -78,7 +78,9 @@ function App() {
     const downloaded = await downloadExportAsync(result, async (content, mime, extension) => {
       let url = "";
       try {
-        const blobContent = typeof content === "string" ? content : content as unknown as BlobPart;
+        const blobContent: BlobPart = result.ok && result.encoding === "base64"
+          ? base64ToBytes(content) as unknown as BlobPart
+          : content;
         url = URL.createObjectURL(new Blob([blobContent], { type: mime }));
         await new Promise<void>((resolve, reject) => {
           try {
@@ -94,6 +96,13 @@ function App() {
   };
   const displayNotice = notice === "PARTIAL_SELECTION_INVALIDATED" ? "部分选择已失效" : errorLabel(notice);
   return h("main", { className: "panel" }, h("style", null, `body{margin:0;font:14px system-ui;color:#17202a;background:#f7f8fa}.panel{padding:16px}.toolbar{display:flex;gap:8px;align-items:center;margin:12px 0;flex-wrap:wrap}.messages{display:grid;gap:8px}.message{background:#fff;border:1px solid #dde2e8;border-radius:8px;padding:10px}.excerpt{display:block;color:#59636e;margin:6px 0 0 22px}.preview{width:100%;height:42vh;border:1px solid #dde2e8;border-radius:8px;background:#fff}.error{color:#b42318}.meta{color:#59636e;font-size:12px}`), h("h1", null, "共享对话导出"), response && h("p", { className: "meta" }, response.title, " · ", sourceLabel(response.source)), notice && h("p", { className: "error" }, displayNotice), h("div", { className: "toolbar" }, h("button", { onClick: refresh }, "刷新/重连"), h("button", { onClick: () => setSelected(ids) }, "全选"), h("button", { onClick: () => setSelected([]) }, "清空"), h("select", { value: format, onChange: (event: Event) => setFormat((event.target as HTMLSelectElement).value as ExportFormat) }, h("option", { value: "markdown" }, "Markdown"), h("option", { value: "markdown-package" }, "Markdown 资源包"), h("option", { value: "mdx-package" }, "MDX 资源包"), h("option", { value: "html" }, "HTML")), h("button", { disabled: pageBlocked || !selected.length, onClick: download }, "导出")), h("section", { className: "messages" }, response?.summaries.map((summary) => h("label", { className: "message", key: summary.id }, h("input", { type: "checkbox", checked: selected.includes(summary.id), onChange: () => toggle(summary.id) }), ` ${summary.label} · ${summary.role} · ${summary.id}`, summary.excerpt && h("span", { className: "excerpt" }, summary.excerpt)))), h("h2", null, "预览"), h("iframe", { className: "preview", title: "选中消息预览", sandbox: "", srcDoc: preview || "<p>请选择消息</p>" }));
+}
+
+function base64ToBytes(value: string): Uint8Array {
+  const binary = atob(value);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  return bytes;
 }
 
 createRoot(document.getElementById("root")!).render(h(App, null));

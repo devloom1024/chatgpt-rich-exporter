@@ -4,7 +4,7 @@ import { BlockView } from "./Blocks";
 export function ConversationView({ document }: { document: ConversationDocument }) {
   const assets = Object.fromEntries(
     document.assets.flatMap((asset) => {
-      const path = asset.localPath || asset.sourceUrl || "";
+      const path = asset.sourceUrl || asset.localPath || "";
       return [
         [asset.id, path],
         [asset.sourceUrl || asset.id, path]

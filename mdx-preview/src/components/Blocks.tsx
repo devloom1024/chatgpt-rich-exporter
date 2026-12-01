@@ -1,4 +1,5 @@
 import type { Block } from "../../../plugin/src/core/contracts";
+import { MarkdownBlock } from "./MdxComponents";
 
 type BlockProps = {
   block: Block;
@@ -10,7 +11,7 @@ export function BlockView({ block, assets }: BlockProps) {
     case "text":
       return <p>{block.value}</p>;
     case "markdown":
-      return <pre className="markdown-block">{block.value}</pre>;
+      return <MarkdownBlock value={block.value} />;
     case "formula":
       return <code className={`formula ${block.display}`}>{block.value}</code>;
     case "mathml":

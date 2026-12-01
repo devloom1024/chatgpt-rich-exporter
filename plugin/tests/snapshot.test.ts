@@ -10,7 +10,7 @@ describe("共享页 HTML 快照", () => {
       { id: "m2", role: "assistant", content: "回答" }
     ] } });
     const document = documentFrom(
-      "<ol aria-label='对话'><li><h4 aria-label='你说：'>你说：</h4><p>你好</p><button>复制</button></li><li><h4 aria-label='ChatGPT 说：'>ChatGPT 说：</h4><p>回答</p><button>分享</button></li></ol>",
+      "<ol aria-label='对话'><li><h4 aria-label='你说：'>你说：</h4><p>你好</p><button>复制</button></li><li><h4 aria-label='ChatGPT 说：'>ChatGPT 说：</h4><div aria-hidden='true'></div><p>回答</p><button>分享</button></li></ol>",
       [state]
     );
     const messages = parsePage({ url: "https://chatgpt.com/share/abc123", document }).messages;
@@ -21,6 +21,10 @@ describe("共享页 HTML 快照", () => {
       expect(result.content).toContain("回答");
       expect(result.content).not.toContain("分享");
       expect(result.content).not.toContain("<h4");
+      expect(result.content).not.toContain("aria-hidden");
+      expect(result.content).toContain("color-scheme: light");
+      expect(result.content).toContain("article, article *");
+      expect(result.content).toContain("background-color: #ffffff !important");
     }
   });
 

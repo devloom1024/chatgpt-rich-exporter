@@ -57,9 +57,10 @@ export function exportBundleSelected(
   ])));
   return {
     ok: true,
-    content: archive,
+    content: bytesToBase64(archive),
     mime: "application/zip",
-    extension: "zip"
+    extension: "zip",
+    encoding: "base64"
   };
 }
 
@@ -76,7 +77,7 @@ export function exportDocumentSelected(
 
 export function downloadExport(
   result: ExportResult,
-  download: (content: string | Uint8Array, mime: string, extension: string) => void
+  download: (content: string, mime: string, extension: string) => void
 ): ExportResult {
   if (!result.ok) return result;
   try {
@@ -89,7 +90,7 @@ export function downloadExport(
 
 export async function downloadExportAsync(
   result: ExportResult,
-  download: (content: string | Uint8Array, mime: string, extension: string) => Promise<void>
+  download: (content: string, mime: string, extension: string) => Promise<void>
 ): Promise<ExportResult> {
   if (!result.ok) return result;
   try {
@@ -98,4 +99,13 @@ export async function downloadExportAsync(
   } catch {
     return { ok: false, errorCode: "DOWNLOAD_FAILED" };
   }
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize));
+  }
+  return btoa(binary);
 }

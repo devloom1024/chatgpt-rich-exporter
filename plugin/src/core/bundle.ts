@@ -1,5 +1,5 @@
 import type { ConversationDocument, ExportAsset, ExportBundle, Message } from "./contracts";
-import { renderMarkdown } from "./render";
+import { renderMarkdown, replaceMarkdownSvgAssets } from "./render";
 import { selectMessages } from "./document";
 
 export function createMarkdownBundle(
@@ -112,7 +112,7 @@ function renderMdx(messages: Message[], assets: ExportAsset[]): string {
     const blocks = message.blocks.map((block) => {
       switch (block.type) {
         case "text": return `<TextBlock value={${JSON.stringify(block.value)}} />`;
-        case "markdown": return `<MarkdownBlock value={${JSON.stringify(block.value)}} />`;
+        case "markdown": return `<MarkdownBlock value={${JSON.stringify(replaceMarkdownSvgAssets(block.value, assetPaths))}} />`;
         case "table": return `<ConversationTable headers={${JSON.stringify(block.headers)}} rows={${JSON.stringify(block.rows)}} />`;
         case "formula": return `<Formula value={${JSON.stringify(block.value)}} display=${JSON.stringify(block.display)} />`;
         case "mathml": return `<Formula value={${JSON.stringify(block.markup)}} display=${JSON.stringify(block.display)} />`;
@@ -195,9 +195,22 @@ function collectAssets(document: ConversationDocument): {
         const asset = createExternalAsset(block.src, message.id, items.length);
         add(asset, [block.src, asset.id]);
       }
+      if (block.type === "markdown") {
+        for (const markup of markdownSvgMarkup(block.value)) {
+          if (paths.has(markup)) continue;
+          const asset = createEmbeddedAsset("svg", "image/svg+xml", markup, message.id, items.length);
+          add(asset, [markup, asset.id]);
+        }
+      }
     }
   }
   return { items, paths };
+}
+
+function markdownSvgMarkup(value: string): string[] {
+  return [...value.matchAll(/```svg\s*\n([\s\S]*?)\n```/gi)]
+    .map((match) => match[1].trim())
+    .filter(Boolean);
 }
 
 function createEmbeddedAsset(

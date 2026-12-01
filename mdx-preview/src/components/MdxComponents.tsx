@@ -1,4 +1,4 @@
-import type { PropsWithChildren, ReactNode } from "react";
+import type { ElementType, PropsWithChildren, ReactNode } from "react";
 
 export function Message({ role, label, children }: PropsWithChildren<{ role?: string; label?: string }>) {
   return <article className={`mdx-message ${role || ""}`}><h2>{label || role || "消息"}</h2>{children}</article>;
@@ -9,7 +9,16 @@ export function TextBlock({ value }: { value: string }) {
 }
 
 export function MarkdownBlock({ value }: { value: string }) {
-  return <pre className="markdown-block">{value}</pre>;
+  return <div className="markdown-block">{value.split("\n").map((line, index) => {
+    const image = /^!\[([^\]]*)\]\(([^)]+)\)$/.exec(line.trim());
+    if (image) return <img key={index} src={safeImageUrl(image[2])} alt={image[1]} />;
+    const heading = /^(#{1,6})\s+(.+)$/.exec(line);
+    if (heading) {
+      const Heading = `h${heading[1].length}` as ElementType;
+      return <Heading key={index}>{heading[2]}</Heading>;
+    }
+    return <span key={index}>{line}<br /></span>;
+  })}</div>;
 }
 
 export function ConversationTable({ headers, rows }: { headers: string[]; rows: string[][] }) {
@@ -54,4 +63,13 @@ function sanitizeMarkup(value: string): string {
     .replace(/<script[\s\S]*?<\/script>/gi, "")
     .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
     .replace(/\s(?:href|xlink:href)\s*=\s*["']\s*javascript:[^"']*["']/gi, "");
+}
+
+function safeImageUrl(value: string): string {
+  try {
+    const url = new URL(value, window.location.href);
+    return ["http:", "https:", "blob:", "data:"].includes(url.protocol) ? url.href : "";
+  } catch {
+    return "";
+  }
 }

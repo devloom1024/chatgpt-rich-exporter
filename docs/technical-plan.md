@@ -175,6 +175,8 @@ HTML 使用独立 CSS，适合离线查看和保留基本结构。
 
 当前版本优先输出共享页 DOM 快照，并在无法匹配页面消息结构时回退到统一模型渲染 HTML。
 
+快照会移除操作控件、隐藏占位节点和无内容的 `aria-hidden` 节点，并在导出文件末尾追加浅色主题 CSS，隔离共享页颜色变量和组件样式对正文、背景、表格及代码块的影响。
+
 ## 7. Side Panel 交互
 
 Side Panel 当前提供：
@@ -214,7 +216,7 @@ Side Panel 当前提供：
 
 当前测试覆盖：
 
-- 59 个 Vitest 测试，其中插件 56 个，MDX 预览 3 个。
+- 61 个 Vitest 测试，其中插件 57 个，MDX 预览 4 个。
 - JSON 消息数组解析。
 - DOM 消息解析。
 - 表格、公式、MathML、SVG、图片、链接和未知组件。
@@ -245,6 +247,7 @@ Side Panel 当前提供：
 - 自动化测试。
 - SVG 和 MathML 的 DOM 降级提取及安全清理。
 - HTML 快照对共享页原始图形结构的保留和脚本属性清理。
+- HTML 快照主题隔离和隐藏占位节点清理。
 - 统一导出文档、资源表和导出产物方案。
 - `plugin/` 和 `mdx-preview/` workspace 重组。
 - `ConversationDocument` 和 `ExportBundle`。

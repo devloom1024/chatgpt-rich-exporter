@@ -88,7 +88,8 @@ export type PageResult = {
 
 export type ExportFormat = "markdown" | "markdown-package" | "mdx-package" | "html";
 export type ExportResult =
-  | { ok: true; content: string | Uint8Array; mime: string; extension: "md" | "html" | "zip" }
+  | { ok: true; content: string; mime: string; extension: "md" | "html"; encoding?: "utf8" }
+  | { ok: true; content: string; mime: "application/zip"; extension: "zip"; encoding: "base64" }
   | { ok: false; errorCode: ErrorCode };
 
 export type PanelSnapshot = {

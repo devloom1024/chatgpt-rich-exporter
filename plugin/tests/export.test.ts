@@ -115,7 +115,7 @@ describe("Markdown 和 HTML 导出", () => {
 
     expect(result).toMatchObject({ ok: true, mime: "application/zip", extension: "zip" });
     if (result.ok) {
-      const files = unzipSync(result.content as Uint8Array);
+      const files = unzipSync(base64ToBytes(result.content));
       expect(Object.keys(files)).toEqual(expect.arrayContaining([
         "conversation.md",
         "manifest.json",
@@ -133,7 +133,7 @@ describe("Markdown 和 HTML 导出", () => {
 
     expect(result.ok).toBe(true);
     if (result.ok) {
-      const files = unzipSync(result.content as Uint8Array);
+      const files = unzipSync(base64ToBytes(result.content));
       const mdx = strFromU8(files["conversation.mdx"]);
       expect(mdx).toContain("<Message");
       expect(mdx).toContain("./runtime/components");
@@ -141,4 +141,29 @@ describe("Markdown 和 HTML 导出", () => {
       expect(strFromU8(files["conversation-data.json"])).toContain("\"messageCount\": 1");
     }
   });
+
+  it("SP-049 Markdown 资源包将 Markdown 中的 SVG 代码块外置", () => {
+    const markup = "<svg viewBox=\"0 0 10 10\"><circle r=\"5\" /></svg>";
+    const markdownValue = ["图形：", "", "```svg", markup, "```"].join("\n");
+    const document = documentFromMessages([message("m1", "assistant", [
+      { type: "markdown", value: markdownValue }
+    ])]);
+    const result = exportBundleSelected(document, ["m1"], "markdown-package");
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      const files = unzipSync(base64ToBytes(result.content));
+      const markdown = strFromU8(files["conversation.md"]);
+      expect(markdown).toContain("![SVG 图形](assets/svg/");
+      expect(markdown).not.toContain("```svg");
+      expect(Object.keys(files)).toEqual(expect.arrayContaining([expect.stringMatching(/^assets\/svg\//)]));
+    }
+  });
 });
+
+function base64ToBytes(value: string): Uint8Array {
+  const binary = atob(value);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  return bytes;
+}

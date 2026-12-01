@@ -22,4 +22,21 @@ describe("MDX 资源包加载", () => {
     expect(loaded.document?.title).toBe("测试");
     expect(loaded.mdx).toContain("<Message>");
   });
+
+  it("把 ZIP 内的 SVG 资源转换为可预览的 data URL", async () => {
+    const file = new File([zipSync({
+      "conversation-data.json": strToU8(JSON.stringify({
+        id: "c2", title: "图形", sourceUrl: "", source: "none", messages: [],
+        assets: [{ id: "svg-1", kind: "svg", mime: "image/svg+xml", localPath: "assets/svg/svg-1.svg", status: "embedded" }],
+        metadata: { messageCount: 0 }
+      })),
+      "conversation.mdx": strToU8("![SVG 图形](assets/svg/svg-1.svg)"),
+      "assets/svg/svg-1.svg": strToU8("<svg></svg>")
+    })], "graphics.zip", { type: "application/zip" });
+
+    const loaded = await loadPreviewFile(file);
+
+    expect(loaded.document?.assets[0]?.sourceUrl).toMatch(/^data:image\/svg\+xml;base64,/);
+    expect(loaded.mdx).toContain("data:image/svg+xml;base64,");
+  });
 });

@@ -21,7 +21,7 @@ const htmlEscape = (value: string) => value.replace(/&/g, "&amp;").replace(/</g,
 function markdownBlock(block: Message["blocks"][number], assetPaths?: Map<string, string>): string {
   switch (block.type) {
     case "text": return mdText(block.value);
-    case "markdown": return block.value;
+    case "markdown": return replaceMarkdownSvgAssets(block.value, assetPaths);
     case "mathml": return sanitizeMarkup(block.markup);
     case "svg": return assetPaths?.get(block.markup)
       ? `![SVG 图形](${assetPaths.get(block.markup)})`
@@ -45,6 +45,14 @@ function markdownBlock(block: Message["blocks"][number], assetPaths?: Map<string
 
 export function renderMarkdown(messages: Message[], assetPaths?: Map<string, string>): string {
   return messages.map((message) => `## ${roleLabel(message)}\n\n${message.blocks.map((block) => markdownBlock(block, assetPaths)).filter(Boolean).join("\n\n")}`).filter(Boolean).join("\n\n");
+}
+
+export function replaceMarkdownSvgAssets(value: string, assetPaths?: Map<string, string>): string {
+  if (!assetPaths?.size) return value;
+  return value.replace(/```svg\s*\n([\s\S]*?)\n```/gi, (full, markup: string) => {
+    const path = assetPaths.get(markup.trim());
+    return path ? `![SVG 图形](${path})` : full;
+  });
 }
 
 function htmlBlock(block: Message["blocks"][number]): string {
