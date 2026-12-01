@@ -1,5 +1,7 @@
 # ChatGPT 共享对话导出插件技术方案
 
+统一数据模型、资源包、双 workspace 目录和 MDX 预览的完整方案见 [docs/architecture/export-model-and-workspaces.md](./architecture/export-model-and-workspaces.md)。
+
 ## 1. 目标
 
 构建一个 Chrome Manifest V3 扩展，用于导出 `https://chatgpt.com/share/*` 共享对话。
@@ -11,6 +13,8 @@
 - 逐条选择需要导出的消息。
 - 在 Side Panel 中预览选中内容。
 - 导出 Markdown 文件。
+- 导出 Markdown 资源包。
+- 导出 MDX 资源包。
 - 导出独立 HTML 文件。
 - 页面结构变化时使用 DOM 解析作为降级路径。
 - 页面刷新、消息变化或连接断开时保留明确的错误状态。
@@ -228,10 +232,13 @@ Side Panel 当前提供：
 - 自动化测试。
 - SVG 和 MathML 的 DOM 降级提取及安全清理。
 - HTML 快照对共享页原始图形结构的保留和脚本属性清理。
+- 统一导出文档、资源表和导出产物方案。
 
 待增强：
 
-- 增加真实共享页的浏览器端端到端自动化导出验证。
+- 重组为 `plugin/` 和 `mdx-preview/` 两个 workspace。
+- 将现有消息模型升级为 `ConversationDocument`。
+- 增加 Markdown 资源包和 MDX 资源包。
 - 增加更完整的动态组件专用渲染器。
 - 增加图片本地化和资源包导出。
 - 优化 Side Panel 的视觉布局。
