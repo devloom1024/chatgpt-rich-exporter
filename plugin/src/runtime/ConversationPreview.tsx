@@ -77,11 +77,23 @@ function MessageCard({ message }: { message: Message }) {
   const fallbackMd = message.interactive?.fallbackMarkdown
     || message.blocks.find((block) => block.type === "markdown")?.value;
 
+  if (message.role === "user") {
+    return (
+      <article className="export-message role-user" data-message-id={message.id}>
+        <div className="export-user-bubble">
+          {message.blocks.map((block, index) => <BlockView key={index} block={block} />)}
+        </div>
+      </article>
+    );
+  }
+
   return (
     <article className={`export-message role-${message.role}`} data-message-id={message.id}>
-      <header className="export-message-header">
-        <span className={`export-role-badge role-${message.role}`}>{roleDisplay(message.role)}</span>
-      </header>
+      {message.role !== "assistant" && (
+        <header className="export-message-header">
+          <span className={`export-role-badge role-${message.role}`}>{roleDisplay(message.role)}</span>
+        </header>
+      )}
       <div className="export-message-body">
         {message.interactive?.kind === "dil" && message.interactive.code ? (
           <DilRenderer interactive={message.interactive} fallbackMarkdown={fallbackMd} />
@@ -117,18 +129,20 @@ export function ConversationPreview({
 
 export const EXPORT_PAGE_CSS = `
 * { box-sizing: border-box; }
-html, body { margin: 0; padding: 0; background: var(--dil-bg); color: var(--dil-text); font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-.export-page { max-width: 900px; margin: 0 auto; padding: 24px 16px 48px; }
-.export-page.is-compact { max-width: none; padding: 12px 12px 28px; }
-.export-header { margin-bottom: 20px; padding-bottom: 14px; border-bottom: 1px solid var(--dil-border); }
-.export-header h1 { margin: 0; font-size: 22px; line-height: 1.3; color: var(--dil-title); }
-.export-meta { margin: 6px 0 0; font-size: 13px; color: var(--dil-muted); }
-.export-messages { display: flex; flex-direction: column; gap: 14px; }
-.export-message { background: var(--dil-surface); border: 1px solid var(--dil-border); border-radius: 14px; padding: 14px 16px; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05); }
-.export-message.role-user { background: var(--dil-surface-2); }
+html, body { margin: 0; padding: 0; overflow-x: hidden; background: var(--dil-bg); color: var(--dil-text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; }
+.export-page { max-width: 780px; margin: 0 auto; padding: 28px 20px 64px; }
+.export-page.is-compact { max-width: none; padding: 14px 14px 32px; }
+.export-header { margin-bottom: 24px; padding-bottom: 14px; border-bottom: 1px solid var(--dil-border); }
+.export-header h1 { margin: 0; font-size: 21px; font-weight: 600; line-height: 1.35; color: var(--dil-title); }
+.export-meta { margin: 6px 0 0; font-size: 12.5px; color: var(--dil-muted); }
+.export-messages { display: flex; flex-direction: column; gap: 22px; }
+.export-message { min-width: 0; }
+.export-message.role-user { display: flex; justify-content: flex-end; }
+.export-user-bubble { max-width: 85%; padding: 10px 16px; border-radius: 20px; background: var(--dil-surface-3); color: var(--dil-text); }
+.export-message.role-assistant { background: transparent; padding: 0; }
+.export-message + .export-message.role-assistant { padding-top: 18px; border-top: 1px solid var(--dil-border); }
 .export-message-header { margin-bottom: 8px; }
-.export-role-badge { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 600; background: var(--dil-surface-3); color: var(--dil-text); }
-.export-role-badge.role-assistant { background: var(--dil-accent-bg); color: var(--dil-accent-fg); }
-.export-text { margin: 4px 0; white-space: pre-wrap; line-height: 1.68; overflow-wrap: anywhere; }
+.export-role-badge { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 600; background: var(--dil-surface-3); color: var(--dil-muted); }
+.export-text { margin: 0; white-space: pre-wrap; line-height: 1.7; overflow-wrap: anywhere; }
 .export-empty { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 24px; text-align: center; color: var(--dil-muted); font-size: 13.5px; }
 `;

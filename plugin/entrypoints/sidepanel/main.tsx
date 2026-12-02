@@ -365,10 +365,10 @@ function App() {
   const totalCount = response?.messageIds.length ?? 0;
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
+    <div className="flex h-screen w-full flex-col overflow-hidden bg-background text-foreground">
       {/* Compact fixed top header */}
-      <header className="shrink-0 border-b border-border bg-card px-3.5 py-2.5">
-        <div className="flex items-center justify-between gap-2">
+      <header className="w-full shrink-0 border-b border-border bg-card px-3 py-2.5">
+        <div className="flex min-w-0 items-center justify-between gap-2">
           <div className="min-w-0 flex-1">
             <h1 className="truncate text-sm font-semibold leading-5 text-foreground">
               {response?.title || "ChatGPT 对话导出"}
@@ -377,21 +377,21 @@ function App() {
               {response ? `${totalCount} 条消息 · ${sourceLabel(response.source)}` : "支持普通会话、项目会话与共享链接"}
             </p>
           </div>
-          <Button variant="outline" size="sm" disabled={loading} onClick={refresh} title="刷新当前对话">
+          <Button variant="outline" size="sm" className="shrink-0 rounded-full" disabled={loading} onClick={refresh} title="刷新当前对话">
             {loading ? "刷新中…" : "刷新"}
           </Button>
         </div>
 
         {/* Segmented tabs for narrow side panel (hidden on wide split view) */}
-        <div className="mt-2.5 grid grid-cols-2 gap-1 rounded-lg bg-muted p-0.5 lg:hidden" role="tablist">
+        <div className="mt-2.5 grid w-full grid-cols-2 gap-1 rounded-full bg-muted p-0.5 lg:hidden" role="tablist">
           <button
             type="button"
             role="tab"
             aria-selected={activeTab === "messages"}
             onClick={() => setActiveTab("messages")}
-            className={`cursor-pointer rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
+            className={`cursor-pointer truncate rounded-full px-2.5 py-1.5 text-xs font-medium transition-colors ${
               activeTab === "messages"
-                ? "bg-card text-foreground shadow-sm"
+                ? "bg-secondary text-foreground shadow-sm"
                 : "text-muted-foreground hover:text-foreground"
             }`}
           >
@@ -402,9 +402,9 @@ function App() {
             role="tab"
             aria-selected={activeTab === "preview"}
             onClick={() => setActiveTab("preview")}
-            className={`cursor-pointer rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
+            className={`cursor-pointer truncate rounded-full px-2.5 py-1.5 text-xs font-medium transition-colors ${
               activeTab === "preview"
-                ? "bg-card text-foreground shadow-sm"
+                ? "bg-secondary text-foreground shadow-sm"
                 : "text-muted-foreground hover:text-foreground"
             }`}
           >
@@ -417,20 +417,20 @@ function App() {
       {notice && (
         <div
           role="alert"
-          className="shrink-0 border-b border-destructive/30 bg-destructive/10 px-3.5 py-2 text-xs text-destructive"
+          className="w-full shrink-0 border-b border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
         >
           {displayNotice}
         </div>
       )}
 
       {/* Main flexible workspace: tabs on narrow side panel, side-by-side on wide screens */}
-      <main className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
+      <main className="flex min-h-0 w-full flex-1 flex-col overflow-hidden lg:flex-row">
         {/* Message selection pane */}
         <section
           aria-label="消息选择"
-          className={`${activeTab === "messages" ? "flex" : "hidden"} min-h-0 flex-1 flex-col lg:flex lg:max-w-sm lg:border-r lg:border-border`}
+          className={`${activeTab === "messages" ? "flex" : "hidden"} min-h-0 w-full flex-1 flex-col lg:flex lg:max-w-sm lg:border-r lg:border-border`}
         >
-          <div className="flex shrink-0 items-center justify-between border-b border-border bg-muted/50 px-3 py-1.5">
+          <div className="flex w-full shrink-0 items-center justify-between gap-2 border-b border-border bg-card/60 px-3 py-1.5">
             <div className="flex items-center gap-1">
               <Button
                 variant="ghost"
@@ -449,22 +449,22 @@ function App() {
                 清空
               </Button>
             </div>
-            <span className="text-[11px] text-muted-foreground">
+            <span className="shrink-0 text-[11px] text-muted-foreground">
               已选 {selected.length} / {totalCount}
             </span>
           </div>
 
-          <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto p-2.5">
+          <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto overflow-x-hidden p-2.5">
             {response?.summaries.map((summary, index) => {
               const checked = selected.includes(summary.id);
               const isAssistant = summary.role === "assistant";
               return (
                 <label
                   key={summary.id}
-                  className={`flex cursor-pointer items-start gap-2.5 rounded-xl border p-2.5 transition-colors ${
+                  className={`flex cursor-pointer items-start gap-2.5 rounded-2xl border p-2.5 transition-colors ${
                     checked
-                      ? "border-ring/60 bg-accent/60"
-                      : "border-border bg-card hover:border-input hover:bg-accent/30"
+                      ? "border-ring/45 bg-secondary"
+                      : "border-border bg-muted/40 hover:border-input hover:bg-secondary/60"
                   }`}
                 >
                   <Checkbox
@@ -482,16 +482,16 @@ function App() {
                     <span className="flex items-center gap-1.5 text-xs">
                       <span className="font-mono text-[11px] text-muted-foreground">#{index + 1}</span>
                       <span
-                        className={`rounded-full px-1.5 py-0.5 text-[11px] font-medium ${
+                        className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
                           isAssistant
-                            ? "bg-ring/15 text-ring"
-                            : "bg-secondary text-secondary-foreground"
+                            ? "bg-primary/10 text-foreground"
+                            : "bg-secondary text-muted-foreground"
                         }`}
                       >
                         {roleDisplay(summary.role)}
                       </span>
                       {summary.hasInteractive && (
-                        <Badge className="ml-auto border-ring/30 bg-ring/10 text-ring">可交互</Badge>
+                        <Badge className="ml-auto">可交互</Badge>
                       )}
                     </span>
                     {summary.excerpt && (
@@ -521,11 +521,11 @@ function App() {
         {/* Interactive MV3 sandbox preview pane (kept mounted to preserve warm iframe) */}
         <section
           aria-label="可视化预览"
-          className={`${activeTab === "preview" ? "flex" : "hidden"} min-h-0 flex-1 flex-col bg-background lg:flex`}
+          className={`${activeTab === "preview" ? "flex" : "hidden"} min-h-0 w-full flex-1 flex-col bg-background lg:flex`}
         >
-          <div className="flex shrink-0 items-center justify-between border-b border-border bg-muted/50 px-3 py-1.5">
-            <span className="text-xs font-medium text-foreground">交互预览</span>
-            <span className="text-[11px] text-muted-foreground">
+          <div className="flex w-full shrink-0 items-center justify-between gap-2 border-b border-border bg-card/60 px-3 py-1.5">
+            <span className="truncate text-xs font-medium text-foreground">交互预览</span>
+            <span className="shrink-0 text-[11px] text-muted-foreground">
               {previewLoading ? "渲染中…" : selected.length > 0 ? `已选 ${selected.length} 条` : "未选择消息"}
             </span>
           </div>
@@ -545,10 +545,10 @@ function App() {
       </main>
 
       {/* Fixed bottom export footer */}
-      <footer className="shrink-0 border-t border-border bg-card px-3.5 py-2.5">
-        <div className="flex items-center gap-2">
+      <footer className="w-full shrink-0 border-t border-border bg-card px-3 py-2.5">
+        <div className="flex min-w-0 items-center gap-2">
           <Select
-            className="min-w-0 flex-1"
+            className="min-w-0 flex-1 rounded-full px-3"
             value={format}
             onChange={(event) => setFormat(event.target.value as ExportFormat)}
             aria-label="导出格式"
@@ -559,7 +559,7 @@ function App() {
             <option value="markdown-package">Markdown 资源包</option>
           </Select>
           <Button
-            className="shrink-0 px-4"
+            className="shrink-0 rounded-full px-4"
             disabled={pageBlocked || !selected.length}
             onClick={download}
           >

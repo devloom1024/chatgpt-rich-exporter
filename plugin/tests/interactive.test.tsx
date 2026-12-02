@@ -170,4 +170,62 @@ describe("交互式 DIL 运行时与 HTML / MDX 导出", () => {
       expect(dilJson.code).toContain("DIL.render");
     }
   });
+
+  it("AsyncImageGroup 还原 Bento 拼图并支持点击灯箱，AsyncImage 按比例裁剪且不输出杂乱来源标题", async () => {
+    const img = (n: number) => ({
+      content_url: `https://example.com/img-${n}.jpg`,
+      title: `Long noisy website title ${n}`,
+      url: `https://source.example.com/${n}`
+    });
+    const imageDil: InteractiveData = {
+      kind: "dil",
+      requiredComponents: ["AsyncImage", "AsyncImageGroup"],
+      appData: {
+        opGenui: {
+          componentResults: {
+            "group-1": {
+              componentName: "AsyncImageGroup",
+              state: { layout: "bento", images: [img(1), img(2), img(3), img(4), img(5), img(6)] }
+            },
+            "single-1": {
+              componentName: "AsyncImage",
+              state: { frame_aspect_ratio: "1:1", images: [img(7)] }
+            }
+          }
+        }
+      },
+      code: `
+DIL.render(__dil.jsx(() => __dil.jsx(__dil.Fragment, null,
+  __dil.jsx(AsyncImageGroup, { __resolutionId: "group-1" }),
+  __dil.jsx(AsyncImage, { aspectRatio: "1:1", __resolutionId: "single-1" })
+)));
+`
+    };
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(<DilRenderer interactive={imageDil} />);
+    });
+
+    // Bento shows 3 tiles + count badge 6, and does NOT dump long website titles into page text
+    expect(container.querySelectorAll(".dil-bento-grid .dil-bento-tile")).toHaveLength(3);
+    expect(container.querySelector(".dil-bento-count")?.textContent).toContain("6");
+    expect(container.textContent).not.toContain("Long noisy website title");
+    expect((container.querySelector(".dil-async-image") as HTMLElement)?.style.aspectRatio).toBe("1 / 1");
+
+    // Clicking hero tile opens lightbox with all 6 thumbnails
+    await act(async () => {
+      (container.querySelector(".dil-bento-hero") as HTMLButtonElement).click();
+    });
+    expect(container.querySelector(".dil-lightbox")).not.toBeNull();
+    expect(container.querySelectorAll(".dil-lightbox-thumb")).toHaveLength(6);
+
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+  });
 });

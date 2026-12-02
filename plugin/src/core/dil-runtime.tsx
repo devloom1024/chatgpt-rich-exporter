@@ -90,6 +90,10 @@ const ICON_GLYPHS: Record<string, string> = {
   pause: "⏸",
   refresh: "↻",
   "rotate-ccw": "↺",
+  copy: "⧉",
+  clipboard: "⧉",
+  "clipboard-copy": "⧉",
+  "clipboard-check": "✓",
   book: "📘",
   file: "📄",
   link: "🔗",
@@ -362,13 +366,15 @@ function renderDilPrimitive(type: string, rawProps: Record<string, unknown> | nu
       const checked = Boolean(props.checked);
       const onChange = typeof props.onChange === "function" ? props.onChange as (v: boolean) => void : undefined;
       return (
-        <label key={key} className={`dil-checkbox${props.lineThrough ? " is-struck" : ""}`}>
+        <label key={key} className={`dil-checkbox${checked ? " is-checked" : ""}${props.lineThrough ? " is-struck" : ""}`}>
           <input
             type="checkbox"
+            className="dil-checkbox-input"
             checked={checked}
             onChange={(event) => onChange?.(event.target.checked)}
           />
-          <span>{children}</span>
+          <span className="dil-checkbox-circle" aria-hidden="true">{checked ? "✓" : ""}</span>
+          {children != null && <span className="dil-checkbox-label">{children}</span>}
         </label>
       );
     }
@@ -501,34 +507,182 @@ function createHostComponents(appData?: Record<string, unknown>) {
       .filter((item) => /^https?:/i.test(item.src));
   };
 
+  const parseAspectRatio = (raw: unknown): string | undefined => {
+    if (typeof raw !== "string") return undefined;
+    const match = /^\s*(\d+(?:\.\d+)?)\s*[:/]\s*(\d+(?:\.\d+)?)\s*$/.exec(raw);
+    return match ? `${match[1]} / ${match[2]}` : undefined;
+  };
+
+  const ImageLightbox = ({
+    images,
+    activeIndex,
+    onClose,
+    onSelect
+  }: {
+    images: Array<{ src: string; title: string; sourceUrl: string }>;
+    activeIndex: number;
+    onClose: () => void;
+    onSelect: (index: number) => void;
+  }) => {
+    const current = images[activeIndex];
+    if (!current) return null;
+    const hasHttpSource = /^https?:/i.test(current.sourceUrl);
+    return (
+      <div className="dil-lightbox" role="dialog" aria-modal="true" onClick={onClose}>
+        <div className="dil-lightbox-panel" onClick={(event) => event.stopPropagation()}>
+          <div className="dil-lightbox-header">
+            <span className="dil-lightbox-counter">
+              {images.length > 1 ? `${activeIndex + 1} / ${images.length}` : "图片预览"}
+            </span>
+            <button type="button" className="dil-lightbox-close" onClick={onClose} aria-label="关闭">✕</button>
+          </div>
+          <div className="dil-lightbox-body">
+            <img src={current.src} alt={current.title} referrerPolicy="no-referrer" />
+          </div>
+          {(current.title || hasHttpSource) && (
+            <div className="dil-lightbox-footer">
+              {current.title && <span className="dil-lightbox-title">{current.title}</span>}
+              {hasHttpSource && (
+                <a className="dil-lightbox-source" href={current.sourceUrl} target="_blank" rel="noopener noreferrer">
+                  查看来源 ↗
+                </a>
+              )}
+            </div>
+          )}
+          {images.length > 1 && (
+            <div className="dil-lightbox-thumbs">
+              {images.map((img, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  className={`dil-lightbox-thumb${idx === activeIndex ? " is-active" : ""}`}
+                  onClick={() => onSelect(idx)}
+                >
+                  <img src={img.src} alt={img.title} referrerPolicy="no-referrer" />
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
+
   const AsyncImage = (props: Record<string, unknown>) => {
+    const [open, setOpen] = useState(false);
     const state = resolveState(props);
     const images = extractImages(state);
     const first = images[0];
+    const ratio = parseAspectRatio(props.aspectRatio || state?.frame_aspect_ratio) || "4 / 3";
     if (!first) {
-      return <div className="dil-image-fallback">🖼 {String(props.query || "图片")}</div>;
+      return <div className="dil-image-fallback" style={{ aspectRatio: ratio }}>🖼 {String(props.query || "图片")}</div>;
     }
     return (
-      <figure className="dil-async-image">
-        <img src={first.src} alt={first.title || String(props.query || "")} loading="lazy" referrerPolicy="no-referrer" />
-        {first.title && <figcaption>{first.title}</figcaption>}
-      </figure>
+      <>
+        <button
+          type="button"
+          className="dil-async-image"
+          style={{ aspectRatio: ratio }}
+          title={first.title || String(props.query || "")}
+          onClick={() => setOpen(true)}
+        >
+          <img src={first.src} alt={first.title || String(props.query || "")} loading="lazy" referrerPolicy="no-referrer" />
+        </button>
+        {open && <ImageLightbox images={[first]} activeIndex={0} onClose={() => setOpen(false)} onSelect={() => undefined} />}
+      </>
     );
   };
 
   const AsyncImageGroup = (props: Record<string, unknown>) => {
+    const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
     const state = resolveState(props);
     const images = extractImages(state);
     if (!images.length) return <div className="dil-image-fallback">🖼 图集</div>;
+
+    const layout = String(state?.layout || props.layout || "bento");
+    if (images.length === 1) {
+      return (
+        <>
+          <button
+            type="button"
+            className="dil-async-image"
+            style={{ aspectRatio: "16 / 10" }}
+            title={images[0].title}
+            onClick={() => setLightboxIndex(0)}
+          >
+            <img src={images[0].src} alt={images[0].title} loading="lazy" referrerPolicy="no-referrer" />
+          </button>
+          {lightboxIndex !== null && (
+            <ImageLightbox images={images} activeIndex={lightboxIndex} onClose={() => setLightboxIndex(null)} onSelect={setLightboxIndex} />
+          )}
+        </>
+      );
+    }
+
+    if (images.length === 2 || layout !== "bento") {
+      return (
+        <>
+          <div className="dil-image-pair">
+            {images.slice(0, 4).map((img, index) => (
+              <button
+                key={index}
+                type="button"
+                className="dil-bento-tile"
+                title={img.title}
+                onClick={() => setLightboxIndex(index)}
+              >
+                <img src={img.src} alt={img.title} loading="lazy" referrerPolicy="no-referrer" />
+                {index === 3 && images.length > 4 && (
+                  <span className="dil-bento-count">+{images.length - 4}</span>
+                )}
+              </button>
+            ))}
+          </div>
+          {lightboxIndex !== null && (
+            <ImageLightbox images={images} activeIndex={lightboxIndex} onClose={() => setLightboxIndex(null)} onSelect={setLightboxIndex} />
+          )}
+        </>
+      );
+    }
+
+    // ChatGPT Bento layout: 1 large hero tile (left 2/3) + 2 stacked tiles (right 1/3) + count badge
     return (
-      <div className="dil-image-group">
-        {images.map((img, index) => (
-          <figure key={index} className="dil-async-image">
-            <img src={img.src} alt={img.title} loading="lazy" referrerPolicy="no-referrer" />
-            {img.title && <figcaption>{img.title}</figcaption>}
-          </figure>
-        ))}
-      </div>
+      <>
+        <div className="dil-bento-grid">
+          <button
+            type="button"
+            className="dil-bento-tile dil-bento-hero"
+            title={images[0].title}
+            onClick={() => setLightboxIndex(0)}
+          >
+            <img src={images[0].src} alt={images[0].title} loading="lazy" referrerPolicy="no-referrer" />
+          </button>
+          <button
+            type="button"
+            className="dil-bento-tile"
+            title={images[1].title}
+            onClick={() => setLightboxIndex(1)}
+          >
+            <img src={images[1].src} alt={images[1].title} loading="lazy" referrerPolicy="no-referrer" />
+          </button>
+          <button
+            type="button"
+            className="dil-bento-tile"
+            title={images[2].title}
+            onClick={() => setLightboxIndex(2)}
+          >
+            <img src={images[2].src} alt={images[2].title} loading="lazy" referrerPolicy="no-referrer" />
+            {images.length > 3 && (
+              <span className="dil-bento-count" aria-label={`共 ${images.length} 张图片`}>
+                🖼 {images.length}
+              </span>
+            )}
+          </button>
+        </div>
+        {lightboxIndex !== null && (
+          <ImageLightbox images={images} activeIndex={lightboxIndex} onClose={() => setLightboxIndex(null)} onSelect={setLightboxIndex} />
+        )}
+      </>
     );
   };
 
@@ -671,13 +825,12 @@ export function DilRenderer({
     <div className={`dil-root${className ? ` ${className}` : ""}`}>
       {canInteractive && fallbackText && (
         <div className="dil-toolbar">
-          <span className="dil-toolbar-badge">交互式可视化</span>
           <button
             type="button"
             className="dil-toolbar-toggle"
             onClick={() => setMode((prev) => prev === "interactive" ? "markdown" : "interactive")}
           >
-            {mode === "interactive" ? "查看 Markdown 原文" : "返回交互视图"}
+            {mode === "interactive" ? "Markdown 原文" : "交互视图"}
           </button>
         </div>
       )}
@@ -716,72 +869,73 @@ function mapJustify(value: unknown): CSSProperties["justifyContent"] {
 export const DIL_RUNTIME_CSS = `
 :root {
   color-scheme: light dark;
-  --dil-bg: #f8fafc;
+  --dil-bg: #fcfcfc;
   --dil-surface: #ffffff;
-  --dil-surface-2: #f8fafc;
-  --dil-surface-3: #f1f5f9;
-  --dil-text: #1f2937;
-  --dil-title: #0f172a;
-  --dil-muted: #64748b;
-  --dil-subtle: #94a3b8;
-  --dil-border: #e2e8f0;
-  --dil-border-strong: #cbd5e1;
-  --dil-primary-bg: #0f172a;
+  --dil-surface-2: #f5f5f5;
+  --dil-surface-3: #f0f0f0;
+  --dil-hover: #e6e6e6;
+  --dil-text: #0d0d0d;
+  --dil-title: #0d0d0d;
+  --dil-muted: #5d5d5d;
+  --dil-subtle: #8f8f8f;
+  --dil-border: rgba(0, 0, 0, 0.08);
+  --dil-border-strong: rgba(0, 0, 0, 0.16);
+  --dil-primary-bg: #0d0d0d;
   --dil-primary-fg: #ffffff;
-  --dil-accent: #2563eb;
-  --dil-accent-bg: #eff6ff;
-  --dil-accent-border: #bfdbfe;
-  --dil-accent-fg: #1d4ed8;
+  --dil-accent: #0d0d0d;
+  --dil-accent-bg: rgba(0, 0, 0, 0.06);
+  --dil-accent-border: rgba(0, 0, 0, 0.24);
+  --dil-accent-fg: #0d0d0d;
   --dil-success: #15803d;
-  --dil-success-bg: #dcfce7;
+  --dil-success-bg: rgba(21, 128, 61, 0.10);
   --dil-danger: #dc2626;
-  --dil-danger-bg: #fee2e2;
+  --dil-danger-bg: rgba(220, 38, 38, 0.10);
   --dil-warning: #b45309;
-  --dil-warning-bg: #fef3c7;
+  --dil-warning-bg: rgba(180, 83, 9, 0.10);
   --dil-info: #0369a1;
-  --dil-info-bg: #e0f2fe;
+  --dil-info-bg: rgba(3, 105, 161, 0.10);
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --dil-bg: #0b0f17;
-    --dil-surface: #111827;
-    --dil-surface-2: #161f30;
-    --dil-surface-3: #1e293b;
-    --dil-text: #e2e8f0;
-    --dil-title: #f8fafc;
-    --dil-muted: #94a3b8;
-    --dil-subtle: #64748b;
-    --dil-border: #263244;
-    --dil-border-strong: #334155;
-    --dil-primary-bg: #f8fafc;
-    --dil-primary-fg: #0f172a;
-    --dil-accent: #60a5fa;
-    --dil-accent-bg: rgba(37, 99, 235, 0.18);
-    --dil-accent-border: rgba(96, 165, 250, 0.45);
-    --dil-accent-fg: #93c5fd;
+    --dil-bg: #0e0e0e;
+    --dil-surface: #181818;
+    --dil-surface-2: #161616;
+    --dil-surface-3: #212121;
+    --dil-hover: #2c2c2c;
+    --dil-text: #ededed;
+    --dil-title: #f5f5f5;
+    --dil-muted: #a3a3a3;
+    --dil-subtle: #7a7a7a;
+    --dil-border: rgba(255, 255, 255, 0.10);
+    --dil-border-strong: rgba(255, 255, 255, 0.16);
+    --dil-primary-bg: #ffffff;
+    --dil-primary-fg: #0d0d0d;
+    --dil-accent: #ededed;
+    --dil-accent-bg: rgba(255, 255, 255, 0.09);
+    --dil-accent-border: rgba(255, 255, 255, 0.26);
+    --dil-accent-fg: #f5f5f5;
     --dil-success: #4ade80;
-    --dil-success-bg: rgba(22, 163, 74, 0.2);
+    --dil-success-bg: rgba(74, 222, 128, 0.14);
     --dil-danger: #f87171;
-    --dil-danger-bg: rgba(220, 38, 38, 0.2);
+    --dil-danger-bg: rgba(248, 113, 113, 0.14);
     --dil-warning: #fbbf24;
-    --dil-warning-bg: rgba(217, 119, 6, 0.2);
+    --dil-warning-bg: rgba(251, 191, 36, 0.14);
     --dil-info: #38bdf8;
-    --dil-info-bg: rgba(2, 132, 199, 0.2);
+    --dil-info-bg: rgba(56, 189, 248, 0.14);
   }
 }
-.dil-root { color: var(--dil-text); font: 14.5px/1.68 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-.dil-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; padding: 6px 10px; border-radius: 8px; background: var(--dil-surface-2); border: 1px solid var(--dil-border); font-size: 12px; }
-.dil-toolbar-badge { font-weight: 600; color: var(--dil-info); }
-.dil-toolbar-toggle { border: 1px solid var(--dil-border-strong); background: var(--dil-surface); color: var(--dil-text); border-radius: 6px; padding: 3px 8px; font-size: 12px; cursor: pointer; }
-.dil-toolbar-toggle:hover { background: var(--dil-surface-3); }
-.dil-stage { display: flex; flex-direction: column; gap: 12px; }
-.dil-card { display: flex; flex-direction: column; border: 1px solid var(--dil-border); border-radius: 14px; background: var(--dil-surface); box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05); }
+.dil-root { color: var(--dil-text); font: 15px/1.72 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; max-width: 100%; }
+.dil-toolbar { display: flex; justify-content: flex-end; margin: -4px 0 8px; }
+.dil-toolbar-toggle { border: 1px solid var(--dil-border); background: transparent; color: var(--dil-muted); border-radius: 9999px; padding: 2px 10px; font-size: 11.5px; cursor: pointer; transition: background 0.15s, color 0.15s; }
+.dil-toolbar-toggle:hover { background: var(--dil-surface-3); color: var(--dil-text); }
+.dil-stage { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.dil-card { display: flex; flex-direction: column; border: 1px solid var(--dil-border); border-radius: 18px; background: var(--dil-surface); min-width: 0; overflow: hidden; }
 .dil-box { min-width: 0; }
-.dil-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.dil-grid { display: grid; gap: 10px; }
+.dil-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.dil-grid { display: grid; gap: 10px; min-width: 0; max-width: 100%; }
 .dil-grid-item { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
-.dil-divider { border: 0; border-top: 1px solid var(--dil-border); margin: 4px 0; }
-.dil-title { margin: 8px 0 4px; color: var(--dil-title); line-height: 1.35; font-weight: 600; }
+.dil-divider { border: 0; border-top: 1px solid var(--dil-border); margin: 6px 0; }
+.dil-title { margin: 10px 0 4px; color: var(--dil-title); line-height: 1.38; font-weight: 600; }
 .dil-title-2xl { font-size: 22px; }
 .dil-title-xl { font-size: 19px; }
 .dil-title-lg { font-size: 16.5px; }
@@ -789,47 +943,75 @@ export const DIL_RUNTIME_CSS = `
 .dil-title-sm { font-size: 14px; }
 .dil-text { margin: 2px 0; overflow-wrap: anywhere; }
 .dil-caption { font-size: 12.5px; color: var(--dil-muted); line-height: 1.5; }
-.dil-label { font-size: 13.5px; font-weight: 500; color: var(--dil-text); }
-.dil-inline-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em; background: var(--dil-surface-3); padding: 1px 5px; border-radius: 4px; }
-.dil-code-block { overflow: auto; padding: 12px; border-radius: 8px; background: var(--dil-surface-2); border: 1px solid var(--dil-border); font-family: ui-monospace, monospace; font-size: 13px; }
+.dil-label { font-size: 13.5px; font-weight: 500; color: var(--dil-muted); }
+.dil-inline-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em; background: var(--dil-surface-3); padding: 1px 6px; border-radius: 6px; }
+.dil-code-block { overflow: auto; padding: 12px 14px; border-radius: 12px; background: var(--dil-surface-2); border: 1px solid var(--dil-border); font-family: ui-monospace, monospace; font-size: 13px; }
 .dil-list { margin: 4px 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
 .dil-list-item { margin: 0; }
-.dil-table-wrap { overflow-x: auto; }
+.dil-table-wrap { overflow-x: auto; max-width: 100%; }
 .dil-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
-.dil-table th, .dil-table td { border: 1px solid var(--dil-border); padding: 7px 10px; text-align: left; vertical-align: top; }
-.dil-table th { background: var(--dil-surface-2); font-weight: 600; color: var(--dil-title); }
+.dil-table th, .dil-table td { border-bottom: 1px solid var(--dil-border); padding: 9px 10px; text-align: left; vertical-align: middle; }
+.dil-table th { font-weight: 500; font-size: 12.5px; color: var(--dil-muted); border-bottom-color: var(--dil-border); }
 .dil-svg { display: block; max-width: 100%; height: auto; color: var(--dil-text); }
-.dil-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 7px 14px; border-radius: 8px; font-size: 13.5px; font-weight: 500; cursor: pointer; transition: opacity 0.15s, background 0.15s; border: 1px solid var(--dil-primary-bg); background: var(--dil-primary-bg); color: var(--dil-primary-fg); }
-.dil-button:hover { opacity: 0.9; }
-.dil-button:disabled { opacity: 0.45; cursor: not-allowed; }
+.dil-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 7px 14px; border-radius: 9999px; font-size: 13px; font-weight: 500; cursor: pointer; transition: background 0.15s, border-color 0.15s, opacity 0.15s; border: 1px solid var(--dil-primary-bg); background: var(--dil-primary-bg); color: var(--dil-primary-fg); max-width: 100%; }
+.dil-button:hover { opacity: 0.88; }
+.dil-button:disabled { opacity: 0.4; cursor: not-allowed; }
 .dil-button.is-block { width: 100%; }
 .dil-btn-sm { padding: 5px 10px; font-size: 12.5px; }
-.dil-btn-outline { background: var(--dil-surface); color: var(--dil-title); border-color: var(--dil-border-strong); }
-.dil-btn-outline:hover { background: var(--dil-surface-2); }
-.dil-btn-ghost { background: transparent; color: var(--dil-text); border-color: transparent; }
-.dil-btn-ghost:hover { background: var(--dil-surface-3); }
+.dil-btn-outline { background: transparent; color: var(--dil-text); border-color: var(--dil-border-strong); }
+.dil-btn-outline:hover { background: var(--dil-surface-3); opacity: 1; }
+.dil-btn-ghost { background: transparent; color: var(--dil-muted); border-color: transparent; }
+.dil-btn-ghost:hover { background: var(--dil-surface-3); color: var(--dil-text); opacity: 1; }
 .dil-slider-wrap { display: flex; flex-direction: column; gap: 4px; width: 100%; }
-.dil-slider { width: 100%; accent-color: var(--dil-accent); cursor: pointer; }
+.dil-slider { width: 100%; accent-color: var(--dil-primary-bg); cursor: pointer; }
 .dil-slider-marks { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--dil-muted); }
-.dil-checkbox { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-size: 14px; }
-.dil-checkbox.is-struck span { text-decoration: line-through; color: var(--dil-muted); }
+.dil-checkbox { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-size: 14px; position: relative; }
+.dil-checkbox-input { position: absolute; opacity: 0; width: 18px; height: 18px; margin: 0; cursor: pointer; }
+.dil-checkbox-circle { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; flex-shrink: 0; border-radius: 9999px; border: 1.5px solid var(--dil-border-strong); background: transparent; color: var(--dil-primary-fg); font-size: 11px; font-weight: 700; transition: background 0.15s, border-color 0.15s; }
+.dil-checkbox:hover .dil-checkbox-circle { border-color: var(--dil-muted); }
+.dil-checkbox.is-checked .dil-checkbox-circle { background: var(--dil-primary-bg); border-color: var(--dil-primary-bg); }
+.dil-checkbox.is-struck .dil-checkbox-label { text-decoration: line-through; color: var(--dil-muted); }
 .dil-radio-group { display: flex; flex-direction: column; gap: 6px; }
-.dil-radio { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--dil-border); cursor: pointer; font-size: 13.5px; background: var(--dil-surface); color: var(--dil-text); }
-.dil-radio.is-checked { border-color: var(--dil-accent); background: var(--dil-accent-bg); }
-.dil-segmented { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 3px; border-radius: 9px; background: var(--dil-surface-3); border: 1px solid var(--dil-border); }
-.dil-seg-btn { border: 0; background: transparent; color: var(--dil-muted); padding: 5px 10px; border-radius: 6px; font-size: 13px; cursor: pointer; font-weight: 500; }
-.dil-seg-btn.is-active { background: var(--dil-surface); color: var(--dil-title); box-shadow: 0 1px 2px rgba(15, 23, 42, 0.12); }
-.dil-select, .dil-input { padding: 6px 10px; border-radius: 8px; border: 1px solid var(--dil-border-strong); background: var(--dil-surface); color: var(--dil-title); font-size: 13.5px; }
-.dil-math-block { margin: 8px 0; padding: 10px 14px; border-radius: 8px; background: var(--dil-surface-2); border: 1px solid var(--dil-border); text-align: center; overflow-x: auto; }
+.dil-radio { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 12px; border: 1px solid var(--dil-border); cursor: pointer; font-size: 13.5px; background: transparent; color: var(--dil-text); transition: background 0.15s, border-color 0.15s; }
+.dil-radio:hover { background: var(--dil-surface-3); }
+.dil-radio.is-checked { border-color: var(--dil-accent-border); background: var(--dil-accent-bg); }
+.dil-segmented { display: inline-flex; flex-wrap: wrap; gap: 3px; padding: 3px; border-radius: 9999px; background: var(--dil-surface-3); border: 1px solid var(--dil-border); }
+.dil-seg-btn { border: 0; background: transparent; color: var(--dil-muted); padding: 5px 12px; border-radius: 9999px; font-size: 13px; cursor: pointer; font-weight: 500; transition: background 0.15s, color 0.15s; }
+.dil-seg-btn.is-active { background: var(--dil-primary-bg); color: var(--dil-primary-fg); }
+.dil-select, .dil-input { width: 100%; padding: 7px 14px; border-radius: 9999px; border: 1px solid var(--dil-border-strong); background: transparent; color: var(--dil-title); font-size: 13.5px; max-width: 100%; outline: none; transition: border-color 0.15s, background 0.15s; }
+.dil-select:focus, .dil-input:focus { border-color: var(--dil-muted); background: var(--dil-surface-3); }
+.dil-input::placeholder { color: var(--dil-subtle); }
+.dil-math-block { margin: 8px 0; padding: 10px 14px; border-radius: 12px; background: var(--dil-surface-3); border: 1px solid var(--dil-border); text-align: center; overflow-x: auto; }
 .dil-math-block code { font-family: ui-serif, Georgia, Cambria, serif; font-size: 16px; color: var(--dil-title); }
-.dil-math-inline { font-family: ui-serif, Georgia, Cambria, serif; background: var(--dil-surface-2); padding: 1px 5px; border-radius: 4px; }
-.dil-link-pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: 12.5px; background: var(--dil-accent-bg); color: var(--dil-accent-fg); text-decoration: none; border: 1px solid var(--dil-accent-border); margin: 2px 4px 2px 0; }
-.dil-link-pill.is-static { background: var(--dil-surface-2); color: var(--dil-muted); border-color: var(--dil-border); }
-.dil-file-cite { display: inline-flex; align-items: center; gap: 3px; padding: 1px 7px; border-radius: 999px; font-size: 12px; background: var(--dil-surface-3); color: var(--dil-muted); border: 1px solid var(--dil-border); margin: 0 3px; vertical-align: baseline; }
-.dil-async-image { margin: 6px 0; border-radius: 12px; overflow: hidden; border: 1px solid var(--dil-border); background: var(--dil-surface-2); }
-.dil-async-image img { display: block; width: 100%; height: auto; max-height: 360px; object-fit: cover; }
-.dil-async-image figcaption { padding: 6px 10px; font-size: 12px; color: var(--dil-muted); }
-.dil-image-group { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; }
-.dil-image-fallback { padding: 12px; border-radius: 10px; background: var(--dil-surface-2); border: 1px dashed var(--dil-border-strong); color: var(--dil-muted); font-size: 13px; text-align: center; }
-.dil-fallback-md { white-space: pre-wrap; word-break: break-word; font-family: ui-monospace, monospace; font-size: 13px; background: var(--dil-surface-2); color: var(--dil-text); padding: 12px; border-radius: 8px; border: 1px solid var(--dil-border); }
+.dil-math-inline { font-family: ui-serif, Georgia, Cambria, serif; background: var(--dil-surface-3); padding: 1px 5px; border-radius: 5px; }
+.dil-link-pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px; border-radius: 9999px; font-size: 12px; background: var(--dil-surface-3); color: var(--dil-text); text-decoration: none; border: 1px solid var(--dil-border); margin: 2px 4px 2px 0; }
+.dil-link-pill:hover { background: var(--dil-hover); }
+.dil-link-pill.is-static { color: var(--dil-muted); }
+.dil-file-cite { display: inline-flex; align-items: center; gap: 3px; padding: 1px 8px; border-radius: 9999px; font-size: 11.5px; background: var(--dil-surface-3); color: var(--dil-muted); border: 1px solid var(--dil-border); margin: 0 3px; vertical-align: baseline; }
+.dil-async-image { display: block; width: 100%; margin: 0; padding: 0; border: 0; border-radius: 14px; overflow: hidden; background: var(--dil-surface-3); cursor: zoom-in; }
+.dil-async-image img { display: block; width: 100%; height: 100%; object-fit: cover; transition: transform 0.2s ease; }
+.dil-async-image:hover img { transform: scale(1.02); }
+.dil-bento-grid { display: grid; grid-template-columns: 2fr 1fr; grid-template-rows: 1fr 1fr; gap: 4px; width: 100%; aspect-ratio: 16 / 10; border-radius: 16px; overflow: hidden; background: var(--dil-surface-3); }
+.dil-image-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; width: 100%; border-radius: 16px; overflow: hidden; background: var(--dil-surface-3); }
+.dil-image-pair .dil-bento-tile { aspect-ratio: 4 / 3; }
+.dil-bento-tile { position: relative; display: block; width: 100%; height: 100%; padding: 0; border: 0; background: var(--dil-surface-3); overflow: hidden; cursor: zoom-in; }
+.dil-bento-hero { grid-row: 1 / span 2; }
+.dil-bento-tile img { display: block; width: 100%; height: 100%; object-fit: cover; transition: transform 0.2s ease; }
+.dil-bento-tile:hover img { transform: scale(1.02); }
+.dil-bento-count { position: absolute; right: 8px; bottom: 8px; display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; border-radius: 9999px; background: rgba(0, 0, 0, 0.72); color: #ffffff; font-size: 12px; font-weight: 500; backdrop-filter: blur(4px); }
+.dil-image-fallback { display: flex; align-items: center; justify-content: center; padding: 16px; border-radius: 14px; background: var(--dil-surface-3); border: 1px dashed var(--dil-border-strong); color: var(--dil-muted); font-size: 13px; text-align: center; }
+.dil-lightbox { position: fixed; inset: 0; z-index: 9999; background: rgba(0, 0, 0, 0.82); display: flex; align-items: center; justify-content: center; padding: 16px; }
+.dil-lightbox-panel { max-width: 780px; width: 100%; max-height: 90vh; display: flex; flex-direction: column; gap: 10px; background: var(--dil-surface); border: 1px solid var(--dil-border-strong); border-radius: 16px; padding: 12px; overflow: hidden; }
+.dil-lightbox-header { display: flex; align-items: center; justify-content: space-between; font-size: 12.5px; color: var(--dil-muted); }
+.dil-lightbox-close { border: 0; background: var(--dil-surface-3); color: var(--dil-text); width: 28px; height: 28px; border-radius: 9999px; cursor: pointer; }
+.dil-lightbox-body { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; background: var(--dil-surface-2); border-radius: 10px; }
+.dil-lightbox-body img { max-width: 100%; max-height: 60vh; object-fit: contain; }
+.dil-lightbox-footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12.5px; color: var(--dil-muted); }
+.dil-lightbox-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dil-lightbox-source { color: var(--dil-text); text-decoration: none; white-space: nowrap; }
+.dil-lightbox-thumbs { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; }
+.dil-lightbox-thumb { width: 56px; height: 42px; flex-shrink: 0; padding: 0; border-radius: 8px; overflow: hidden; border: 2px solid transparent; background: var(--dil-surface-3); cursor: pointer; }
+.dil-lightbox-thumb.is-active { border-color: var(--dil-primary-bg); }
+.dil-lightbox-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.dil-fallback-md { white-space: pre-wrap; word-break: break-word; font-family: ui-monospace, monospace; font-size: 13px; background: var(--dil-surface-2); color: var(--dil-text); padding: 12px; border-radius: 12px; border: 1px solid var(--dil-border); }
 `;
