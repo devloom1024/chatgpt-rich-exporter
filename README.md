@@ -1,4 +1,6 @@
-# ChatGPT Shared Conversation Exporter
+# ChatGPT Conversation Exporter
+
+支持导出 ChatGPT 普通会话、项目/GPTs 会话与共享链接中的选中消息。
 
 项目包含两个 workspace：
 

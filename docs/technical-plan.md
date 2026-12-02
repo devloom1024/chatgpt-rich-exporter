@@ -1,14 +1,16 @@
-# ChatGPT 共享对话导出插件技术方案
+# ChatGPT 对话导出插件技术方案
 
 统一数据模型、资源包、双 workspace 目录和 MDX 预览的完整方案见 [docs/architecture/export-model-and-workspaces.md](./architecture/export-model-and-workspaces.md)。
 
 ## 1. 目标
 
-构建一个 Chrome Manifest V3 扩展，用于导出 `https://chatgpt.com/share/*` 共享对话。
+构建一个 Chrome Manifest V3 扩展，用于导出 `https://chatgpt.com/*` 下的普通对话（`/c/*`）、项目/GPTs 对话（`/g/*/c/*`）以及共享对话（`/share/*`）。
 
-第一版需要支持以下能力：
+核心能力：
 
-- 识别 ChatGPT 共享对话页面。
+- 识别 ChatGPT 全部对话页面（普通会话、项目/GPTs 会话、临时会话与共享链接）。
+- 优先通过同源会话 JSON 接口（`/backend-api/conversation/*` 与 `/backend-api/share/*`）读取完整历史消息（不受 DOM 虚拟滚动截断影响）及交互组件元数据（`model_dil_v2` / `source.dil`）。
+- 保留共享页内嵌 JSON 和 DOM 解析作为降级路径。
 - 读取用户消息和助手消息。
 - 逐条选择需要导出的消息。
 - 在 Side Panel 中预览选中内容。

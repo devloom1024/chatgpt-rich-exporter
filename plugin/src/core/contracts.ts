@@ -11,12 +11,23 @@ export type Block =
   | { type: "link"; href: string; label: string }
   | { type: "unknown"; component: string; fallback: string };
 
+export type InteractiveData = {
+  kind: "dil";
+  code?: string;
+  constants?: Record<string, unknown>;
+  requiredComponents?: string[];
+  appData?: Record<string, unknown>;
+  rawSource?: string;
+  fallbackMarkdown?: string;
+};
+
 export type Message = {
   id: string;
   role: MessageRole;
   label: string;
   blocks: Block[];
   order: number;
+  interactive?: InteractiveData;
 };
 
 export type ExportAsset = {
@@ -62,7 +73,8 @@ export type ExportBundle = {
   files: ExportBundleFile[];
 };
 
-export type ParseSource = "embedded-json" | "dom" | "none";
+export type ParseSource = "api-json" | "embedded-json" | "dom" | "none";
+export type PageType = "conversation" | "share" | "home" | "unsupported";
 export type ErrorCode =
   | "UNSUPPORTED_PAGE"
   | "NO_MESSAGES"
@@ -77,11 +89,15 @@ export type ErrorCode =
 export type ParseResult = {
   source: ParseSource;
   messages: Message[];
+  title?: string;
   errorCode?: "NO_MESSAGES" | "PARSE_FAILED";
 };
 
 export type PageResult = {
   supported: boolean;
+  pageType?: PageType;
+  conversationId?: string;
+  shareId?: string;
   errorCode?: "UNSUPPORTED_PAGE";
   message: string;
 };

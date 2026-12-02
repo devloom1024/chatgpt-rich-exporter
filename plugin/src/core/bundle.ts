@@ -58,7 +58,7 @@ export function createMdxBundle(
     {
       path: "README.md",
       mime: "text/markdown;charset=utf-8",
-      content: "# ChatGPT 共享对话 MDX 导出\n\n使用 `mdx-preview` 或 React + MDX 环境打开 `conversation.mdx`。\n"
+      content: "# ChatGPT 对话 MDX 导出\n\n使用 `mdx-preview` 或 React + MDX 环境打开 `conversation.mdx`。\n"
     },
     {
       path: "runtime/components.tsx",

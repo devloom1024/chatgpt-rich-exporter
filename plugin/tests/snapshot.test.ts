@@ -46,4 +46,32 @@ describe("共享页 HTML 快照", () => {
       expect(result.content).not.toContain("<script");
     }
   });
+
+  it("按 data-chatgpt-search-message-ids 匹配普通对话页并忽略正文中的 ol", () => {
+    const document = documentFrom(
+      "<div data-chatgpt-search-unit-key='u1:0:user' data-chatgpt-search-message-ids='m1'><p>用户提问</p><button>复制消息</button></div>" +
+      "<div data-chatgpt-search-unit-key='u1:2:assistant' data-chatgpt-search-message-ids='m2 m2'><h4 data-conversation-role='assistant'>ChatGPT 说：</h4><ol><li>步骤一</li></ol><div data-markdown-copy='exclude'><button>分享</button></div></div>"
+    );
+    const messages = parsePage({ url: "https://chatgpt.com/g/g-p-1/c/c-1", document }).messages;
+    const result = renderSnapshotHtml(document, messages, ["m2"]);
+
+    expect(result?.ok).toBe(true);
+    if (result?.ok) {
+      expect(result.content).toContain("步骤一");
+      expect(result.content).not.toContain("ChatGPT 说：");
+      expect(result.content).not.toContain("分享");
+    }
+  });
+
+  it("选中消息因虚拟滚动不在 DOM 中时返回 undefined 以便回退 JSON 渲染", () => {
+    const document = documentFrom(
+      "<div data-chatgpt-search-unit-key='u2:2:assistant' data-chatgpt-search-message-ids='m2'><p>已渲染消息</p></div>"
+    );
+    const result = renderSnapshotHtml(document, [
+      { id: "m1", role: "user", label: "user", blocks: [{ type: "text", value: "未挂载消息" }], order: 0 },
+      { id: "m2", role: "assistant", label: "assistant", blocks: [{ type: "text", value: "已渲染消息" }], order: 1 }
+    ], ["m1", "m2"]);
+
+    expect(result).toBeUndefined();
+  });
 });

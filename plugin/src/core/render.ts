@@ -86,7 +86,7 @@ function markdownToHtml(value: string): string {
   const output: string[] = [];
   let paragraph: string[] = [];
   let list: string[] = [];
-  let code: string[] | undefined;
+  let code: { lang: string; lines: string[] } | undefined;
 
   const flushParagraph = () => {
     if (paragraph.length) output.push(`<p>${inlineMarkdown(paragraph.join("\n")).replace(/\n/g, "<br>\n")}</p>`);
@@ -98,25 +98,34 @@ function markdownToHtml(value: string): string {
   };
 
   for (const line of lines) {
-    if (line.trim().startsWith("```")) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith("```")) {
       flushParagraph();
       flushList();
       if (code) {
-        output.push(`<pre><code>${htmlEscape(code.join("\n"))}</code></pre>`);
+        const body = code.lines.join("\n");
+        if (code.lang === "svg" && /<svg[\s>]/i.test(body)) output.push(sanitizeMarkup(body));
+        else output.push(`<pre><code>${htmlEscape(body)}</code></pre>`);
         code = undefined;
-      } else code = [];
+      } else {
+        code = { lang: trimmed.slice(3).trim().toLowerCase(), lines: [] };
+      }
       continue;
     }
-    if (code) { code.push(line); continue; }
+    if (code) { code.lines.push(line); continue; }
     const heading = /^(#{1,6})\s+(.+)$/.exec(line);
     if (heading) { flushParagraph(); flushList(); const level = heading[1].length; output.push(`<h${level}>${inlineMarkdown(heading[2])}</h${level}>`); continue; }
     const item = /^\s*[-*+]\s+(.+)$/.exec(line);
     if (item) { flushParagraph(); list.push(item[1]); continue; }
-    if (!line.trim()) { flushParagraph(); flushList(); continue; }
+    if (!trimmed) { flushParagraph(); flushList(); continue; }
     flushList();
     paragraph.push(line);
   }
-  if (code) output.push(`<pre><code>${htmlEscape(code.join("\n"))}</code></pre>`);
+  if (code) {
+    const body = code.lines.join("\n");
+    if (code.lang === "svg" && /<svg[\s>]/i.test(body)) output.push(sanitizeMarkup(body));
+    else output.push(`<pre><code>${htmlEscape(body)}</code></pre>`);
+  }
   flushParagraph();
   flushList();
   return output.join("\n");
@@ -124,7 +133,7 @@ function markdownToHtml(value: string): string {
 
 export function renderHtml(messages: Message[]): string {
   const body = messages.map((message) => `<article data-message-id="${htmlEscape(message.id)}"><h2>${htmlEscape(roleLabel(message))}</h2>${message.blocks.map(htmlBlock).join("")}</article>`).join("\n");
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: http:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><title>共享对话导出</title><style>body{font:15px/1.65 system-ui;color:#17202a;margin:24px auto;padding:0 16px;max-width:860px;overflow-wrap:anywhere}article{border-bottom:1px solid #ddd;padding:12px 0}table{border-collapse:collapse;display:block;overflow:auto}td,th{border:1px solid #ccc;padding:6px 10px;white-space:pre-wrap}img{max-width:100%;height:auto}pre{overflow:auto;padding:12px;background:#f5f5f5;border-radius:6px}code{font-family:ui-monospace,monospace}.formula{white-space:pre-wrap}.unknown-component{color:#59636e}a{color:#0969da}</style></head><body>${body}</body></html>`;
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: http:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><title>ChatGPT 对话导出</title><style>body{font:15px/1.65 system-ui;color:#17202a;margin:24px auto;padding:0 16px;max-width:860px;overflow-wrap:anywhere}article{border-bottom:1px solid #ddd;padding:12px 0}table{border-collapse:collapse;display:block;overflow:auto}td,th{border:1px solid #ccc;padding:6px 10px;white-space:pre-wrap}img{max-width:100%;height:auto}pre{overflow:auto;padding:12px;background:#f5f5f5;border-radius:6px}code{font-family:ui-monospace,monospace}.formula{white-space:pre-wrap}.unknown-component{color:#59636e}a{color:#0969da}</style></head><body>${body}</body></html>`;
 }
 
 function safeImageUrl(value: string): string { const url = safeUrl(value); return /^https?:/i.test(url) ? url : ""; }

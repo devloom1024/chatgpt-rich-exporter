@@ -3,20 +3,18 @@ import type { ExportResult, Message } from "./contracts";
 const roleLabel = (message: Message) => message.role === "user" || message.role === "assistant" || message.role === "system" ? message.role : "未知角色";
 
 export function renderSnapshotHtml(document: Document, messages: Message[], selectedIds: string[]): ExportResult | undefined {
-  const list = document.querySelector('ol[aria-label="对话"], ol[role="list"][aria-label="对话"]') || document.querySelector("ol");
-  if (!list) return undefined;
-
-  const items = Array.from(list.children).filter((node): node is Element => node instanceof document.defaultView!.Element);
-  if (items.length < messages.length) return undefined;
-
   const selected = messages.filter((message) => selectedIds.includes(message.id));
   if (!selected.length) return undefined;
 
-  const body = selected.map((message) => {
-    const item = items[message.order];
+  const matchedById = matchElementsByMessageId(document, selected);
+  const resolvedItems = matchedById ?? matchLegacyListItems(document, messages, selected);
+  if (!resolvedItems) return undefined;
+
+  const body = selected.map((message, index) => {
+    const item = resolvedItems[index];
     if (!item) return "";
     const clone = item.cloneNode(true) as Element;
-    clone.querySelectorAll("button, [role=button], h4[aria-label], form, textarea, script, style, template, [hidden], [data-assistant-placeholder-slot]").forEach((node) => node.remove());
+    clone.querySelectorAll('button, [role=button], h4[aria-label], h4[data-conversation-role], [data-markdown-copy="exclude"], .sr-only, form, textarea, script, style, template, [hidden], [data-assistant-placeholder-slot]').forEach((node) => node.remove());
     clone.querySelectorAll('[aria-hidden="true"]').forEach((node) => {
       if (!hasVisibleSnapshotContent(node)) node.remove();
     });
@@ -34,7 +32,7 @@ export function renderSnapshotHtml(document: Document, messages: Message[], sele
     .map((href) => `<link rel="stylesheet" href="${escapeHtml(href)}">`)
     .join("");
   const inlineCss = css ? `<style>${css.replace(/<\/style/gi, "<\\/style")}</style>` : "";
-  const title = document.title || "共享对话导出";
+  const title = document.title || "ChatGPT 对话导出";
 
   return {
     ok: true,
@@ -42,6 +40,52 @@ export function renderSnapshotHtml(document: Document, messages: Message[], sele
     mime: "text/html;charset=utf-8",
     extension: "html"
   };
+}
+
+function matchElementsByMessageId(document: Document, selected: Message[]): Element[] | undefined {
+  const candidates = Array.from(document.querySelectorAll("[data-message-id], [data-chatgpt-search-unit-key], [data-chatgpt-search-message-ids]"));
+  if (!candidates.length) return undefined;
+
+  const byId = new Map<string, Element>();
+  for (const element of candidates) {
+    const directId = element.getAttribute("data-message-id")?.trim();
+    if (directId && !byId.has(directId)) byId.set(directId, element);
+
+    const unitKey = element.getAttribute("data-chatgpt-search-unit-key")?.trim();
+    if (unitKey && !byId.has(unitKey)) byId.set(unitKey, element);
+
+    const searchIds = element.getAttribute("data-chatgpt-search-message-ids")?.trim();
+    if (searchIds) {
+      for (const token of searchIds.split(/\s+/)) {
+        if (token && !byId.has(token)) byId.set(token, element);
+      }
+    }
+  }
+
+  const matched: Element[] = [];
+  for (const message of selected) {
+    const element = byId.get(message.id);
+    if (!element) return undefined;
+    matched.push(element);
+  }
+  return matched;
+}
+
+function matchLegacyListItems(document: Document, messages: Message[], selected: Message[]): Element[] | undefined {
+  const list = document.querySelector('ol[aria-label="对话"], ol[role="list"][aria-label="对话"], ol[aria-label="Conversation"], ol[role="list"][aria-label="Conversation"]');
+  if (!list) return undefined;
+
+  const ElementCtor = document.defaultView?.Element;
+  const items = Array.from(list.children).filter((node): node is Element => ElementCtor ? node instanceof ElementCtor : node.nodeType === 1);
+  if (items.length < messages.length) return undefined;
+
+  const matched: Element[] = [];
+  for (const message of selected) {
+    const item = items[message.order];
+    if (!item) return undefined;
+    matched.push(item);
+  }
+  return matched;
 }
 
 const snapshotCss = `

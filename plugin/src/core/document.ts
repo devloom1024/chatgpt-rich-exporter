@@ -49,7 +49,7 @@ export function documentFromMessages(
 ): ConversationDocument {
   return {
     id: "conversation-local",
-    title: "共享对话导出",
+    title: "ChatGPT 对话导出",
     sourceUrl: "",
     source,
     messages,

@@ -33,13 +33,28 @@ describe("页面识别与初始化", () => {
   });
 
   it.each([
-    "https://chatgpt.com/c/abc123",
-    "https://example.com/share/abc123"
-  ])("SP-003 非目标路径被拒绝: %s", (url) => {
+    ["https://chatgpt.com/share/abc123", "share"],
+    ["https://chatgpt.com/share/e/abc123", "share"],
+    ["https://chatgpt.com/c/abc123", "conversation"],
+    ["https://chatgpt.com/g/g-p-123/c/abc123", "conversation"],
+    ["https://chatgpt.com/", "home"],
+    ["https://chatgpt.com/?temporary-chat=true", "home"]
+  ])("SP-002A 支持普通会话、项目会话、首页与共享链接: %s", (url, expectedType) => {
+    expect(identifyPage(url)).toMatchObject({
+      supported: true,
+      pageType: expectedType
+    });
+  });
+
+  it.each([
+    "https://example.com/share/abc123",
+    "https://chatgpt.com/c/",
+    "https://chatgpt.com/auth/login"
+  ])("SP-003 非目标域名或无效路径被拒绝: %s", (url) => {
     expect(identifyPage(url)).toMatchObject({
       supported: false,
       errorCode: "UNSUPPORTED_PAGE",
-      message: "请打开 chatgpt.com 的共享对话页面"
+      message: "请打开 chatgpt.com 的对话页面"
     });
   });
 
@@ -62,10 +77,10 @@ describe("页面识别与初始化", () => {
   });
 
   it("SP-006 非目标活动页返回打开错误而不是空白列表", () => {
-    const page = identifyPage("https://chatgpt.com/c/abc123");
+    const page = identifyPage("https://example.com/c/abc123");
 
     expect(page.errorCode).toBe("UNSUPPORTED_PAGE");
-    expect(page.message).toContain("共享对话");
+    expect(page.message).toContain("chatgpt.com");
   });
 });
 
