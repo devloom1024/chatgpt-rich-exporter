@@ -1,4 +1,5 @@
 import type { ConversationDocument } from "../../../plugin/src/core/contracts";
+import { DilRenderer } from "../../../plugin/src/core/dil-runtime";
 import { BlockView } from "./Blocks";
 
 export function ConversationView({ document }: { document: ConversationDocument }) {
@@ -14,7 +15,14 @@ export function ConversationView({ document }: { document: ConversationDocument 
   return <section className="conversation">
     {document.messages.map((message) => <article key={message.id}>
       <h2>{message.label || message.role}</h2>
-      {message.blocks.map((block, index) => <BlockView key={`${message.id}-${index}`} block={block} assets={assets} />)}
+      {message.interactive?.kind === "dil" && message.interactive.code ? (
+        <DilRenderer
+          interactive={message.interactive}
+          fallbackMarkdown={message.interactive.fallbackMarkdown || message.blocks.find((block) => block.type === "markdown")?.value}
+        />
+      ) : (
+        message.blocks.map((block, index) => <BlockView key={`${message.id}-${index}`} block={block} assets={assets} />)
+      )}
     </article>)}
   </section>;
 }

@@ -107,7 +107,10 @@ function resolveExportRequest(
   const requestedFormat = typeof request.format === "string" ? request.format : "";
   const title = parsed.title || document.title || "ChatGPT 对话导出";
   const conversation = createConversationDocument(url, title, parsed);
-  if (requestedFormat === "html") {
+  const selectedHaveInteractive = parsed.messages
+    .filter((message) => ids.includes(message.id))
+    .some((message) => message.interactive?.kind === "dil" && Boolean(message.interactive.code));
+  if (requestedFormat === "html-static" || (requestedFormat === "html" && !selectedHaveInteractive)) {
     const snapshot = renderSnapshotHtml(document, parsed.messages, ids);
     if (snapshot) return snapshot;
   }

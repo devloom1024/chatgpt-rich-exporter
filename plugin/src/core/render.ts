@@ -1,4 +1,6 @@
-import type { ExportFormat, Message } from "./contracts";
+import type { ConversationDocument, ExportFormat, Message } from "./contracts";
+import { DIL_RUNTIME_CSS } from "./dil-runtime";
+import { INTERACTIVE_HTML_RUNTIME_JS } from "./generated-html-runtime";
 
 const roleLabel = (message: Message) => message.role === "user" || message.role === "assistant" || message.role === "system" ? message.role : "未知角色";
 const visibleFallback = (value: string) => value || "暂不支持的组件";
@@ -145,6 +147,51 @@ function sanitizeMarkup(value: string): string {
     .replace(/\s(?:href|xlink:href)\s*=\s*["']\s*javascript:[^"']*["']/gi, "");
 }
 
-export function render(_messages: Message[], format: Extract<ExportFormat, "markdown" | "html">): string {
+export function render(_messages: Message[], format: Extract<ExportFormat, "markdown" | "html" | "html-static">): string {
   return format === "markdown" ? renderMarkdown(_messages) : renderHtml(_messages);
+}
+
+const interactivePageCss = `
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; background: #f8fafc; color: #1f2937; }
+.export-page { max-width: 900px; margin: 0 auto; padding: 28px 18px 56px; }
+.export-header { margin-bottom: 24px; padding-bottom: 16px; border-bottom: 1px solid #e2e8f0; }
+.export-header h1 { margin: 0; font-size: 24px; line-height: 1.3; color: #0f172a; }
+.export-meta { margin: 6px 0 0; font-size: 13px; color: #64748b; }
+.export-messages { display: flex; flex-direction: column; gap: 18px; }
+.export-message { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 18px 22px; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04); }
+.export-message.role-user { background: #f8fafc; }
+.export-message-header { margin-bottom: 10px; }
+.export-role-badge { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; background: #e2e8f0; color: #334155; }
+.export-role-badge.role-assistant { background: #dbeafe; color: #1d4ed8; }
+.export-role-badge.role-user { background: #e2e8f0; color: #1e293b; }
+.export-text { margin: 4px 0; white-space: pre-wrap; line-height: 1.7; }
+`;
+
+export function renderInteractiveHtml(document: ConversationDocument): string {
+  const safeJson = JSON.stringify(document).replace(/</g, "\\u003c");
+  const safeScript = INTERACTIVE_HTML_RUNTIME_JS.replace(/<\/script/gi, "<\\/script");
+  const title = htmlEscape(document.title || "ChatGPT 对话导出");
+  const noscriptBody = document.messages
+    .map((message) => `<article data-message-id="${htmlEscape(message.id)}"><h2>${htmlEscape(roleLabel(message))}</h2>${message.blocks.map(htmlBlock).join("")}</article>`)
+    .join("\n");
+
+  return [
+    "<!doctype html>",
+    '<html lang="zh-CN">',
+    "<head>",
+    '<meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width,initial-scale=1">',
+    '<meta name="color-scheme" content="light">',
+    `<title>${title}</title>`,
+    `<style>${interactivePageCss}\n${DIL_RUNTIME_CSS}</style>`,
+    "</head>",
+    "<body>",
+    '<div id="app"></div>',
+    `<noscript><main class="export-page">${noscriptBody}</main></noscript>`,
+    `<script id="chatgpt-export-data" type="application/json">${safeJson}</script>`,
+    `<script>${safeScript}</script>`,
+    "</body>",
+    "</html>"
+  ].join("");
 }

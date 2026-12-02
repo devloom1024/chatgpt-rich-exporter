@@ -37,6 +37,27 @@ describe("MDX 资源包加载", () => {
     const loaded = await loadPreviewFile(file);
 
     expect(loaded.document?.assets[0]?.sourceUrl).toMatch(/^data:image\/svg\+xml;base64,/);
-    expect(loaded.mdx).toContain("data:image/svg+xml;base64,");
+    expect(loaded.mdx).toContain("data:image\/svg+xml;base64,");
+  });
+
+  it("加载 ZIP 内的 assets/dil/*.json 供 InteractiveDil 实时渲染", async () => {
+    const dilPayload = {
+      kind: "dil",
+      code: 'DIL.render(__dil.jsx(() => __dil.jsx("text", null, "交互组件加载成功")))',
+      constants: {}
+    };
+    const file = new File([zipSync({
+      "conversation-data.json": strToU8(JSON.stringify({
+        id: "c3", title: "交互", sourceUrl: "", source: "api-json", messages: [], assets: [], metadata: { messageCount: 0 }
+      })),
+      "conversation.mdx": strToU8('<Message><InteractiveDil id="m1" src="assets/dil/m1.json" /></Message>'),
+      "assets/dil/m1.json": strToU8(JSON.stringify(dilPayload))
+    })], "interactive.zip", { type: "application/zip" });
+
+    const loaded = await loadPreviewFile(file);
+
+    expect(loaded.interactiveMap?.["assets/dil/m1.json"]?.code).toContain("交互组件加载成功");
+    expect(loaded.interactiveMap?.["m1"]?.code).toContain("交互组件加载成功");
+    expect(loaded.mdx).toContain('src="assets/dil/m1.json"');
   });
 });

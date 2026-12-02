@@ -39,11 +39,27 @@ export function createMdxBundle(
 ): ExportBundle {
   const selected = selectMessages(document, selectedIds);
   const assets = collectAssets(selected);
+  const dilPaths = new Map<string, string>();
+  const dilFiles: ExportBundle["files"] = [];
+
+  for (const message of selected.messages) {
+    if (message.interactive?.kind === "dil" && message.interactive.code) {
+      const safeId = message.id.replace(/[^a-zA-Z0-9_-]/g, "_");
+      const localPath = `assets/dil/${safeId}.json`;
+      dilPaths.set(message.id, localPath);
+      dilFiles.push({
+        path: localPath,
+        mime: "application/json;charset=utf-8",
+        content: JSON.stringify(message.interactive, null, 2)
+      });
+    }
+  }
+
   const files: ExportBundle["files"] = [
     {
       path: "conversation.mdx",
       mime: "text/mdx;charset=utf-8",
-      content: renderMdx(selected.messages, assets.items)
+      content: renderMdx(selected.messages, assets.items, dilPaths)
     },
     {
       path: "conversation-data.json",
@@ -58,7 +74,7 @@ export function createMdxBundle(
     {
       path: "README.md",
       mime: "text/markdown;charset=utf-8",
-      content: "# ChatGPT 对话 MDX 导出\n\n使用 `mdx-preview` 或 React + MDX 环境打开 `conversation.mdx`。\n"
+      content: "# ChatGPT 对话 MDX 导出\n\n使用 `mdx-preview` 或 React + MDX 环境打开 `conversation.mdx`（含交互式可视化组件数据时自动启用 `<InteractiveDil />`）。\n"
     },
     {
       path: "runtime/components.tsx",
@@ -76,7 +92,8 @@ export function createMdxBundle(
           "react": "^19.0.0"
         }
       }, null, 2)
-    }
+    },
+    ...dilFiles
   ];
 
   for (const asset of assets.items) {
@@ -103,12 +120,20 @@ function manifestFor(document: ConversationDocument, assets: ExportAsset[]) {
   };
 }
 
-function renderMdx(messages: Message[], assets: ExportAsset[]): string {
+function renderMdx(messages: Message[], assets: ExportAsset[], dilPaths: Map<string, string>): string {
   const assetPaths = new Map(assets.flatMap((asset) => {
     const path = asset.localPath || asset.sourceUrl || "";
     return path ? [[asset.id, path], [asset.sourceUrl || asset.id, path], [typeof asset.content === "string" ? asset.content : "", path]] : [];
   }));
   const body = messages.map((message) => {
+    const dilSrc = dilPaths.get(message.id);
+    if (dilSrc && message.interactive?.kind === "dil") {
+      const fallback = replaceMarkdownSvgAssets(
+        message.interactive.fallbackMarkdown || message.blocks.find((block) => block.type === "markdown")?.value || "",
+        assetPaths
+      );
+      return `<Message role={${JSON.stringify(message.role)}} label={${JSON.stringify(message.label)}}>\n\n<InteractiveDil id={${JSON.stringify(message.id)}} src={${JSON.stringify(dilSrc)}} fallbackMarkdown={${JSON.stringify(fallback)}} />\n\n</Message>`;
+    }
     const blocks = message.blocks.map((block) => {
       switch (block.type) {
         case "text": return `<TextBlock value={${JSON.stringify(block.value)}} />`;
@@ -124,7 +149,7 @@ function renderMdx(messages: Message[], assets: ExportAsset[]): string {
     }).filter(Boolean).join("\n\n");
     return `<Message role={${JSON.stringify(message.role)}} label={${JSON.stringify(message.label)}}>\n\n${blocks}\n\n</Message>`;
   }).join("\n\n");
-  return `import { Message, TextBlock, MarkdownBlock, ConversationTable, Formula, SvgBlock, ImageBlock, LinkBlock, UnknownBlock } from "./runtime/components";\n\n${body}\n`;
+  return `import { Message, TextBlock, MarkdownBlock, InteractiveDil, ConversationTable, Formula, SvgBlock, ImageBlock, LinkBlock, UnknownBlock } from "./runtime/components";\n\n${body}\n`;
 }
 
 const mdxRuntimeComponents = `import type { ReactNode } from "react";
@@ -139,6 +164,10 @@ export function TextBlock({ value }: { value: string }) {
 
 export function MarkdownBlock({ value }: { value: string }) {
   return <pre>{value}</pre>;
+}
+
+export function InteractiveDil({ id, src, fallbackMarkdown }: { id?: string; src?: string; fallbackMarkdown?: string }) {
+  return <section data-interactive-dil={id || src}><pre>{fallbackMarkdown || "请使用 mdx-preview 或挂载 DilRenderer 以启用交互式可视化。"}</pre></section>;
 }
 
 export function ConversationTable({ headers, rows }: { headers: string[]; rows: string[][] }) {

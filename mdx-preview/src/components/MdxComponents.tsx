@@ -1,4 +1,9 @@
+import { createContext, useContext } from "react";
 import type { ElementType, PropsWithChildren, ReactNode } from "react";
+import type { InteractiveData } from "../../../plugin/src/core/contracts";
+import { DilRenderer } from "../../../plugin/src/core/dil-runtime";
+
+export const InteractiveDilContext = createContext<Record<string, InteractiveData>>({});
 
 export function Message({ role, label, children }: PropsWithChildren<{ role?: string; label?: string }>) {
   return <article className={`mdx-message ${role || ""}`}><h2>{label || role || "消息"}</h2>{children}</article>;
@@ -19,6 +24,22 @@ export function MarkdownBlock({ value }: { value: string }) {
     }
     return <span key={index}>{line}<br /></span>;
   })}</div>;
+}
+
+export function InteractiveDil({
+  id,
+  src,
+  data,
+  fallbackMarkdown
+}: {
+  id?: string;
+  src?: string;
+  data?: InteractiveData;
+  fallbackMarkdown?: string;
+}) {
+  const interactiveMap = useContext(InteractiveDilContext);
+  const interactive = data || (id ? interactiveMap[id] : undefined) || (src ? interactiveMap[src] : undefined);
+  return <DilRenderer interactive={interactive} fallbackMarkdown={fallbackMarkdown} />;
 }
 
 export function ConversationTable({ headers, rows }: { headers: string[]; rows: string[][] }) {
@@ -50,6 +71,7 @@ export const mdxComponents = {
   Message,
   TextBlock,
   MarkdownBlock,
+  InteractiveDil,
   ConversationTable,
   Formula,
   SvgBlock,

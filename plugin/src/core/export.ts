@@ -1,7 +1,8 @@
 import { zipSync, strToU8 } from "fflate";
 import type { ConversationDocument, ExportFormat, ExportResult, Message } from "./contracts";
 import { createMarkdownBundle, createMdxBundle } from "./bundle";
-import { render } from "./render";
+import { selectMessages } from "./document";
+import { render, renderInteractiveHtml } from "./render";
 
 export function exportSelected(
   messages: Message[],
@@ -9,7 +10,7 @@ export function exportSelected(
   format: ExportFormat | string
 ): ExportResult {
   if (selectedIds.length === 0) return { ok: false, errorCode: "NO_SELECTION" };
-  if (format !== "markdown" && format !== "html") {
+  if (format !== "markdown" && format !== "html" && format !== "html-static") {
     return { ok: false, errorCode: "UNSUPPORTED_FORMAT" };
   }
 
@@ -28,7 +29,7 @@ export function exportSelected(
     }
   }));
   if (!hasVisibleContent) return { ok: false, errorCode: "EMPTY_EXPORT" };
-  const content = render(selected, format as "markdown" | "html");
+  const content = render(selected, format as "markdown" | "html" | "html-static");
   if (!content.trim()) return { ok: false, errorCode: "EMPTY_EXPORT" };
   return format === "markdown"
     ? { ok: true, content, mime: "text/markdown;charset=utf-8", extension: "md" }
@@ -71,6 +72,19 @@ export function exportDocumentSelected(
 ): ExportResult {
   if (format === "markdown-package" || format === "mdx-package") {
     return exportBundleSelected(document, selectedIds, format);
+  }
+  if (format === "html") {
+    if (selectedIds.length === 0) return { ok: false, errorCode: "NO_SELECTION" };
+    const selectedDoc = selectMessages(document, selectedIds);
+    const hasInteractive = selectedDoc.messages.some((message) => message.interactive?.kind === "dil" && Boolean(message.interactive.code));
+    if (hasInteractive) {
+      return {
+        ok: true,
+        content: renderInteractiveHtml(selectedDoc),
+        mime: "text/html;charset=utf-8",
+        extension: "html"
+      };
+    }
   }
   return exportSelected(document.messages, selectedIds, format);
 }

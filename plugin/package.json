@@ -4,11 +4,12 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "build:runtime": "node scripts/build-html-runtime.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
-    "build": "wxt build",
-    "dev": "wxt --no-open",
+    "build": "npm run build:runtime && wxt build",
+    "dev": "npm run build:runtime && wxt --no-open",
     "preview": "vite --host 127.0.0.1 --port 4174"
   },
   "dependencies": {

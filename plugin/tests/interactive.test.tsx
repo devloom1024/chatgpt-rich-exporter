@@ -1,0 +1,176 @@
+// @vitest-environment jsdom
+import React, { act } from "react";
+import { createRoot } from "react-dom/client";
+import { strFromU8, unzipSync } from "fflate";
+import { describe, expect, it } from "vitest";
+import { createConversationDocument } from "../src/core/document";
+import { DilRenderer } from "../src/core/dil-runtime";
+import { exportDocumentSelected } from "../src/core/export";
+import type { InteractiveData } from "../src/core/contracts";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const sampleDil: InteractiveData = {
+  kind: "dil",
+  constants: {
+    "0": "交互实验：电荷量与电流",
+    "1": "切换开关",
+    "2": "已闭合",
+    "3": "已断开",
+    "4": "0 0 120 40"
+  },
+  requiredComponents: ["Link", "FileCite"],
+  appData: {
+    opGenui: {
+      componentResults: {
+        "file-1": {
+          componentName: "FileCite",
+          state: { file_name: "物理九年级.pdf", file_action_payload: { page_range_start: 44, page_range_end: 45 } }
+        },
+        "link-1": {
+          componentName: "Link",
+          state: { url: "https://example.com/circuit", title: "电路参考资料" }
+        }
+      }
+    }
+  },
+  fallbackMarkdown: "# 交互实验\n\n静态回退文本",
+  code: `
+DIL.render(__dil.jsx(() => {
+  const c = DIL.useConstants();
+  const [q, setQ] = DIL.useState(4, { key: "q" });
+  const [closed, setClosed] = DIL.useState(false, { key: "closed" });
+  const [choice, setChoice] = DIL.useState("", { key: "choice" });
+  return __dil.jsx("card", { gap: 3 },
+    __dil.jsx("title", { size: "lg" }, c["0"]),
+    __dil.jsx("svg", { viewBox: c["4"], width: "100%" },
+      __dil.jsx("circle", { cx: 20, cy: 20, r: 8, fill: closed ? "#15803d" : "#94a3b8" }),
+      __dil.jsx("text", { x: 60, y: 24, textAnchor: "middle" }, "Q=" + q)
+    ),
+    __dil.jsx("slider", { min: 0, max: 10, step: 1, value: q, onChange: setQ }),
+    __dil.jsx("button", { onClick: () => setClosed((v) => !v) }, c["1"] + "：" + (closed ? c["2"] : c["3"])),
+    __dil.jsx("radio-group", { value: choice, onChange: setChoice },
+      __dil.jsx("radio", { value: "0" }, "正确选项"),
+      __dil.jsx("radio", { value: "1" }, "干扰选项")
+    ),
+    choice !== "" ? __dil.jsx("text", { color: choice === "0" ? "success" : "danger" }, choice === "0" ? "回答正确" : "回答错误") : null,
+    __dil.jsx(FileCite, { __resolutionId: "file-1" }),
+    __dil.jsx(Link, { __resolutionId: "link-1" })
+  );
+}));
+`
+};
+
+describe("交互式 DIL 运行时与 HTML / MDX 导出", () => {
+  it("DilRenderer 完整支持 slider、button、radio-group、SVG 与扩展组件交互", async () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(<DilRenderer interactive={sampleDil} fallbackMarkdown={sampleDil.fallbackMarkdown} />);
+    });
+
+    expect(container.textContent).toContain("交互实验：电荷量与电流");
+    expect(container.textContent).toContain("Q=4");
+    expect(container.textContent).toContain("切换开关：已断开");
+    expect(container.textContent).toContain("物理九年级.pdf P.44-45");
+    expect(container.querySelector("a.dil-link-pill")?.getAttribute("href")).toBe("https://example.com/circuit");
+    // SVG <text> must remain an SVG text element
+    expect(container.querySelector("svg text")?.textContent).toBe("Q=4");
+
+    // Click button to toggle switch
+    const switchBtn = Array.from(container.querySelectorAll("button")).find((b) => b.textContent?.includes("切换开关"))!;
+    await act(async () => {
+      switchBtn.click();
+    });
+    expect(switchBtn.textContent).toContain("已闭合");
+    expect(container.querySelector("svg circle")?.getAttribute("fill")).toBe("#15803d");
+
+    // Select radio option
+    const radioInput = container.querySelector('input[type="radio"][value="0"]') as HTMLInputElement;
+    await act(async () => {
+      radioInput.click();
+    });
+    expect(container.textContent).toContain("回答正确");
+
+    // Change slider value
+    const slider = container.querySelector('input[type="range"]') as HTMLInputElement;
+    const valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    await act(async () => {
+      valueSetter.call(slider, "9");
+      slider.dispatchEvent(new Event("input", { bubbles: true }));
+      slider.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(container.querySelector("svg text")?.textContent).toBe("Q=9");
+
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+  });
+
+  it("DIL 代码损坏时自动回退到 fallbackMarkdown", async () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(<DilRenderer interactive={{ kind: "dil", code: "throw new Error('boom')" }} fallbackMarkdown="# 静态保底" />);
+    });
+
+    expect(container.textContent).toContain("# 静态保底");
+
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+  });
+
+  it("含 DIL 消息导出 html 时生成离线交互式 HTML，导出 html-static 时生成静态 HTML", () => {
+    const doc = createConversationDocument("https://chatgpt.com/c/demo", "物理实验", {
+      source: "api-json",
+      messages: [
+        { id: "a1", role: "assistant", label: "assistant", order: 0, blocks: [{ type: "markdown", value: sampleDil.fallbackMarkdown! }], interactive: sampleDil }
+      ]
+    });
+
+    const interactiveHtml = exportDocumentSelected(doc, ["a1"], "html");
+    expect(interactiveHtml.ok).toBe(true);
+    if (interactiveHtml.ok) {
+      expect(interactiveHtml.content).toContain('id="chatgpt-export-data"');
+      expect(interactiveHtml.content).toContain('<div id="app"></div>');
+      expect(interactiveHtml.content).toContain("离线交互式归档");
+      expect(interactiveHtml.content).toContain("<noscript>");
+    }
+
+    const staticHtml = exportDocumentSelected(doc, ["a1"], "html-static");
+    expect(staticHtml.ok).toBe(true);
+    if (staticHtml.ok) {
+      expect(staticHtml.content).toContain("default-src 'none'");
+      expect(staticHtml.content).not.toContain('id="chatgpt-export-data"');
+    }
+  });
+
+  it("含 DIL 消息导出 mdx-package 时生成 assets/dil/*.json 与 <InteractiveDil />", () => {
+    const doc = createConversationDocument("https://chatgpt.com/c/demo", "物理实验", {
+      source: "api-json",
+      messages: [
+        { id: "a1", role: "assistant", label: "assistant", order: 0, blocks: [{ type: "markdown", value: sampleDil.fallbackMarkdown! }], interactive: sampleDil }
+      ]
+    });
+
+    const mdxPkg = exportDocumentSelected(doc, ["a1"], "mdx-package");
+    expect(mdxPkg.ok).toBe(true);
+    if (mdxPkg.ok) {
+      const files = unzipSync(Uint8Array.from(atob(mdxPkg.content), (ch) => ch.charCodeAt(0)));
+      expect(files["assets/dil/a1.json"]).toBeDefined();
+      const mdx = strFromU8(files["conversation.mdx"]);
+      expect(mdx).toContain("<InteractiveDil");
+      expect(mdx).toContain("assets/dil/a1.json");
+      const dilJson = JSON.parse(strFromU8(files["assets/dil/a1.json"]));
+      expect(dilJson.kind).toBe("dil");
+      expect(dilJson.code).toContain("DIL.render");
+    }
+  });
+});

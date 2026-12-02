@@ -11,4 +11,9 @@ describe("MDX 预览运行时", () => {
     const component = await compileMdx("<SvgBlock markup={'<svg onload=\"alert(1)\"><script>alert(2)</script></svg>'} />");
     expect(component).toBeTypeOf("function");
   });
+
+  it("支持编译包含 InteractiveDil 的 MDX", async () => {
+    const component = await compileMdx('<Message role="assistant"><InteractiveDil id="m1" src="assets/dil/m1.json" fallbackMarkdown="保底" /></Message>');
+    expect(component).toBeTypeOf("function");
+  });
 });
