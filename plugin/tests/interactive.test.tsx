@@ -127,7 +127,7 @@ describe("交互式 DIL 运行时与 HTML / MDX 导出", () => {
     container.remove();
   });
 
-  it("含 DIL 消息导出 html 时生成离线交互式 HTML，导出 html-static 时生成静态 HTML", () => {
+  it("含 DIL 消息导出 html 时默认生成离线交互式 HTML 并自适应浅深色主题", () => {
     const doc = createConversationDocument("https://chatgpt.com/c/demo", "物理实验", {
       source: "api-json",
       messages: [
@@ -141,15 +141,12 @@ describe("交互式 DIL 运行时与 HTML / MDX 导出", () => {
       expect(interactiveHtml.content).toContain('id="chatgpt-export-data"');
       expect(interactiveHtml.content).toContain('<div id="app"></div>');
       expect(interactiveHtml.content).toContain("离线交互式归档");
+      expect(interactiveHtml.content).toContain("prefers-color-scheme: dark");
       expect(interactiveHtml.content).toContain("<noscript>");
     }
 
-    const staticHtml = exportDocumentSelected(doc, ["a1"], "html-static");
-    expect(staticHtml.ok).toBe(true);
-    if (staticHtml.ok) {
-      expect(staticHtml.content).toContain("default-src 'none'");
-      expect(staticHtml.content).not.toContain('id="chatgpt-export-data"');
-    }
+    const unsupported = exportDocumentSelected(doc, ["a1"], "html-static");
+    expect(unsupported).toEqual({ ok: false, errorCode: "UNSUPPORTED_FORMAT" });
   });
 
   it("含 DIL 消息导出 mdx-package 时生成 assets/dil/*.json 与 <InteractiveDil />", () => {

@@ -102,7 +102,7 @@ export type PageResult = {
   message: string;
 };
 
-export type ExportFormat = "markdown" | "markdown-package" | "mdx-package" | "html" | "html-static";
+export type ExportFormat = "markdown" | "markdown-package" | "mdx-package" | "html";
 export type ExportResult =
   | { ok: true; content: string; mime: string; extension: "md" | "html"; encoding?: "utf8" }
   | { ok: true; content: string; mime: "application/zip"; extension: "zip"; encoding: "base64" }
@@ -118,7 +118,7 @@ export type MessagesResponse = {
   url: string;
   title: string;
   source: ParseSource;
-  summaries: Array<{ id: string; role: MessageRole; label: string; order: number; excerpt?: string }>;
+  summaries: Array<{ id: string; role: MessageRole; label: string; order: number; excerpt?: string; hasInteractive?: boolean }>;
   messageIds: string[];
   revision?: string;
 };

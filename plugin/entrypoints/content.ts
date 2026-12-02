@@ -12,10 +12,16 @@ declare const chrome: {
   };
 };
 
+const CONTENT_FLAG = "__chatgptExporterContentInitialized__";
+
 export default defineContentScript({
   matches: ["https://chatgpt.com/*"],
   runAt: "document_idle",
   main() {
+    const globalWindow = window as unknown as Record<string, unknown>;
+    if (globalWindow[CONTENT_FLAG]) return;
+    globalWindow[CONTENT_FLAG] = true;
+
     chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       if (!isPageRequest(message)) return undefined;
       void handlePageRequestAsync(message, document, window.location.href).then((response) => {

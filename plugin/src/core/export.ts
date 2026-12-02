@@ -10,7 +10,7 @@ export function exportSelected(
   format: ExportFormat | string
 ): ExportResult {
   if (selectedIds.length === 0) return { ok: false, errorCode: "NO_SELECTION" };
-  if (format !== "markdown" && format !== "html" && format !== "html-static") {
+  if (format !== "markdown" && format !== "html") {
     return { ok: false, errorCode: "UNSUPPORTED_FORMAT" };
   }
 
@@ -29,7 +29,7 @@ export function exportSelected(
     }
   }));
   if (!hasVisibleContent) return { ok: false, errorCode: "EMPTY_EXPORT" };
-  const content = render(selected, format as "markdown" | "html" | "html-static");
+  const content = render(selected, format as "markdown" | "html");
   if (!content.trim()) return { ok: false, errorCode: "EMPTY_EXPORT" };
   return format === "markdown"
     ? { ok: true, content, mime: "text/markdown;charset=utf-8", extension: "md" }

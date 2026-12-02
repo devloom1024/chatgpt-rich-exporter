@@ -1,8 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { Badge, Button, Card, Checkbox, Select } from "../../src/components/ui";
+import { Badge, Button, Checkbox, Select } from "../../src/components/ui";
 import { downloadExportAsync } from "../../src/core/export";
-import type { ExportFormat, ExportResult, Message, MessagesErrorResponse, MessagesResponse } from "../../src/core/contracts";
+import type {
+  ConversationDocument,
+  ExportFormat,
+  ExportResult,
+  Message,
+  MessageRole,
+  MessagesErrorResponse,
+  MessagesResponse
+} from "../../src/core/contracts";
 import { orderedSelectedIds, reconcileSnapshot } from "../../src/core/panel";
 import { identifyPage } from "../../src/core/page";
 import "../../src/styles.css";
@@ -16,30 +24,39 @@ declare const chrome: {
   };
   runtime: {
     lastError?: { message?: string };
+    getURL?: (path: string) => string;
     onMessage: {
       addListener(listener: (message: unknown, sender?: { tab?: { id?: number } }) => void): void;
       removeListener(listener: (message: unknown, sender?: { tab?: { id?: number } }) => void): void;
     };
   };
   downloads: { download(options: { url: string; filename: string; saveAs: boolean }, callback?: (id?: number) => void): void };
+  scripting?: {
+    executeScript(
+      injection: { target: { tabId: number }; files: string[] },
+      callback?: () => void
+    ): Promise<unknown> | void;
+  };
 };
 
-const isErrorResponse = (value: unknown): value is MessagesErrorResponse => Boolean(value && typeof value === "object" && (value as { ok?: boolean }).ok === false && "errorCode" in value);
+const isErrorResponse = (value: unknown): value is MessagesErrorResponse =>
+  Boolean(value && typeof value === "object" && (value as { ok?: boolean }).ok === false && "errorCode" in value);
 
 const sourceLabel = (source: MessagesResponse["source"]) =>
-  source === "api-json" ? "会话 JSON 接口"
+  source === "api-json" ? "JSON 接口"
     : source === "embedded-json" ? "内嵌 JSON"
-      : source === "dom" ? "DOM 降级"
+      : source === "dom" ? "DOM 解析"
         : "无消息";
 
-const sourceDetail = (source: MessagesResponse["source"]) =>
-  source === "api-json" ? "来自 ChatGPT 会话 JSON 接口（含完整历史与交互组件元数据）"
-    : source === "embedded-json" ? "来自页面内嵌状态 JSON"
-      : "来自页面 DOM 降级解析";
+const roleDisplay = (role: MessageRole) =>
+  role === "user" ? "你"
+    : role === "assistant" ? "ChatGPT"
+      : role === "system" ? "系统"
+        : "未知";
 
 const errorLabel = (code: string) => ({
   UNSUPPORTED_PAGE: "请打开 chatgpt.com 的对话页面",
-  NO_MESSAGES: "当前页面未识别到对话消息",
+  NO_MESSAGES: "当前页面暂无可导出的对话消息",
   PARSE_FAILED: "解析对话失败，请刷新后重试",
   CONTENT_DISCONNECTED: "页面连接已断开，请刷新目标页面或点击重新连接",
   DOWNLOAD_FAILED: "下载失败，请重试",
@@ -63,54 +80,146 @@ function queryActiveTab(): Promise<{ id?: number; url?: string } | undefined> {
   return new Promise((resolve) => chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => resolve(tabs[0])));
 }
 
-function activeTabMessage(message: unknown): Promise<{ tabId?: number; value: unknown }> {
-  if (typeof chrome === "undefined" || !chrome.tabs) {
-    return Promise.resolve({ value: { ok: false, errorCode: "CONTENT_DISCONNECTED", message: errorLabel("CONTENT_DISCONNECTED") } });
-  }
-  return new Promise((resolve) => chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-    const tab = tabs[0];
-    const id = tab?.id;
-    if (id == null) {
-      resolve({ value: { ok: false, errorCode: "CONTENT_DISCONNECTED", message: errorLabel("CONTENT_DISCONNECTED") } });
-      return;
-    }
-    const page = tab.url ? identifyPage(tab.url) : { supported: false, message: errorLabel("UNSUPPORTED_PAGE") };
-    if (!page.supported) {
-      resolve({ tabId: id, value: { ok: false, errorCode: "UNSUPPORTED_PAGE", message: page.message } });
-      return;
-    }
+function sendTabMessageOnce(tabId: number, message: unknown): Promise<{ ok: boolean; value: unknown; error?: string }> {
+  return new Promise((resolve) => {
     try {
-      chrome.tabs.sendMessage(id, message, (response) => {
+      chrome.tabs.sendMessage(tabId, message, (response) => {
         const runtimeError = chrome.runtime.lastError;
-        resolve({
-          tabId: id,
-          value: runtimeError ? { ok: false, errorCode: "CONTENT_DISCONNECTED", message: runtimeError.message || errorLabel("CONTENT_DISCONNECTED") } : response
-        });
+        if (runtimeError) {
+          resolve({ ok: false, value: undefined, error: runtimeError.message || errorLabel("CONTENT_DISCONNECTED") });
+          return;
+        }
+        resolve({ ok: true, value: response });
       });
     } catch (error) {
-      resolve({
-        tabId: id,
-        value: { ok: false, errorCode: "CONTENT_DISCONNECTED", message: error instanceof Error ? error.message : errorLabel("CONTENT_DISCONNECTED") }
-      });
+      resolve({ ok: false, value: undefined, error: error instanceof Error ? error.message : errorLabel("CONTENT_DISCONNECTED") });
     }
-  }));
+  });
+}
+
+async function ensureContentScriptInjected(tabId: number): Promise<boolean> {
+  if (typeof chrome === "undefined" || !chrome.scripting?.executeScript) return false;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        const runtimeError = chrome.runtime.lastError;
+        if (runtimeError) reject(new Error(runtimeError.message));
+        else resolve();
+      };
+      const maybePromise = chrome.scripting!.executeScript(
+        { target: { tabId }, files: ["content-scripts/content.js"] },
+        done
+      );
+      if (maybePromise && typeof (maybePromise as Promise<unknown>).then === "function") {
+        (maybePromise as Promise<unknown>).then(() => { if (!settled) { settled = true; resolve(); } }, (err) => { if (!settled) { settled = true; reject(err); } });
+      }
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function activeTabMessage(message: unknown): Promise<{ tabId?: number; value: unknown }> {
+  if (typeof chrome === "undefined" || !chrome.tabs) {
+    return { value: { ok: false, errorCode: "CONTENT_DISCONNECTED", message: errorLabel("CONTENT_DISCONNECTED") } };
+  }
+  const tab = await queryActiveTab();
+  const id = tab?.id;
+  if (id == null) {
+    return { value: { ok: false, errorCode: "CONTENT_DISCONNECTED", message: errorLabel("CONTENT_DISCONNECTED") } };
+  }
+  const page = tab?.url ? identifyPage(tab.url) : { supported: false, message: errorLabel("UNSUPPORTED_PAGE") };
+  if (!page.supported) {
+    return { tabId: id, value: { ok: false, errorCode: "UNSUPPORTED_PAGE", message: page.message } };
+  }
+
+  const firstAttempt = await sendTabMessageOnce(id, message);
+  if (firstAttempt.ok) {
+    return { tabId: id, value: firstAttempt.value };
+  }
+
+  // Tab was likely already open before extension install/reload: dynamically inject content script and retry once.
+  const injected = await ensureContentScriptInjected(id);
+  if (injected) {
+    const retryAttempt = await sendTabMessageOnce(id, message);
+    if (retryAttempt.ok) {
+      return { tabId: id, value: retryAttempt.value };
+    }
+    return { tabId: id, value: { ok: false, errorCode: "CONTENT_DISCONNECTED", message: retryAttempt.error || errorLabel("CONTENT_DISCONNECTED") } };
+  }
+
+  return { tabId: id, value: { ok: false, errorCode: "CONTENT_DISCONNECTED", message: firstAttempt.error || errorLabel("CONTENT_DISCONNECTED") } };
 }
 
 function summaryMessages(response: MessagesResponse): Message[] {
-  return response.summaries.map((summary) => ({ ...summary, blocks: summary.excerpt ? [{ type: "text" as const, value: summary.excerpt }] : [] }));
+  return response.summaries.map((summary) => ({
+    ...summary,
+    blocks: summary.excerpt ? [{ type: "text" as const, value: summary.excerpt }] : []
+  }));
 }
 
 function App() {
   const [response, setResponse] = useState<MessagesResponse | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
-  const [format, setFormat] = useState<ExportFormat>("markdown");
+  const [format, setFormat] = useState<ExportFormat>("html");
+  const [activeTab, setActiveTab] = useState<"messages" | "preview">("messages");
   const [notice, setNotice] = useState("");
-  const [preview, setPreview] = useState("");
+  const [previewDoc, setPreviewDoc] = useState<ConversationDocument | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
   const [pageBlocked, setPageBlocked] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [sandboxReady, setSandboxReady] = useState(false);
+
   const activeTabIdRef = useRef<number | undefined>(undefined);
   const lastUrlRef = useRef<string>("");
+  const sandboxRef = useRef<HTMLIFrameElement | null>(null);
   const messages = useMemo<Message[]>(() => response ? summaryMessages(response) : [], [response]);
+
+  const sandboxUrl = useMemo(() => {
+    if (typeof chrome !== "undefined" && chrome.runtime?.getURL) {
+      return chrome.runtime.getURL("sandbox.html");
+    }
+    return "./sandbox.html";
+  }, []);
+
+  const postToSandbox = useCallback((doc: ConversationDocument | null, emptyMessage?: string) => {
+    const win = sandboxRef.current?.contentWindow;
+    if (!win) return;
+    if (doc && doc.messages.length > 0) {
+      win.postMessage({ type: "RENDER_PREVIEW", document: doc }, "*");
+    } else {
+      win.postMessage({ type: "CLEAR_PREVIEW", message: emptyMessage || "请在消息列表中勾选需要导出的消息" }, "*");
+    }
+  }, []);
+
+  useEffect(() => {
+    const onWindowMessage = (event: MessageEvent) => {
+      if (event.data && typeof event.data === "object" && (event.data as { type?: string }).type === "PREVIEW_SANDBOX_READY") {
+        setSandboxReady(true);
+      }
+    };
+    window.addEventListener("message", onWindowMessage);
+    return () => window.removeEventListener("message", onWindowMessage);
+  }, []);
+
+  useEffect(() => {
+    if (!sandboxReady) return;
+    if (pageBlocked) {
+      postToSandbox(null, "页面暂时不可用，请刷新或重新连接");
+      return;
+    }
+    if (!selected.length) {
+      postToSandbox(null, "请在消息列表中勾选需要导出的消息");
+      return;
+    }
+    if (previewDoc) {
+      postToSandbox(previewDoc);
+    }
+  }, [sandboxReady, previewDoc, selected.length, pageBlocked, postToSandbox]);
 
   const applyResponse = useCallback((value: unknown) => {
     setLoading(false);
@@ -120,7 +229,7 @@ function App() {
       if (value.errorCode === "UNSUPPORTED_PAGE" || value.errorCode === "NO_MESSAGES") {
         setResponse(null);
         setSelected([]);
-        setPreview("");
+        setPreviewDoc(null);
         lastUrlRef.current = "";
       }
       return;
@@ -139,8 +248,9 @@ function App() {
 
     if (switchedConversation) {
       setSelected([]);
-      setPreview("");
+      setPreviewDoc(null);
       setNotice("");
+      setActiveTab("messages");
       return;
     }
 
@@ -202,18 +312,36 @@ function App() {
 
   useEffect(() => {
     if (!selected.length || pageBlocked) {
-      setPreview(pageBlocked ? "页面暂时不可用，请刷新/重连" : "");
+      setPreviewDoc(null);
+      setPreviewLoading(false);
       return;
     }
-    void activeTabMessage({ type: "EXPORT_PREVIEW", selectedIds: orderedSelectedIds({ messages, selectedIds: selected }), format: "html" }).then(({ value }) => {
-      if (value && typeof value === "object" && "content" in value) setPreview(String((value as { content: string }).content));
-      else if (isErrorResponse(value)) setNotice(value.errorCode);
-      else setNotice("PARSE_FAILED");
+    let cancelled = false;
+    setPreviewLoading(true);
+    void activeTabMessage({
+      type: "EXPORT_PREVIEW",
+      selectedIds: orderedSelectedIds({ messages, selectedIds: selected }),
+      format: "document"
+    }).then(({ value }) => {
+      if (cancelled) return;
+      setPreviewLoading(false);
+      if (value && typeof value === "object" && "document" in value) {
+        setPreviewDoc((value as { document: ConversationDocument }).document);
+      } else if (isErrorResponse(value)) {
+        setNotice(value.errorCode);
+      } else {
+        setNotice("PARSE_FAILED");
+      }
     });
-  }, [selected, format, response, pageBlocked, messages]);
+    return () => { cancelled = true; };
+  }, [selected, response, pageBlocked, messages]);
 
   const download = async () => {
-    const { value } = await activeTabMessage({ type: "EXPORT_DOWNLOAD", selectedIds: orderedSelectedIds({ messages, selectedIds: selected }), format });
+    const { value } = await activeTabMessage({
+      type: "EXPORT_DOWNLOAD",
+      selectedIds: orderedSelectedIds({ messages, selectedIds: selected }),
+      format
+    });
     const result = (value && typeof value === "object" ? value : { ok: false, errorCode: "DOWNLOAD_FAILED" }) as ExportResult;
     const downloaded = await downloadExportAsync(result, async (content, mime, extension) => {
       let url = "";
@@ -234,22 +362,213 @@ function App() {
   };
 
   const displayNotice = notice === "PARTIAL_SELECTION_INVALIDATED" ? "部分选择已失效" : errorLabel(notice);
-  return <main className="min-h-screen bg-muted p-4 text-foreground">
-    <div className="mx-auto flex max-w-2xl flex-col gap-4">
-      <header className="flex items-start justify-between gap-3">
-        <div><h1 className="text-xl font-semibold tracking-tight">ChatGPT 对话导出</h1><p className="mt-1 text-xs text-muted-foreground">支持普通会话、项目会话与共享链接，导出 Markdown、资源包、MDX 或 HTML</p></div>
-        {response && <Badge>{sourceLabel(response.source)} · {response.messageIds.length} 条消息</Badge>}
+  const totalCount = response?.messageIds.length ?? 0;
+
+  return (
+    <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
+      {/* Compact fixed top header */}
+      <header className="shrink-0 border-b border-border bg-card px-3.5 py-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <h1 className="truncate text-sm font-semibold leading-5 text-foreground">
+              {response?.title || "ChatGPT 对话导出"}
+            </h1>
+            <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+              {response ? `${totalCount} 条消息 · ${sourceLabel(response.source)}` : "支持普通会话、项目会话与共享链接"}
+            </p>
+          </div>
+          <Button variant="outline" size="sm" disabled={loading} onClick={refresh} title="刷新当前对话">
+            {loading ? "刷新中…" : "刷新"}
+          </Button>
+        </div>
+
+        {/* Segmented tabs for narrow side panel (hidden on wide split view) */}
+        <div className="mt-2.5 grid grid-cols-2 gap-1 rounded-lg bg-muted p-0.5 lg:hidden" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "messages"}
+            onClick={() => setActiveTab("messages")}
+            className={`cursor-pointer rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
+              activeTab === "messages"
+                ? "bg-card text-foreground shadow-sm"
+                : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            消息列表{totalCount > 0 ? ` (${totalCount})` : ""}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "preview"}
+            onClick={() => setActiveTab("preview")}
+            className={`cursor-pointer rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
+              activeTab === "preview"
+                ? "bg-card text-foreground shadow-sm"
+                : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            交互预览{selected.length > 0 ? ` (${selected.length})` : ""}
+          </button>
+        </div>
       </header>
-      {response && <Card className="p-4"><p className="truncate text-sm font-medium">{response.title}</p><p className="mt-1 text-xs text-muted-foreground">{sourceDetail(response.source)}</p></Card>}
-      {notice && <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">{displayNotice}</div>}
-      <Card className="p-3"><div className="flex flex-wrap items-center gap-2"><Button variant="outline" onClick={refresh}>刷新/重连</Button><Button variant="ghost" onClick={() => setSelected(response?.messageIds || [])}>全选</Button><Button variant="ghost" onClick={() => setSelected([])}>清空</Button><Select value={format} onChange={(event) => setFormat(event.target.value as ExportFormat)} aria-label="导出格式"><option value="markdown">Markdown</option><option value="markdown-package">Markdown 资源包</option><option value="mdx-package">MDX 资源包</option><option value="html">交互式 HTML</option><option value="html-static">静态 HTML</option></Select><Button className="ml-auto" disabled={pageBlocked || !selected.length} onClick={download}>导出</Button></div></Card>
-      <section className="grid gap-2" aria-label="消息选择">
-        {response?.summaries.map((summary) => <label key={summary.id} className="group flex cursor-pointer items-start gap-3 rounded-lg border border-border bg-card p-3 shadow-sm transition-colors hover:border-ring/50 hover:bg-accent/40"><Checkbox checked={selected.includes(summary.id)} onChange={() => setSelected((current) => current.includes(summary.id) ? current.filter((item) => item !== summary.id) : [...current, summary.id])} /><span className="min-w-0 flex-1"><span className="flex flex-wrap gap-x-2 text-sm font-medium"><span>{summary.label}</span><span className="text-muted-foreground">{summary.role}</span></span>{summary.excerpt && <span className="mt-1 block line-clamp-2 text-xs leading-5 text-muted-foreground">{summary.excerpt}</span>}</span></label>)}
-        {!response && loading && <Card className="p-6 text-center text-sm text-muted-foreground">正在读取当前对话…</Card>}
-      </section>
-      <section><div className="mb-2 flex items-center justify-between"><h2 className="text-sm font-semibold">可视化预览</h2><span className="text-xs text-muted-foreground">{selected.length} 条已选择</span></div><iframe className="h-[42vh] min-h-72 w-full rounded-xl border border-border bg-background shadow-sm" title="选中消息预览" sandbox="allow-scripts" srcDoc={preview || "<p style='font:14px system-ui;padding:16px;color:#64748b'>请选择消息</p>"} /></section>
+
+      {/* Notice alert bar */}
+      {notice && (
+        <div
+          role="alert"
+          className="shrink-0 border-b border-destructive/30 bg-destructive/10 px-3.5 py-2 text-xs text-destructive"
+        >
+          {displayNotice}
+        </div>
+      )}
+
+      {/* Main flexible workspace: tabs on narrow side panel, side-by-side on wide screens */}
+      <main className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
+        {/* Message selection pane */}
+        <section
+          aria-label="消息选择"
+          className={`${activeTab === "messages" ? "flex" : "hidden"} min-h-0 flex-1 flex-col lg:flex lg:max-w-sm lg:border-r lg:border-border`}
+        >
+          <div className="flex shrink-0 items-center justify-between border-b border-border bg-muted/50 px-3 py-1.5">
+            <div className="flex items-center gap-1">
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={!totalCount}
+                onClick={() => setSelected(response?.messageIds || [])}
+              >
+                全选
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={!selected.length}
+                onClick={() => setSelected([])}
+              >
+                清空
+              </Button>
+            </div>
+            <span className="text-[11px] text-muted-foreground">
+              已选 {selected.length} / {totalCount}
+            </span>
+          </div>
+
+          <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto p-2.5">
+            {response?.summaries.map((summary, index) => {
+              const checked = selected.includes(summary.id);
+              const isAssistant = summary.role === "assistant";
+              return (
+                <label
+                  key={summary.id}
+                  className={`flex cursor-pointer items-start gap-2.5 rounded-xl border p-2.5 transition-colors ${
+                    checked
+                      ? "border-ring/60 bg-accent/60"
+                      : "border-border bg-card hover:border-input hover:bg-accent/30"
+                  }`}
+                >
+                  <Checkbox
+                    className="mt-0.5"
+                    checked={checked}
+                    onChange={() =>
+                      setSelected((current) =>
+                        current.includes(summary.id)
+                          ? current.filter((item) => item !== summary.id)
+                          : [...current, summary.id]
+                      )
+                    }
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center gap-1.5 text-xs">
+                      <span className="font-mono text-[11px] text-muted-foreground">#{index + 1}</span>
+                      <span
+                        className={`rounded-full px-1.5 py-0.5 text-[11px] font-medium ${
+                          isAssistant
+                            ? "bg-ring/15 text-ring"
+                            : "bg-secondary text-secondary-foreground"
+                        }`}
+                      >
+                        {roleDisplay(summary.role)}
+                      </span>
+                      {summary.hasInteractive && (
+                        <Badge className="ml-auto border-ring/30 bg-ring/10 text-ring">可交互</Badge>
+                      )}
+                    </span>
+                    {summary.excerpt && (
+                      <span className="mt-1 block line-clamp-2 text-xs leading-5 text-muted-foreground">
+                        {summary.excerpt}
+                      </span>
+                    )}
+                  </span>
+                </label>
+              );
+            })}
+
+            {!response && loading && (
+              <div className="flex h-40 items-center justify-center text-xs text-muted-foreground">
+                正在读取当前对话…
+              </div>
+            )}
+
+            {!response && !loading && !notice && (
+              <div className="flex h-40 items-center justify-center text-xs text-muted-foreground">
+                未发现可导出的消息
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* Interactive MV3 sandbox preview pane (kept mounted to preserve warm iframe) */}
+        <section
+          aria-label="可视化预览"
+          className={`${activeTab === "preview" ? "flex" : "hidden"} min-h-0 flex-1 flex-col bg-background lg:flex`}
+        >
+          <div className="flex shrink-0 items-center justify-between border-b border-border bg-muted/50 px-3 py-1.5">
+            <span className="text-xs font-medium text-foreground">交互预览</span>
+            <span className="text-[11px] text-muted-foreground">
+              {previewLoading ? "渲染中…" : selected.length > 0 ? `已选 ${selected.length} 条` : "未选择消息"}
+            </span>
+          </div>
+          <iframe
+            ref={sandboxRef}
+            src={sandboxUrl}
+            onLoad={() => {
+              setSandboxReady(true);
+              if (previewDoc && selected.length && !pageBlocked) {
+                postToSandbox(previewDoc);
+              }
+            }}
+            title="选中消息交互预览"
+            className="min-h-0 w-full flex-1 border-0 bg-background"
+          />
+        </section>
+      </main>
+
+      {/* Fixed bottom export footer */}
+      <footer className="shrink-0 border-t border-border bg-card px-3.5 py-2.5">
+        <div className="flex items-center gap-2">
+          <Select
+            className="min-w-0 flex-1"
+            value={format}
+            onChange={(event) => setFormat(event.target.value as ExportFormat)}
+            aria-label="导出格式"
+          >
+            <option value="html">HTML（支持交互）</option>
+            <option value="mdx-package">MDX</option>
+            <option value="markdown">Markdown</option>
+            <option value="markdown-package">Markdown 资源包</option>
+          </Select>
+          <Button
+            className="shrink-0 px-4"
+            disabled={pageBlocked || !selected.length}
+            onClick={download}
+          >
+            导出{selected.length > 0 ? ` (${selected.length})` : ""}
+          </Button>
+        </div>
+      </footer>
     </div>
-  </main>;
+  );
 }
 
 function base64ToBytes(value: string): Uint8Array {

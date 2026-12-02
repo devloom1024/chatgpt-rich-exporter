@@ -1,5 +1,5 @@
 import type { MessagesErrorResponse, MessagesResponse, ParseResult } from "../core/contracts";
-import { createConversationDocument } from "../core/document";
+import { createConversationDocument, selectMessages } from "../core/document";
 import { exportDocumentSelected } from "../core/export";
 import { parseConversationPayload, parsePage } from "../core/parser";
 import { identifyPage } from "../core/page";
@@ -107,10 +107,14 @@ function resolveExportRequest(
   const requestedFormat = typeof request.format === "string" ? request.format : "";
   const title = parsed.title || document.title || "ChatGPT 对话导出";
   const conversation = createConversationDocument(url, title, parsed);
+  if (request.type === "EXPORT_PREVIEW" && requestedFormat === "document") {
+    if (!ids.length) return { ok: false, errorCode: "NO_SELECTION", message: "请先选择消息" };
+    return { ok: true, document: selectMessages(conversation, ids) };
+  }
   const selectedHaveInteractive = parsed.messages
     .filter((message) => ids.includes(message.id))
     .some((message) => message.interactive?.kind === "dil" && Boolean(message.interactive.code));
-  if (requestedFormat === "html-static" || (requestedFormat === "html" && !selectedHaveInteractive)) {
+  if (requestedFormat === "html" && !selectedHaveInteractive) {
     const snapshot = renderSnapshotHtml(document, parsed.messages, ids);
     if (snapshot) return snapshot;
   }

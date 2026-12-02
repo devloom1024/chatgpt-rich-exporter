@@ -135,7 +135,17 @@ describe("ChatGPT 后端 JSON 解析与异步会话读取", () => {
       expect(response.source).toBe("api-json");
       expect(response.title).toBe("重新组织课程大纲");
       expect(response.messageIds).toEqual(["u1", "a1"]);
+      expect(response.summaries[1]?.hasInteractive).toBe(true);
     }
+
+    const previewRes = await handlePageRequestAsync({
+      type: "EXPORT_PREVIEW",
+      selectedIds: ["u1", "a1"],
+      format: "document"
+    }, document, url, fetchImpl) as { ok: true; document: { messages: Array<{ id: string; interactive?: { kind: string } }> } };
+    expect(previewRes.ok).toBe(true);
+    expect(previewRes.document.messages).toHaveLength(2);
+    expect(previewRes.document.messages[1]?.interactive?.kind).toBe("dil");
 
     const mdxExport = await handlePageRequestAsync({
       type: "EXPORT_DOWNLOAD",

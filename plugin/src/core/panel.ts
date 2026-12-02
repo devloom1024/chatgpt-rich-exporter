@@ -52,8 +52,9 @@ export function getMessagesResponse(
     url,
     title,
     source,
-    summaries: messages.map(({ id, role, label, order, blocks }) => ({
+    summaries: messages.map(({ id, role, label, order, blocks, interactive }) => ({
       id, role, label, order,
+      ...(interactive?.kind === "dil" && interactive.code ? { hasInteractive: true } : {}),
       excerpt: blocks.map((block) => {
         switch (block.type) {
           case "text": case "markdown": case "formula": return block.value;
