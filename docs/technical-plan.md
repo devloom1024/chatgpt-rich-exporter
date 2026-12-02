@@ -21,6 +21,8 @@
 
 当前仓库采用 WXT、React、TypeScript 和 Vitest。
 
+插件 Side Panel 和 `mdx-preview` 使用 Tailwind CSS 生成样式，并采用 Shadcn/ui 约定组织可复用的 Button、Card、Badge、Checkbox、Select 和文件输入组件。导出 HTML 继续使用独立的快照样式，不依赖 React 运行时。
+
 当前目录采用两个 workspace：
 
 - `plugin/` 提供 Chrome Manifest V3 插件。

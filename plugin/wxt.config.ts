@@ -1,6 +1,8 @@
 import { defineConfig } from "wxt";
+import tailwindcss from "@tailwindcss/vite";
 
 export default defineConfig({
+  vite: () => ({ plugins: [tailwindcss()], resolve: { alias: { "@": new URL("./src", import.meta.url).pathname } } }),
   manifest: {
     name: "ChatGPT Shared Conversation Exporter",
     description: "Export selected messages from ChatGPT shared conversations.",

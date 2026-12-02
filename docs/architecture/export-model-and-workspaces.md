@@ -299,6 +299,8 @@ HTML 导出按以下顺序处理：
 - 显示消息、表格、公式、SVG 和图片。
 - 展示未知组件的静态降级。
 
+插件 Side Panel 和 `mdx-preview` 共用 Tailwind CSS 的主题变量，并按 Shadcn/ui 的 `components/ui`、`lib/utils` 和 `components.json` 约定组织基础组件。WXT 当前不是 Shadcn CLI 自动识别的模板，因此插件使用手动接入方式，功能和生成目录保持一致。
+
 建议先实现两种加载方式：
 
 1. 选择本地 `conversation-data.json`，直接用规范化模型渲染。

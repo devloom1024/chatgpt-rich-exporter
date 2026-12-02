@@ -1,9 +1,11 @@
-import { createElement, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { Badge, Button, Card, Checkbox, Select } from "../../src/components/ui";
 import { downloadExportAsync } from "../../src/core/export";
-import type { ExportFormat, Message, MessagesErrorResponse, MessagesResponse, ExportResult } from "../../src/core/contracts";
+import type { ExportFormat, ExportResult, Message, MessagesErrorResponse, MessagesResponse } from "../../src/core/contracts";
 import { orderedSelectedIds, reconcileSnapshot } from "../../src/core/panel";
 import { identifyPage } from "../../src/core/page";
+import "../../src/styles.css";
 
 declare const chrome: {
   tabs: { query(query: { active: boolean; currentWindow: boolean }, callback: (tabs: Array<{ id?: number; url?: string }>) => void): void; sendMessage(tabId: number, message: unknown, callback: (response: unknown) => void): void };
@@ -11,7 +13,6 @@ declare const chrome: {
   downloads: { download(options: { url: string; filename: string; saveAs: boolean }, callback?: (id?: number) => void): void };
 };
 
-const h = createElement;
 const isErrorResponse = (value: unknown): value is MessagesErrorResponse => Boolean(value && typeof value === "object" && (value as { ok?: boolean }).ok === false && "errorCode" in value);
 const sourceLabel = (source: MessagesResponse["source"]) => source === "embedded-json" ? "内嵌 JSON" : source === "dom" ? "DOM 降级" : "无消息";
 const errorLabel = (code: string) => ({ UNSUPPORTED_PAGE: "请打开 chatgpt.com 的共享对话页面", NO_MESSAGES: "未识别到共享对话消息", PARSE_FAILED: "解析共享对话失败，请刷新后重试", CONTENT_DISCONNECTED: "页面连接已断开，请重新连接", DOWNLOAD_FAILED: "下载失败，请重试", NO_SELECTION: "请先选择消息", EMPTY_EXPORT: "选中的消息没有可导出的内容", UNSUPPORTED_FORMAT: "不支持当前导出格式", STALE_SELECTION: "当前页面消息已更新，请重新选择" }[code] || code);
@@ -33,7 +34,9 @@ function activeTabMessage(message: unknown): Promise<unknown> {
   }));
 }
 
-function summaryMessages(response: MessagesResponse): Message[] { return response.summaries.map((summary) => ({ ...summary, blocks: summary.excerpt ? [{ type: "text" as const, value: summary.excerpt }] : [] })); }
+function summaryMessages(response: MessagesResponse): Message[] {
+  return response.summaries.map((summary) => ({ ...summary, blocks: summary.excerpt ? [{ type: "text" as const, value: summary.excerpt }] : [] }));
+}
 
 function App() {
   const [response, setResponse] = useState<MessagesResponse | null>(null);
@@ -43,12 +46,9 @@ function App() {
   const [preview, setPreview] = useState("");
   const [pageBlocked, setPageBlocked] = useState(false);
   const messages = useMemo<Message[]>(() => response ? summaryMessages(response) : [], [response]);
+
   const applyResponse = (value: unknown) => {
-    if (isErrorResponse(value)) {
-      setNotice(value.errorCode);
-      setPageBlocked(true);
-      return;
-    }
+    if (isErrorResponse(value)) { setNotice(value.errorCode); setPageBlocked(true); return; }
     if (!value || typeof value !== "object" || !("messageIds" in value)) { setNotice("CONTENT_DISCONNECTED"); return; }
     const next = value as MessagesResponse;
     const reconciled = reconcileSnapshot({ messages, selectedIds: selected }, summaryMessages(next));
@@ -57,14 +57,13 @@ function App() {
     setPageBlocked(false);
     setNotice(reconciled.notice === "PARTIAL_SELECTION_INVALIDATED" ? "PARTIAL_SELECTION_INVALIDATED" : "");
   };
+
   const refresh = () => { setNotice(""); void activeTabMessage({ type: "REFRESH_MESSAGES" }).then(applyResponse); };
   useEffect(() => { void activeTabMessage({ type: "GET_MESSAGES" }).then(applyResponse); }, []);
   useEffect(() => {
     const listener = (message: unknown) => { if (message && typeof message === "object" && (message as { type?: string }).type === "MESSAGES_UPDATED") applyResponse((message as { snapshot: unknown }).snapshot); };
     if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) { chrome.runtime.onMessage.addListener(listener); return () => chrome.runtime.onMessage.removeListener(listener); }
   }, [messages, selected]);
-  const ids = response?.messageIds || [];
-  const toggle = (id: string) => setSelected((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
   useEffect(() => {
     if (!selected.length || pageBlocked) { setPreview(pageBlocked ? "页面暂时不可用，请刷新/重连" : ""); return; }
     void activeTabMessage({ type: "EXPORT_PREVIEW", selectedIds: orderedSelectedIds({ messages, selectedIds: selected }), format: "html" }).then((value) => {
@@ -72,15 +71,14 @@ function App() {
       else if (isErrorResponse(value)) setNotice(value.errorCode); else setNotice("PARSE_FAILED");
     });
   }, [selected, format, response, pageBlocked]);
+
   const download = async () => {
     const value = await activeTabMessage({ type: "EXPORT_DOWNLOAD", selectedIds: orderedSelectedIds({ messages, selectedIds: selected }), format });
     const result = (value && typeof value === "object" ? value : { ok: false, errorCode: "DOWNLOAD_FAILED" }) as ExportResult;
     const downloaded = await downloadExportAsync(result, async (content, mime, extension) => {
       let url = "";
       try {
-        const blobContent: BlobPart = result.ok && result.encoding === "base64"
-          ? base64ToBytes(content) as unknown as BlobPart
-          : content;
+        const blobContent: BlobPart = result.ok && result.encoding === "base64" ? base64ToBytes(content) as unknown as BlobPart : content;
         url = URL.createObjectURL(new Blob([blobContent], { type: mime }));
         await new Promise<void>((resolve, reject) => {
           try {
@@ -94,8 +92,24 @@ function App() {
     });
     if (!downloaded.ok) setNotice(downloaded.errorCode); else setNotice("");
   };
+
   const displayNotice = notice === "PARTIAL_SELECTION_INVALIDATED" ? "部分选择已失效" : errorLabel(notice);
-  return h("main", { className: "panel" }, h("style", null, `body{margin:0;font:14px system-ui;color:#17202a;background:#f7f8fa}.panel{padding:16px}.toolbar{display:flex;gap:8px;align-items:center;margin:12px 0;flex-wrap:wrap}.messages{display:grid;gap:8px}.message{background:#fff;border:1px solid #dde2e8;border-radius:8px;padding:10px}.excerpt{display:block;color:#59636e;margin:6px 0 0 22px}.preview{width:100%;height:42vh;border:1px solid #dde2e8;border-radius:8px;background:#fff}.error{color:#b42318}.meta{color:#59636e;font-size:12px}`), h("h1", null, "共享对话导出"), response && h("p", { className: "meta" }, response.title, " · ", sourceLabel(response.source)), notice && h("p", { className: "error" }, displayNotice), h("div", { className: "toolbar" }, h("button", { onClick: refresh }, "刷新/重连"), h("button", { onClick: () => setSelected(ids) }, "全选"), h("button", { onClick: () => setSelected([]) }, "清空"), h("select", { value: format, onChange: (event: Event) => setFormat((event.target as HTMLSelectElement).value as ExportFormat) }, h("option", { value: "markdown" }, "Markdown"), h("option", { value: "markdown-package" }, "Markdown 资源包"), h("option", { value: "mdx-package" }, "MDX 资源包"), h("option", { value: "html" }, "HTML")), h("button", { disabled: pageBlocked || !selected.length, onClick: download }, "导出")), h("section", { className: "messages" }, response?.summaries.map((summary) => h("label", { className: "message", key: summary.id }, h("input", { type: "checkbox", checked: selected.includes(summary.id), onChange: () => toggle(summary.id) }), ` ${summary.label} · ${summary.role} · ${summary.id}`, summary.excerpt && h("span", { className: "excerpt" }, summary.excerpt)))), h("h2", null, "预览"), h("iframe", { className: "preview", title: "选中消息预览", sandbox: "", srcDoc: preview || "<p>请选择消息</p>" }));
+  return <main className="min-h-screen bg-muted p-4 text-foreground">
+    <div className="mx-auto flex max-w-2xl flex-col gap-4">
+      <header className="flex items-start justify-between gap-3">
+        <div><h1 className="text-xl font-semibold tracking-tight">共享对话导出</h1><p className="mt-1 text-xs text-muted-foreground">选择消息，生成 Markdown、资源包、MDX 或 HTML</p></div>
+        {response && <Badge>{sourceLabel(response.source)} · {response.messageIds.length} 条消息</Badge>}
+      </header>
+      {response && <Card className="p-4"><p className="truncate text-sm font-medium">{response.title}</p><p className="mt-1 text-xs text-muted-foreground">{response.source === "embedded-json" ? "页面内嵌状态" : "页面 DOM 降级解析"}</p></Card>}
+      {notice && <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">{displayNotice}</div>}
+      <Card className="p-3"><div className="flex flex-wrap items-center gap-2"><Button variant="outline" onClick={refresh}>刷新/重连</Button><Button variant="ghost" onClick={() => setSelected(response?.messageIds || [])}>全选</Button><Button variant="ghost" onClick={() => setSelected([])}>清空</Button><Select value={format} onChange={(event) => setFormat(event.target.value as ExportFormat)} aria-label="导出格式"><option value="markdown">Markdown</option><option value="markdown-package">Markdown 资源包</option><option value="mdx-package">MDX 资源包</option><option value="html">HTML</option></Select><Button className="ml-auto" disabled={pageBlocked || !selected.length} onClick={download}>导出</Button></div></Card>
+      <section className="grid gap-2" aria-label="消息选择">
+        {response?.summaries.map((summary) => <label key={summary.id} className="group flex cursor-pointer items-start gap-3 rounded-lg border border-border bg-card p-3 shadow-sm transition-colors hover:border-ring/50 hover:bg-accent/40"><Checkbox checked={selected.includes(summary.id)} onChange={() => setSelected((current) => current.includes(summary.id) ? current.filter((item) => item !== summary.id) : [...current, summary.id])} /><span className="min-w-0 flex-1"><span className="flex flex-wrap gap-x-2 text-sm font-medium"><span>{summary.label}</span><span className="text-muted-foreground">{summary.role}</span></span>{summary.excerpt && <span className="mt-1 block line-clamp-2 text-xs leading-5 text-muted-foreground">{summary.excerpt}</span>}</span></label>)}
+        {!response && <Card className="p-6 text-center text-sm text-muted-foreground">正在读取当前共享对话…</Card>}
+      </section>
+      <section><div className="mb-2 flex items-center justify-between"><h2 className="text-sm font-semibold">可视化预览</h2><span className="text-xs text-muted-foreground">{selected.length} 条已选择</span></div><iframe className="h-[42vh] min-h-72 w-full rounded-xl border border-border bg-background shadow-sm" title="选中消息预览" sandbox="" srcDoc={preview || "<p style='font:14px system-ui;padding:16px;color:#64748b'>请选择消息</p>"} /></section>
+    </div>
+  </main>;
 }
 
 function base64ToBytes(value: string): Uint8Array {
@@ -105,4 +119,4 @@ function base64ToBytes(value: string): Uint8Array {
   return bytes;
 }
 
-createRoot(document.getElementById("root")!).render(h(App, null));
+createRoot(document.getElementById("root")!).render(<App />);

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ComponentType } from "react";
 import { ConversationView } from "./components/ConversationView";
+import { Badge, Button, Card, FileInput, Textarea } from "./components/ui";
 import { loadPreviewFile } from "./loaders/bundle";
 import { compileMdx } from "./loaders/mdx";
 import { emptyDocument, type PreviewDocument } from "./types";
@@ -45,18 +46,21 @@ export function App() {
     }
   };
 
-  return <main className="app">
-    <h1>ChatGPT MDX 预览</h1>
-    <p>{document.title} · {document.metadata.messageCount} 条消息 · {assetCount} 个资源</p>
-    <div className="toolbar">
-      <label>加载文档 <input type="file" accept=".json,.mdx,.zip,application/json,application/zip,text/mdx" onChange={loadFile} /></label>
-      <button type="button" onClick={() => setSource(sampleMdx)}>加载示例</button>
+  return <main className="min-h-screen bg-muted p-6 text-foreground">
+    <div className="mx-auto flex max-w-6xl flex-col gap-5">
+      <header className="flex flex-wrap items-start justify-between gap-4">
+        <div><p className="text-xs font-medium uppercase tracking-[0.18em] text-muted-foreground">ChatGPT Exporter</p><h1 className="mt-1 text-2xl font-semibold tracking-tight">MDX 预览</h1><p className="mt-2 text-sm text-muted-foreground">加载导出的 JSON、MDX 或 ZIP 资源包，查看结构化内容和受控组件。</p></div>
+        <Badge>{document.metadata.messageCount} 条消息 · {assetCount} 个资源</Badge>
+      </header>
+      <Card className="grid gap-4 p-4 md:grid-cols-[1fr_auto] md:items-end">
+        <label className="grid gap-2 text-sm font-medium">加载导出文件<FileInput accept=".json,.mdx,.zip,application/json,application/zip,text/mdx" onChange={loadFile} /></label>
+        <Button variant="outline" onClick={() => setSource(sampleMdx)}>加载示例</Button>
+      </Card>
+      <div className="grid gap-5 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+        <Card className="flex min-h-[36rem] flex-col p-4"><div className="mb-3 flex items-center justify-between"><div><h2 className="text-sm font-semibold">MDX 源码</h2><p className="mt-1 text-xs text-muted-foreground">{document.title}</p></div><Badge>实时编译</Badge></div><Textarea className="min-h-0 flex-1" value={source} onChange={(event) => setSource(event.target.value)} aria-label="MDX 源码" />{error && <p className="mt-3 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}</Card>
+        <Card className="min-h-[36rem] overflow-hidden p-4"><div className="mb-3"><h2 className="text-sm font-semibold">MDX 组件预览</h2><p className="mt-1 text-xs text-muted-foreground">使用受控 React 组件渲染</p></div><section className="min-h-[30rem] rounded-lg border bg-background p-5">{MdxComponent ? <MdxComponent /> : <p className="text-sm text-muted-foreground">等待 MDX 编译</p>}</section></Card>
+      </div>
+      <Card className="p-5"><div className="mb-3"><h2 className="text-sm font-semibold">规范化文档预览</h2><p className="mt-1 text-xs text-muted-foreground">所有导出格式共享同一份 ConversationDocument</p></div><ConversationView document={document} /></Card>
     </div>
-    <textarea className="source" value={source} onChange={(event) => setSource(event.target.value)} aria-label="MDX 源码" />
-    {error && <p className="error">{error}</p>}
-    <section className="preview">
-      {MdxComponent ? <MdxComponent /> : <p>等待 MDX 编译</p>}
-    </section>
-    <ConversationView document={document} />
   </main>;
 }
