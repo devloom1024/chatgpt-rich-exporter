@@ -11,7 +11,7 @@ import { emptyDocument, type PreviewDocument } from "./types";
 
 const sampleMdx = `<Message role="assistant" label="assistant">
 
-<p>MDX 预览已就绪。加载包含交互式组件的 MDX ZIP 包或 JSON 即可体验实时可视化交互。</p>
+<p>MDX 预览已就绪。加载导出的 MDX ZIP 资源包或 JSON 即可查看完整内容。</p>
 
 <ConversationTable headers={["章节", "内容"]} rows={[["第一讲", "运动和力"]]} />
 
@@ -35,10 +35,6 @@ export function App() {
   }, [source]);
 
   const assetCount = useMemo(() => document.assets.length, [document.assets]);
-  const interactiveCount = useMemo(
-    () => document.messages.filter((m) => m.interactive?.kind === "dil" && Boolean(m.interactive.code)).length,
-    [document.messages]
-  );
   const MdxComponent = mdxComponent;
 
   const loadFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -60,8 +56,8 @@ export function App() {
     <main className="min-h-screen bg-muted p-6 text-foreground">
       <div className="mx-auto flex max-w-6xl flex-col gap-5">
         <header className="flex flex-wrap items-start justify-between gap-4">
-          <div><p className="text-xs font-medium uppercase tracking-[0.18em] text-muted-foreground">ChatGPT Exporter</p><h1 className="mt-1 text-2xl font-semibold tracking-tight">MDX 预览</h1><p className="mt-2 text-sm text-muted-foreground">加载导出的 JSON、MDX 或 ZIP 资源包，查看结构化内容和可交互可视化组件。</p></div>
-          <Badge>{document.metadata.messageCount} 条消息 · {assetCount} 个资源{interactiveCount > 0 ? ` · ${interactiveCount} 个交互视图` : ""}</Badge>
+          <div><p className="text-xs font-medium uppercase tracking-[0.18em] text-muted-foreground">ChatGPT Exporter</p><h1 className="mt-1 text-2xl font-semibold tracking-tight">MDX 预览</h1><p className="mt-2 text-sm text-muted-foreground">加载导出的 JSON、MDX 或 ZIP 资源包，查看完整文档与本地资源。</p></div>
+          <Badge>{document.metadata.messageCount} 条消息 · {assetCount} 个资源</Badge>
         </header>
         <Card className="grid gap-4 p-4 md:grid-cols-[1fr_auto] md:items-end">
           <label className="grid gap-2 text-sm font-medium">加载导出文件<FileInput accept=".json,.mdx,.zip,application/json,application/zip,text/mdx" onChange={loadFile} /></label>

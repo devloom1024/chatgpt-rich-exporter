@@ -8,7 +8,11 @@ export default defineConfig({
     description: "Export selected messages from ChatGPT conversations and shared links.",
     minimum_chrome_version: "116",
     permissions: ["sidePanel", "downloads", "tabs", "scripting"],
-    host_permissions: ["https://chatgpt.com/*"],
+    host_permissions: [
+      "https://chatgpt.com/*",
+      "https://images.openai.com/*",
+      "https://*.oaiusercontent.com/*"
+    ],
     action: { default_title: "打开 ChatGPT 对话导出器" },
     side_panel: { default_path: "sidepanel.html" }
   }

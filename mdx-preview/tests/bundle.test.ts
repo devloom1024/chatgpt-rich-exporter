@@ -44,20 +44,33 @@ describe("MDX 资源包加载", () => {
     const dilPayload = {
       kind: "dil",
       code: 'DIL.render(__dil.jsx(() => __dil.jsx("text", null, "交互组件加载成功")))',
-      constants: {}
+      constants: {},
+      appData: {
+        opGenui: {
+          componentResults: {
+            "img-1": {
+              componentName: "AsyncImage",
+              state: { images: [{ content_url: "assets/images/demo.png", title: "本地图" }] }
+            }
+          }
+        }
+      }
     };
     const file = new File([zipSync({
       "conversation-data.json": strToU8(JSON.stringify({
         id: "c3", title: "交互", sourceUrl: "", source: "api-json", messages: [], assets: [], metadata: { messageCount: 0 }
       })),
       "conversation.mdx": strToU8('<Message><InteractiveDil id="m1" src="assets/dil/m1.json" /></Message>'),
-      "assets/dil/m1.json": strToU8(JSON.stringify(dilPayload))
+      "assets/dil/m1.json": strToU8(JSON.stringify(dilPayload)),
+      "assets/images/demo.png": new Uint8Array([137, 80, 78, 71])
     })], "interactive.zip", { type: "application/zip" });
 
     const loaded = await loadPreviewFile(file);
 
     expect(loaded.interactiveMap?.["assets/dil/m1.json"]?.code).toContain("交互组件加载成功");
     expect(loaded.interactiveMap?.["m1"]?.code).toContain("交互组件加载成功");
+    const resolvedState = (loaded.interactiveMap?.["m1"]?.appData as { opGenui: { componentResults: { "img-1": { state: { images: Array<{ content_url: string }> } } } } });
+    expect(resolvedState.opGenui.componentResults["img-1"].state.images[0]?.content_url).toMatch(/^data:image\/png;base64,/);
     expect(loaded.mdx).toContain('src="assets/dil/m1.json"');
   });
 });

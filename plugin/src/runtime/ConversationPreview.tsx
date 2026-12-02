@@ -18,6 +18,13 @@ function safeUrl(value: string): string {
   }
 }
 
+function safeImageUrl(value: string): string {
+  const trimmed = value.trim();
+  if (/^(?:\.\/)?assets\/[a-zA-Z0-9/_.-]+$/.test(trimmed) && !trimmed.includes("..")) return trimmed;
+  if (/^(?:blob:|data:image\/)/i.test(trimmed)) return trimmed;
+  return safeUrl(trimmed);
+}
+
 function roleDisplay(role: Message["role"]): string {
   if (role === "user") return "你";
   if (role === "assistant") return "ChatGPT";
@@ -57,7 +64,7 @@ function BlockView({ block }: { block: Block }) {
     case "svg":
       return <div className="dil-svg-wrap" dangerouslySetInnerHTML={{ __html: sanitizeMarkup(block.markup) }} />;
     case "image": {
-      const url = safeUrl(block.src);
+      const url = safeImageUrl(block.src);
       return url
         ? <figure className="dil-async-image"><img src={url} alt={block.alt || ""} referrerPolicy="no-referrer" /></figure>
         : <span className="dil-caption">{block.alt || "图片地址不受支持"}</span>;
@@ -117,7 +124,7 @@ export function ConversationPreview({
       {!compact && (
         <header className="export-header">
           <h1>{doc.title || "ChatGPT 对话导出"}</h1>
-          <p className="export-meta">{doc.messages.length} 条消息 · 离线交互式归档</p>
+          <p className="export-meta">{doc.messages.length} 条消息</p>
         </header>
       )}
       <div className="export-messages">

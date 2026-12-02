@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { Badge, Button, Checkbox, Select } from "../../src/components/ui";
-import { downloadExportAsync } from "../../src/core/export";
+import { Button, Checkbox, Select } from "../../src/components/ui";
+import { localizeDocumentImages, type AssetProgress } from "../../src/core/assets";
+import { createHtmlBundle, createMarkdownBundle, createMdxBundle } from "../../src/core/bundle";
+import { exportDocumentSelected, packBundleToZipBytes } from "../../src/core/export";
 import type {
   ConversationDocument,
   ExportFormat,
-  ExportResult,
   Message,
   MessageRole,
   MessagesErrorResponse,
@@ -37,6 +38,14 @@ declare const chrome: {
       callback?: () => void
     ): Promise<unknown> | void;
   };
+};
+
+type ExportProgressState = {
+  stage: "fetching" | "downloading" | "packing" | "done";
+  completed: number;
+  total: number;
+  failed: number;
+  label: string;
 };
 
 const isErrorResponse = (value: unknown): value is MessagesErrorResponse =>
@@ -114,7 +123,10 @@ async function ensureContentScriptInjected(tabId: number): Promise<boolean> {
         done
       );
       if (maybePromise && typeof (maybePromise as Promise<unknown>).then === "function") {
-        (maybePromise as Promise<unknown>).then(() => { if (!settled) { settled = true; resolve(); } }, (err) => { if (!settled) { settled = true; reject(err); } });
+        (maybePromise as Promise<unknown>).then(
+          () => { if (!settled) { settled = true; resolve(); } },
+          (err) => { if (!settled) { settled = true; reject(err); } }
+        );
       }
     });
     return true;
@@ -142,7 +154,6 @@ async function activeTabMessage(message: unknown): Promise<{ tabId?: number; val
     return { tabId: id, value: firstAttempt.value };
   }
 
-  // Tab was likely already open before extension install/reload: dynamically inject content script and retry once.
   const injected = await ensureContentScriptInjected(id);
   if (injected) {
     const retryAttempt = await sendTabMessageOnce(id, message);
@@ -155,6 +166,24 @@ async function activeTabMessage(message: unknown): Promise<{ tabId?: number; val
   return { tabId: id, value: { ok: false, errorCode: "CONTENT_DISCONNECTED", message: firstAttempt.error || errorLabel("CONTENT_DISCONNECTED") } };
 }
 
+function triggerBlobDownload(blob: Blob, filename: string): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    let url = "";
+    try {
+      url = URL.createObjectURL(blob);
+      chrome.downloads.download({ url, filename, saveAs: true }, () => {
+        const runtimeError = chrome.runtime.lastError;
+        setTimeout(() => { if (url) URL.revokeObjectURL(url); }, 10_000);
+        if (runtimeError) reject(new Error(runtimeError.message || "downloads.download failed"));
+        else resolve();
+      });
+    } catch (error) {
+      if (url) URL.revokeObjectURL(url);
+      reject(error);
+    }
+  });
+}
+
 function summaryMessages(response: MessagesResponse): Message[] {
   return response.summaries.map((summary) => ({
     ...summary,
@@ -165,11 +194,12 @@ function summaryMessages(response: MessagesResponse): Message[] {
 function App() {
   const [response, setResponse] = useState<MessagesResponse | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
-  const [format, setFormat] = useState<ExportFormat>("html");
+  const [format, setFormat] = useState<ExportFormat>("html-package");
   const [activeTab, setActiveTab] = useState<"messages" | "preview">("messages");
   const [notice, setNotice] = useState("");
   const [previewDoc, setPreviewDoc] = useState<ConversationDocument | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
+  const [exportProgress, setExportProgress] = useState<ExportProgressState | null>(null);
   const [pageBlocked, setPageBlocked] = useState(false);
   const [loading, setLoading] = useState(true);
   const [sandboxReady, setSandboxReady] = useState(false);
@@ -177,6 +207,7 @@ function App() {
   const activeTabIdRef = useRef<number | undefined>(undefined);
   const lastUrlRef = useRef<string>("");
   const sandboxRef = useRef<HTMLIFrameElement | null>(null);
+  const clearProgressTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const messages = useMemo<Message[]>(() => response ? summaryMessages(response) : [], [response]);
 
   const sandboxUrl = useMemo(() => {
@@ -336,33 +367,108 @@ function App() {
     return () => { cancelled = true; };
   }, [selected, response, pageBlocked, messages]);
 
+  useEffect(() => () => clearTimeout(clearProgressTimerRef.current), []);
+
+  const isExporting = Boolean(exportProgress && exportProgress.stage !== "done");
+
   const download = async () => {
-    const { value } = await activeTabMessage({
-      type: "EXPORT_DOWNLOAD",
-      selectedIds: orderedSelectedIds({ messages, selectedIds: selected }),
-      format
-    });
-    const result = (value && typeof value === "object" ? value : { ok: false, errorCode: "DOWNLOAD_FAILED" }) as ExportResult;
-    const downloaded = await downloadExportAsync(result, async (content, mime, extension) => {
-      let url = "";
-      try {
-        const blobContent: BlobPart = result.ok && result.encoding === "base64" ? base64ToBytes(content) as unknown as BlobPart : content;
-        url = URL.createObjectURL(new Blob([blobContent], { type: mime }));
-        await new Promise<void>((resolve, reject) => {
-          try {
-            chrome.downloads.download({ url, filename: sanitizeFilename(response?.title, extension), saveAs: true }, () => {
-              const runtimeError = chrome.runtime.lastError;
-              runtimeError ? reject(new Error(runtimeError.message || "downloads.download failed")) : resolve();
-            });
-          } catch (error) { reject(error); }
-        });
-      } finally { if (url) URL.revokeObjectURL(url); }
-    });
-    if (!downloaded.ok) setNotice(downloaded.errorCode); else setNotice("");
+    if (isExporting) return;
+    clearTimeout(clearProgressTimerRef.current);
+    setNotice("");
+    const orderedIds = orderedSelectedIds({ messages, selectedIds: selected });
+    if (!orderedIds.length) {
+      setNotice("NO_SELECTION");
+      return;
+    }
+
+    setExportProgress({ stage: "fetching", completed: 0, total: 1, failed: 0, label: "正在获取会话数据…" });
+
+    try {
+      const { value } = await activeTabMessage({
+        type: "EXPORT_PREVIEW",
+        selectedIds: orderedIds,
+        format: "document"
+      });
+      if (isErrorResponse(value)) {
+        setNotice(value.errorCode);
+        setExportProgress(null);
+        return;
+      }
+      if (!value || typeof value !== "object" || !("document" in value)) {
+        setNotice("DOWNLOAD_FAILED");
+        setExportProgress(null);
+        return;
+      }
+
+      const rawDoc = (value as { document: ConversationDocument }).document;
+
+      if (format === "markdown") {
+        setExportProgress({ stage: "packing", completed: 1, total: 1, failed: 0, label: "正在生成 Markdown…" });
+        const rendered = exportDocumentSelected(rawDoc, orderedIds, "markdown");
+        if (!rendered.ok) {
+          setNotice(rendered.errorCode);
+          setExportProgress(null);
+          return;
+        }
+        await triggerBlobDownload(
+          new Blob([rendered.content], { type: rendered.mime }),
+          sanitizeFilename(rawDoc.title || response?.title, "md")
+        );
+        setExportProgress({ stage: "done", completed: 1, total: 1, failed: 0, label: "导出完成" });
+        clearProgressTimerRef.current = setTimeout(() => setExportProgress(null), 3000);
+        return;
+      }
+
+      let failedCount = 0;
+      const localizedDoc = await localizeDocumentImages(rawDoc, {
+        onProgress: (progress: AssetProgress) => {
+          failedCount = progress.failed;
+          setExportProgress({
+            stage: "downloading",
+            completed: progress.completed,
+            total: progress.total,
+            failed: progress.failed,
+            label: `正在下载原始图片 (${progress.completed}/${progress.total})…`
+          });
+        }
+      });
+
+      setExportProgress({ stage: "packing", completed: 1, total: 1, failed: failedCount, label: "正在打包资源包…" });
+      // Allow UI to paint packing status before synchronous zipSync
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      const bundle = format === "html-package"
+        ? createHtmlBundle(localizedDoc, orderedIds)
+        : format === "mdx-package"
+          ? createMdxBundle(localizedDoc, orderedIds)
+          : createMarkdownBundle(localizedDoc, orderedIds);
+
+      const zipBytes = packBundleToZipBytes(bundle);
+      const blob = new Blob([zipBytes as unknown as BlobPart], { type: "application/zip" });
+      await triggerBlobDownload(blob, sanitizeFilename(localizedDoc.title || response?.title, "zip"));
+
+      const doneLabel = failedCount > 0
+        ? `导出完成（${failedCount} 张图片下载失败，已保留原链接）`
+        : "导出完成";
+      setExportProgress({ stage: "done", completed: 1, total: 1, failed: failedCount, label: doneLabel });
+      clearProgressTimerRef.current = setTimeout(() => setExportProgress(null), 4000);
+    } catch {
+      setNotice("DOWNLOAD_FAILED");
+      setExportProgress(null);
+    }
   };
 
   const displayNotice = notice === "PARTIAL_SELECTION_INVALIDATED" ? "部分选择已失效" : errorLabel(notice);
   const totalCount = response?.messageIds.length ?? 0;
+  const progressPercent = exportProgress
+    ? exportProgress.stage === "done"
+      ? 100
+      : exportProgress.stage === "packing"
+        ? 95
+        : exportProgress.stage === "downloading" && exportProgress.total > 0
+          ? Math.max(8, Math.round((exportProgress.completed / exportProgress.total) * 90))
+          : 5
+    : 0;
 
   return (
     <div className="flex h-screen w-full flex-col overflow-hidden bg-background text-foreground">
@@ -408,7 +514,7 @@ function App() {
                 : "text-muted-foreground hover:text-foreground"
             }`}
           >
-            交互预览{selected.length > 0 ? ` (${selected.length})` : ""}
+            预览{selected.length > 0 ? ` (${selected.length})` : ""}
           </button>
         </div>
       </header>
@@ -490,9 +596,6 @@ function App() {
                       >
                         {roleDisplay(summary.role)}
                       </span>
-                      {summary.hasInteractive && (
-                        <Badge className="ml-auto">可交互</Badge>
-                      )}
                     </span>
                     {summary.excerpt && (
                       <span className="mt-1 block line-clamp-2 text-xs leading-5 text-muted-foreground">
@@ -518,15 +621,15 @@ function App() {
           </div>
         </section>
 
-        {/* Interactive MV3 sandbox preview pane (kept mounted to preserve warm iframe) */}
+        {/* MV3 sandbox preview pane (kept mounted to preserve warm iframe) */}
         <section
-          aria-label="可视化预览"
+          aria-label="预览"
           className={`${activeTab === "preview" ? "flex" : "hidden"} min-h-0 w-full flex-1 flex-col bg-background lg:flex`}
         >
           <div className="flex w-full shrink-0 items-center justify-between gap-2 border-b border-border bg-card/60 px-3 py-1.5">
-            <span className="truncate text-xs font-medium text-foreground">交互预览</span>
+            <span className="truncate text-xs font-medium text-foreground">预览</span>
             <span className="shrink-0 text-[11px] text-muted-foreground">
-              {previewLoading ? "渲染中…" : selected.length > 0 ? `已选 ${selected.length} 条` : "未选择消息"}
+              {previewLoading ? "加载中…" : selected.length > 0 ? `已选 ${selected.length} 条` : "未选择消息"}
             </span>
           </div>
           <iframe
@@ -538,44 +641,52 @@ function App() {
                 postToSandbox(previewDoc);
               }
             }}
-            title="选中消息交互预览"
+            title="选中消息预览"
             className="min-h-0 w-full flex-1 border-0 bg-background"
           />
         </section>
       </main>
 
-      {/* Fixed bottom export footer */}
+      {/* Fixed bottom export footer with live progress bar */}
       <footer className="w-full shrink-0 border-t border-border bg-card px-3 py-2.5">
+        {exportProgress && (
+          <div className="mb-2 space-y-1" role="status" aria-live="polite">
+            <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+              <span className="truncate">{exportProgress.label}</span>
+              <span className="shrink-0 font-mono">{progressPercent}%</span>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+              <div
+                className="h-full rounded-full bg-primary transition-[width] duration-200"
+                style={{ width: `${progressPercent}%` }}
+              />
+            </div>
+          </div>
+        )}
         <div className="flex min-w-0 items-center gap-2">
           <Select
             className="min-w-0 flex-1 rounded-full px-3"
             value={format}
+            disabled={isExporting}
             onChange={(event) => setFormat(event.target.value as ExportFormat)}
             aria-label="导出格式"
           >
-            <option value="html">HTML（支持交互）</option>
-            <option value="mdx-package">MDX</option>
-            <option value="markdown">Markdown</option>
+            <option value="html-package">HTML 资源包</option>
+            <option value="mdx-package">MDX 资源包</option>
             <option value="markdown-package">Markdown 资源包</option>
+            <option value="markdown">Markdown</option>
           </Select>
           <Button
             className="shrink-0 rounded-full px-4"
-            disabled={pageBlocked || !selected.length}
+            disabled={pageBlocked || !selected.length || isExporting}
             onClick={download}
           >
-            导出{selected.length > 0 ? ` (${selected.length})` : ""}
+            {isExporting ? "导出中…" : `导出${selected.length > 0 ? ` (${selected.length})` : ""}`}
           </Button>
         </div>
       </footer>
     </div>
   );
-}
-
-function base64ToBytes(value: string): Uint8Array {
-  const binary = atob(value);
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
-  return bytes;
 }
 
 createRoot(document.getElementById("root")!).render(<App />);

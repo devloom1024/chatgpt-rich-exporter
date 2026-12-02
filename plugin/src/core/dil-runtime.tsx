@@ -495,6 +495,15 @@ function createHostComponents(appData?: Record<string, unknown>) {
     return <span className="dil-file-cite" title={snippet || fileName}>📄 {fileName}{pageLabel}</span>;
   };
 
+  const isSafeImageSrc = (src: string): boolean => {
+    const trimmed = src.trim();
+    if (!trimmed) return false;
+    if (/^https?:\/\//i.test(trimmed)) return true;
+    if (/^(?:\.\/)?assets\/[a-zA-Z0-9/_.-]+$/.test(trimmed) && !trimmed.includes("..")) return true;
+    if (/^(?:blob:|data:image\/)/i.test(trimmed)) return true;
+    return false;
+  };
+
   const extractImages = (state?: Record<string, unknown>) => {
     const raw = Array.isArray(state?.images) ? state.images : [];
     return raw
@@ -504,7 +513,7 @@ function createHostComponents(appData?: Record<string, unknown>) {
         title: String(item.title || item.image_search_query || ""),
         sourceUrl: String(item.url || "")
       }))
-      .filter((item) => /^https?:/i.test(item.src));
+      .filter((item) => isSafeImageSrc(item.src));
   };
 
   const parseAspectRatio = (raw: unknown): string | undefined => {
@@ -800,8 +809,6 @@ export function DilRenderer({
   fallbackMarkdown?: string;
   className?: string;
 }) {
-  const [mode, setMode] = useState<"interactive" | "markdown">("interactive");
-
   const compiled = useMemo(() => {
     if (!interactive?.code) return { component: null as React.ComponentType | null, failed: false };
     try {
@@ -823,18 +830,7 @@ export function DilRenderer({
 
   return (
     <div className={`dil-root${className ? ` ${className}` : ""}`}>
-      {canInteractive && fallbackText && (
-        <div className="dil-toolbar">
-          <button
-            type="button"
-            className="dil-toolbar-toggle"
-            onClick={() => setMode((prev) => prev === "interactive" ? "markdown" : "interactive")}
-          >
-            {mode === "interactive" ? "Markdown 原文" : "交互视图"}
-          </button>
-        </div>
-      )}
-      {canInteractive && mode === "interactive" && RootComponent ? (
+      {canInteractive && RootComponent ? (
         <DilErrorBoundary fallback={fallbackView}>
           <div className="dil-stage">
             <RootComponent />

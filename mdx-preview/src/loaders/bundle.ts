@@ -14,33 +14,39 @@ export async function loadPreviewFile(file: File): Promise<LoadedPreviewBundle> 
       ? JSON.parse(strFromU8(files["conversation-data.json"])) as ConversationDocument
       : undefined;
     const assetUrls = new Map<string, string>();
-    const interactiveMap: Record<string, InteractiveData> = {};
+    const rawDilFiles: Array<{ path: string; text: string }> = [];
 
     for (const [path, content] of Object.entries(files)) {
       if (!path.startsWith("assets/") || path.endsWith("/")) continue;
       if (path.startsWith("assets/dil/") && path.endsWith(".json")) {
-        try {
-          const parsed = JSON.parse(strFromU8(content)) as InteractiveData;
-          interactiveMap[path] = parsed;
-          const baseName = path.replace(/^assets\/dil\//, "").replace(/\.json$/, "");
-          if (baseName) interactiveMap[baseName] = parsed;
-        } catch {
-          // Ignore malformed DIL asset and allow fallbackMarkdown rendering.
-        }
+        rawDilFiles.push({ path, text: strFromU8(content) });
         continue;
       }
-      assetUrls.set(path, bytesToDataUrl(path, content));
+      assetUrls.set(path, bytesToPreviewUrl(path, content));
     }
 
-    if (rawDocument) {
-      for (const message of rawDocument.messages) {
+    const interactiveMap: Record<string, InteractiveData> = {};
+    for (const { path, text } of rawDilFiles) {
+      try {
+        const parsed = JSON.parse(text) as InteractiveData;
+        const resolved = rewriteInteractiveAssetUrls(parsed, assetUrls);
+        interactiveMap[path] = resolved;
+        const baseName = path.replace(/^assets\/dil\//, "").replace(/\.json$/, "");
+        if (baseName) interactiveMap[baseName] = resolved;
+      } catch {
+        // Ignore malformed DIL asset and allow fallbackMarkdown rendering.
+      }
+    }
+
+    const document = rawDocument ? withAssetUrls(rawDocument, assetUrls) : undefined;
+    if (document) {
+      for (const message of document.messages) {
         if (message.interactive?.kind === "dil" && message.interactive.code) {
           interactiveMap[message.id] = message.interactive;
         }
       }
     }
 
-    const document = rawDocument ? withAssetUrls(rawDocument, assetUrls) : undefined;
     const mdx = files["conversation.mdx"]
       ? replaceAssetReferences(strFromU8(files["conversation.mdx"]), assetUrls)
       : undefined;
@@ -60,9 +66,55 @@ export async function loadPreviewFile(file: File): Promise<LoadedPreviewBundle> 
   return { document, interactiveMap };
 }
 
+function rewriteInteractiveAssetUrls(
+  interactive: InteractiveData,
+  assetUrls: Map<string, string>
+): InteractiveData {
+  if (!interactive.appData || assetUrls.size === 0) return interactive;
+  const cloned = JSON.parse(JSON.stringify(interactive)) as InteractiveData;
+  const opGenui = cloned.appData?.opGenui;
+  const results = opGenui && typeof opGenui === "object"
+    ? (opGenui as Record<string, unknown>).componentResults
+    : undefined;
+  if (results && typeof results === "object") {
+    for (const entry of Object.values(results as Record<string, unknown>)) {
+      const state = entry && typeof entry === "object" ? (entry as Record<string, unknown>).state : undefined;
+      const images = state && typeof state === "object" ? (state as Record<string, unknown>).images : undefined;
+      if (!Array.isArray(images)) continue;
+      for (const item of images) {
+        if (!item || typeof item !== "object") continue;
+        const img = item as Record<string, unknown>;
+        if (typeof img.content_url === "string") {
+          const hit = assetUrls.get(img.content_url.replace(/^\.\//, ""));
+          if (hit) img.content_url = hit;
+        }
+        if (typeof img.thumbnail_url === "string") {
+          const hit = assetUrls.get(img.thumbnail_url.replace(/^\.\//, ""));
+          if (hit) img.thumbnail_url = hit;
+        }
+      }
+    }
+  }
+  return cloned;
+}
+
 function withAssetUrls(document: ConversationDocument, assetUrls: Map<string, string>): ConversationDocument {
   return {
     ...document,
+    messages: document.messages.map((message) => ({
+      ...message,
+      blocks: message.blocks.map((block) => {
+        if (block.type === "image") {
+          const hit = assetUrls.get(block.src.replace(/^\.\//, ""));
+          return hit ? { ...block, src: hit } : block;
+        }
+        if (block.type === "markdown") {
+          return { ...block, value: replaceAssetReferences(block.value, assetUrls) };
+        }
+        return block;
+      }),
+      ...(message.interactive ? { interactive: rewriteInteractiveAssetUrls(message.interactive, assetUrls) } : {})
+    })),
     assets: document.assets.map((asset) => ({
       ...asset,
       sourceUrl: asset.localPath ? assetUrls.get(asset.localPath) || asset.sourceUrl : asset.sourceUrl
@@ -76,11 +128,22 @@ function replaceAssetReferences(value: string, assetUrls: Map<string, string>): 
   return result;
 }
 
-function bytesToDataUrl(path: string, content: Uint8Array): string {
+function mimeForPath(path: string): string {
+  const lower = path.toLowerCase();
+  if (lower.endsWith(".svg")) return "image/svg+xml";
+  if (lower.endsWith(".png")) return "image/png";
+  if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+  if (lower.endsWith(".webp")) return "image/webp";
+  if (lower.endsWith(".gif")) return "image/gif";
+  if (lower.endsWith(".avif")) return "image/avif";
+  return "application/octet-stream";
+}
+
+function bytesToPreviewUrl(path: string, content: Uint8Array): string {
+  const mime = mimeForPath(path);
   let binary = "";
   for (let offset = 0; offset < content.length; offset += 0x8000) {
     binary += String.fromCharCode(...content.subarray(offset, offset + 0x8000));
   }
-  const mime = path.endsWith(".svg") ? "image/svg+xml" : path.endsWith(".png") ? "image/png" : "application/octet-stream";
   return `data:${mime};base64,${btoa(binary)}`;
 }

@@ -4,8 +4,10 @@ import { createRoot } from "react-dom/client";
 import { strFromU8, unzipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 import { createConversationDocument } from "../src/core/document";
+import { localizeDocumentImages, type AssetProgress } from "../src/core/assets";
+import { createHtmlBundle, createMdxBundle } from "../src/core/bundle";
 import { DilRenderer } from "../src/core/dil-runtime";
-import { exportDocumentSelected } from "../src/core/export";
+import { exportDocumentSelected, packBundleToZipBytes } from "../src/core/export";
 import type { InteractiveData } from "../src/core/contracts";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -140,7 +142,7 @@ describe("交互式 DIL 运行时与 HTML / MDX 导出", () => {
     if (interactiveHtml.ok) {
       expect(interactiveHtml.content).toContain('id="chatgpt-export-data"');
       expect(interactiveHtml.content).toContain('<div id="app"></div>');
-      expect(interactiveHtml.content).toContain("离线交互式归档");
+      expect(interactiveHtml.content).toContain("__CHATGPT_EXPORT_DATA__");
       expect(interactiveHtml.content).toContain("prefers-color-scheme: dark");
       expect(interactiveHtml.content).toContain("<noscript>");
     }
@@ -227,5 +229,98 @@ DIL.render(__dil.jsx(() => __dil.jsx(__dil.Fragment, null,
       root.unmount();
     });
     container.remove();
+  });
+
+  it("优先下载原始大图并回退备用地址，打包 HTML 资源包与 MDX 资源包均包含本地图片", async () => {
+    const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+    const progressEvents: AssetProgress[] = [];
+    const requestedUrls: string[] = [];
+
+    const mockFetch = async (url: string) => {
+      requestedUrls.push(url);
+      if (url === "https://images.openai.com/original-1.png") {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => "image/png" },
+          arrayBuffer: async () => pngBytes.buffer.slice(0)
+        } as unknown as Response;
+      }
+      if (url === "https://images.openai.com/broken-2.png") {
+        return { ok: false, status: 404, headers: { get: () => "text/plain" }, arrayBuffer: async () => new ArrayBuffer(0) } as unknown as Response;
+      }
+      if (url === "https://cdn.example.com/fallback-2.jpg") {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => "image/jpeg" },
+          arrayBuffer: async () => new Uint8Array([255, 216, 255]).buffer
+        } as unknown as Response;
+      }
+      return { ok: false, status: 500, headers: { get: () => "text/plain" }, arrayBuffer: async () => new ArrayBuffer(0) } as unknown as Response;
+    };
+
+    const dilWithImages: InteractiveData = {
+      kind: "dil",
+      code: 'DIL.render(__dil.jsx(() => __dil.jsx("text", null, "ok")))',
+      appData: {
+        opGenui: {
+          componentResults: {
+            "g1": {
+              componentName: "AsyncImageGroup",
+              state: {
+                layout: "bento",
+                images: [
+                  { content_url: "https://images.openai.com/original-1.png", thumbnail_url: "https://images.openai.com/thumb-1.jpg", title: "图1" },
+                  { content_url: "https://images.openai.com/broken-2.png", original_content_url: "https://cdn.example.com/fallback-2.jpg", title: "图2" }
+                ]
+              }
+            }
+          }
+        }
+      }
+    };
+
+    const doc = createConversationDocument("https://chatgpt.com/c/demo", "图片本地化测试", {
+      source: "api-json",
+      messages: [
+        { id: "m1", role: "assistant", label: "assistant", order: 0, blocks: [{ type: "markdown", value: "说明" }], interactive: dilWithImages }
+      ]
+    });
+
+    const localized = await localizeDocumentImages(doc, {
+      fetchImpl: mockFetch,
+      onProgress: (p) => progressEvents.push(p)
+    });
+
+    expect(requestedUrls).toContain("https://images.openai.com/original-1.png");
+    expect(requestedUrls).toContain("https://images.openai.com/broken-2.png");
+    expect(requestedUrls).toContain("https://cdn.example.com/fallback-2.jpg");
+    expect(progressEvents[progressEvents.length - 1]).toEqual({ stage: "downloading", completed: 2, total: 2, failed: 0 });
+
+    const htmlZip = unzipSync(packBundleToZipBytes(createHtmlBundle(localized, ["m1"])));
+    expect(Object.keys(htmlZip)).toEqual(expect.arrayContaining([
+      "index.html",
+      "data.js",
+      "runtime.js",
+      "manifest.json",
+      expect.stringMatching(/^assets\/images\/img-.*\.png$/),
+      expect.stringMatching(/^assets\/images\/img-.*\.jpg$/)
+    ]));
+    expect(strFromU8(htmlZip["index.html"])).toContain('<script src="./data.js"></script>');
+    expect(strFromU8(htmlZip["data.js"])).toContain("assets/images/img-");
+    const dataJson = JSON.parse(strFromU8(htmlZip["data.js"]).replace(/^window\.__CHATGPT_EXPORT_DATA__\s*=\s*/, "").replace(/;\s*$/, ""));
+    const localizedImages = dataJson.messages[0].interactive.appData.opGenui.componentResults.g1.state.images;
+    expect(localizedImages[0].content_url).toMatch(/^assets\/images\/img-.*\.png$/);
+    expect(localizedImages[1].content_url).toMatch(/^assets\/images\/img-.*\.jpg$/);
+
+    const mdxZip = unzipSync(packBundleToZipBytes(createMdxBundle(localized, ["m1"])));
+    expect(Object.keys(mdxZip)).toEqual(expect.arrayContaining([
+      "conversation.mdx",
+      "assets/dil/m1.json",
+      expect.stringMatching(/^assets\/images\/img-.*\.png$/),
+      expect.stringMatching(/^assets\/images\/img-.*\.jpg$/)
+    ]));
+    expect(strFromU8(mdxZip["assets/dil/m1.json"])).toContain("assets/images/img-");
   });
 });

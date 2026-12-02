@@ -1,6 +1,6 @@
 import { zipSync, strToU8 } from "fflate";
-import type { ConversationDocument, ExportFormat, ExportResult, Message } from "./contracts";
-import { createMarkdownBundle, createMdxBundle } from "./bundle";
+import type { ConversationDocument, ExportBundle, ExportFormat, ExportResult, Message } from "./contracts";
+import { createHtmlBundle, createMarkdownBundle, createMdxBundle } from "./bundle";
 import { selectMessages } from "./document";
 import { render, renderInteractiveHtml } from "./render";
 
@@ -36,26 +36,32 @@ export function exportSelected(
     : { ok: true, content, mime: "text/html;charset=utf-8", extension: "html" };
 }
 
+export function packBundleToZipBytes(bundle: ExportBundle): Uint8Array {
+  return zipSync(Object.fromEntries(bundle.files.map((file) => [
+    file.path,
+    typeof file.content === "string" ? strToU8(file.content) : file.content
+  ])));
+}
+
 export function exportBundleSelected(
   document: ConversationDocument,
   selectedIds: string[],
   format: ExportFormat | string
 ): ExportResult {
   if (selectedIds.length === 0) return { ok: false, errorCode: "NO_SELECTION" };
-  if (format !== "markdown-package" && format !== "mdx-package") {
+  if (format !== "markdown-package" && format !== "mdx-package" && format !== "html-package") {
     return { ok: false, errorCode: "UNSUPPORTED_FORMAT" };
   }
 
   const bundle = format === "markdown-package"
     ? createMarkdownBundle(document, selectedIds)
-    : createMdxBundle(document, selectedIds);
+    : format === "html-package"
+      ? createHtmlBundle(document, selectedIds)
+      : createMdxBundle(document, selectedIds);
   if (!bundle.files.some((file) => typeof file.content === "string" && file.content.trim())) {
     return { ok: false, errorCode: "EMPTY_EXPORT" };
   }
-  const archive = zipSync(Object.fromEntries(bundle.files.map((file) => [
-    file.path,
-    typeof file.content === "string" ? strToU8(file.content) : file.content
-  ])));
+  const archive = packBundleToZipBytes(bundle);
   return {
     ok: true,
     content: bytesToBase64(archive),
@@ -70,7 +76,7 @@ export function exportDocumentSelected(
   selectedIds: string[],
   format: ExportFormat | string
 ): ExportResult {
-  if (format === "markdown-package" || format === "mdx-package") {
+  if (format === "markdown-package" || format === "mdx-package" || format === "html-package") {
     return exportBundleSelected(document, selectedIds, format);
   }
   if (format === "html") {

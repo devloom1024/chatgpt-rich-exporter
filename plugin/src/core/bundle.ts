@@ -1,6 +1,9 @@
 import type { ConversationDocument, ExportAsset, ExportBundle, Message } from "./contracts";
+import { DIL_RUNTIME_CSS } from "./dil-runtime";
+import { INTERACTIVE_HTML_RUNTIME_JS } from "./generated-html-runtime";
 import { renderMarkdown, replaceMarkdownSvgAssets } from "./render";
 import { selectMessages } from "./document";
+import { EXPORT_PAGE_CSS } from "../runtime/ConversationPreview";
 
 export function createMarkdownBundle(
   document: ConversationDocument,
@@ -33,12 +36,83 @@ export function createMarkdownBundle(
   return { entry: "conversation.md", files };
 }
 
+function stripBinaryAssets(document: ConversationDocument, assets: ExportAsset[]): ConversationDocument {
+  return {
+    ...document,
+    assets: assets.map(({ content: _content, ...asset }) => asset)
+  };
+}
+
+export function createHtmlBundle(
+  document: ConversationDocument,
+  selectedIds: string[]
+): ExportBundle {
+  const selected = selectMessages(document, selectedIds);
+  const assets = collectAssets(selected);
+  const serializableDoc = stripBinaryAssets(selected, assets.items);
+  const title = escapeHtml(selected.title || "ChatGPT 对话导出");
+  const dataJs = `window.__CHATGPT_EXPORT_DATA__ = ${JSON.stringify(serializableDoc)};\n`;
+  const indexHtml = [
+    "<!doctype html>",
+    '<html lang="zh-CN">',
+    "<head>",
+    '<meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width,initial-scale=1">',
+    '<meta name="color-scheme" content="light dark">',
+    `<title>${title}</title>`,
+    `<style>${DIL_RUNTIME_CSS}\n${EXPORT_PAGE_CSS}</style>`,
+    "</head>",
+    "<body>",
+    '<div id="app"></div>',
+    '<noscript><main class="export-page"><p>请启用 JavaScript 以查看完整内容。</p></main></noscript>',
+    '<script src="./data.js"></script>',
+    '<script src="./runtime.js"></script>',
+    "</body>",
+    "</html>"
+  ].join("\n");
+
+  const files: ExportBundle["files"] = [
+    {
+      path: "index.html",
+      mime: "text/html;charset=utf-8",
+      content: indexHtml
+    },
+    {
+      path: "data.js",
+      mime: "application/javascript;charset=utf-8",
+      content: dataJs
+    },
+    {
+      path: "runtime.js",
+      mime: "application/javascript;charset=utf-8",
+      content: INTERACTIVE_HTML_RUNTIME_JS
+    },
+    {
+      path: "manifest.json",
+      mime: "application/json;charset=utf-8",
+      content: JSON.stringify(manifestFor(selected, assets.items), null, 2)
+    }
+  ];
+
+  for (const asset of assets.items) {
+    if (!asset.localPath || asset.content == null) continue;
+    files.push({
+      path: asset.localPath,
+      mime: asset.mime,
+      content: asset.content
+    });
+  }
+
+  return { entry: "index.html", files };
+}
+
 export function createMdxBundle(
   document: ConversationDocument,
   selectedIds: string[]
 ): ExportBundle {
   const selected = selectMessages(document, selectedIds);
   const assets = collectAssets(selected);
+  const serializableDoc = stripBinaryAssets(selected, assets.items);
   const dilPaths = new Map<string, string>();
   const dilFiles: ExportBundle["files"] = [];
 
@@ -64,7 +138,7 @@ export function createMdxBundle(
     {
       path: "conversation-data.json",
       mime: "application/json;charset=utf-8",
-      content: JSON.stringify(selected, null, 2)
+      content: JSON.stringify(serializableDoc, null, 2)
     },
     {
       path: "manifest.json",
@@ -74,7 +148,7 @@ export function createMdxBundle(
     {
       path: "README.md",
       mime: "text/markdown;charset=utf-8",
-      content: "# ChatGPT 对话 MDX 导出\n\n使用 `mdx-preview` 或 React + MDX 环境打开 `conversation.mdx`（含交互式可视化组件数据时自动启用 `<InteractiveDil />`）。\n"
+      content: "# ChatGPT 对话 MDX 资源包\n\n使用 `mdx-preview` 或 React + MDX 环境打开 `conversation.mdx`。\n"
     },
     {
       path: "runtime/components.tsx",
@@ -208,6 +282,13 @@ function collectAssets(document: ConversationDocument): {
 } {
   const items = [...document.assets];
   const paths = new Map<string, string>();
+  for (const existing of items) {
+    const path = existing.localPath || existing.sourceUrl || "";
+    if (!path) continue;
+    paths.set(existing.id, path);
+    if (existing.localPath) paths.set(existing.localPath, path);
+    if (existing.sourceUrl) paths.set(existing.sourceUrl, path);
+  }
   const add = (asset: ExportAsset, keys: string[]) => {
     items.push(asset);
     const path = asset.localPath || asset.sourceUrl || "";
@@ -234,6 +315,10 @@ function collectAssets(document: ConversationDocument): {
     }
   }
   return { items, paths };
+}
+
+function escapeHtml(value: string): string {
+  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 
 function markdownSvgMarkup(value: string): string[] {
