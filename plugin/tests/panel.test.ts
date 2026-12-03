@@ -2,14 +2,18 @@ import { describe, expect, it } from "vitest";
 import {
   buildPreview,
   clearSelection,
+  conversationSelectionKey,
   createPanelSnapshot,
   markDisconnected,
   orderedSelectedIds,
   recoverConnection,
   reconcileSnapshot,
+  restoreConversationState,
+  saveConversationState,
   selectAll,
   selectAssistantOnly,
-  toggleSelection
+  toggleSelection,
+  type ConversationTabState
 } from "../src/core/panel";
 import { exportSelected } from "../src/core/export";
 import { message, text } from "./fixtures";
@@ -104,5 +108,34 @@ describe("选择、预览和通信", () => {
     expect(preview).toEqual({ errorCode: "PARSE_FAILED" });
     expect(snapshot.messages).toEqual(messages);
     expect(snapshot.selectedIds).toEqual(["m2"]);
+  });
+
+  it("SP-039 切换标签页并返回原会话时恢复已选消息与当前视图标签", () => {
+    const store = new Map<string, ConversationTabState>();
+    const urlA = "https://chatgpt.com/share/abc-123?utm_source=test#top";
+    const urlB = "https://chatgpt.com/c/other-conv";
+
+    expect(conversationSelectionKey(urlA)).toBe("https://chatgpt.com/share/abc-123");
+
+    // Select messages on Tab A while viewing preview
+    saveConversationState(store, urlA, { selectedIds: ["m2", "m3"], activeTab: "preview" });
+    // Switch to Tab B (no saved state yet)
+    expect(restoreConversationState(store, urlB, [message("b1", "user", [text("B")], 0)])).toEqual({
+      selectedIds: [],
+      activeTab: "messages"
+    });
+    // Select on Tab B
+    saveConversationState(store, urlB, { selectedIds: ["b1"], activeTab: "messages" });
+    // Switch back to Tab A (even without query/hash) -> restores exact selection & preview tab
+    expect(restoreConversationState(store, "https://chatgpt.com/share/abc-123", messages)).toEqual({
+      selectedIds: ["m2", "m3"],
+      activeTab: "preview"
+    });
+    // If a saved message disappears, stale IDs are pruned with notice
+    expect(restoreConversationState(store, urlA, [messages[1]!])).toEqual({
+      selectedIds: ["m2"],
+      activeTab: "preview",
+      notice: "PARTIAL_SELECTION_INVALIDATED"
+    });
   });
 });

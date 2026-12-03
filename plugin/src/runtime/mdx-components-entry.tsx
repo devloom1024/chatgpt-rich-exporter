@@ -17,9 +17,10 @@ body.vscode-dark .mdx-gallery-wrap,
 body.vscode-dark .mdx-grid-wrap,
 .vscode-dark .dil-root {
   --dil-bg: #0e0e0e;
-  --dil-surface: #181818;
+  --dil-card-bg: #181818;
+  --dil-surface: #212121;
   --dil-surface-2: #161616;
-  --dil-surface-3: #212121;
+  --dil-surface-3: #2a2a2a;
   --dil-hover: #2c2c2c;
   --dil-border: rgba(255, 255, 255, 0.10);
   --dil-border-strong: rgba(255, 255, 255, 0.16);
@@ -33,6 +34,15 @@ body.vscode-dark .mdx-grid-wrap,
   --dil-accent-bg: rgba(255, 255, 255, 0.09);
   --dil-accent-border: rgba(255, 255, 255, 0.26);
   --dil-accent-fg: #f5f5f5;
+  --dil-tok-key: #e5b567;
+  --dil-tok-string: #7ee787;
+  --dil-tok-number: #79c0ff;
+  --dil-tok-literal: #79c0ff;
+  --dil-tok-keyword: #d2a8ff;
+  --dil-tok-comment: #8b949e;
+  --dil-tok-fn: #ffa657;
+  --dil-tok-type: #79c0ff;
+  --dil-tok-punct: #9ca3af;
 }
 `;
 

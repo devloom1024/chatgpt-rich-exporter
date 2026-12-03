@@ -75,7 +75,7 @@ button, input, textarea { font: inherit; }
 .mdx-prose th, .mdx-prose td,
 .conversation th,
 .conversation td { padding: 0.5rem 0.625rem; border-bottom: 1px solid var(--color-border); text-align: left; vertical-align: middle; }
-.mdx-prose th { font-weight: 600; color: var(--color-muted-foreground); }
+.mdx-prose th { font-weight: 600; color: var(--color-foreground); }
 .mdx-prose img,
 .conversation img,
 .conversation .svg-block { display: block; max-width: 100%; height: auto; border-radius: 0.75rem; }

@@ -11,12 +11,21 @@ export type Block =
   | { type: "link"; href: string; label: string }
   | { type: "unknown"; component: string; fallback: string };
 
+export type ClientDefinedWidgetData = {
+  category?: string;
+  widgetType?: string;
+  language?: string;
+  content?: string;
+  matchedText?: string;
+};
+
 export type InteractiveData = {
   kind: "dil";
   code?: string;
   constants?: Record<string, unknown>;
   requiredComponents?: string[];
   appData?: Record<string, unknown>;
+  clientDefinedWidgets?: Record<string, ClientDefinedWidgetData>;
   rawSource?: string;
   fallbackMarkdown?: string;
 };
