@@ -1,4 +1,4 @@
-import type { InteractiveData } from "./contracts";
+import type { ClientDefinedWidgetData, InteractiveData } from "./contracts";
 
 export type SplitTarget = "mdx" | "markdown";
 
@@ -195,8 +195,8 @@ function evaluateDilToVNodes(interactive: InteractiveData): VChild[] | null {
     jsxs: createVNode
   };
 
-  const GenUI = { openUrl() {} };
-  const builtIns = ["Link", "FileCite", "AsyncImage", "AsyncImageGroup"];
+  const GenUI = { openUrl() {}, issueNewTurn() {} };
+  const builtIns = ["Link", "FileCite", "AsyncImage", "AsyncImageGroup", "Cite", "MemoryCite"];
   const extras = (interactive.requiredComponents || []).filter(
     (name) => /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name) && !builtIns.includes(name)
   );
@@ -393,6 +393,26 @@ function serializeSvgNode(node: VChild, isRoot = false): string {
   return `<${node.tag}${attrStr}>${inner}</${node.tag}>`;
 }
 
+function formatFencedCodeBlock(content: string, language?: string): string {
+  const longestFence = Math.max(0, ...(content.match(/`+/g) || []).map((run) => run.length));
+  const fence = "`".repeat(Math.max(3, longestFence + 1));
+  const lang = (language || "").trim();
+  return `${fence}${lang}\n${content}\n${fence}`;
+}
+
+function renderClientDefinedWidgetMarkdown(
+  props: Record<string, unknown>,
+  clientDefinedWidgets?: Record<string, ClientDefinedWidgetData>
+): string {
+  const invocationId = typeof props.invocationId === "string" ? props.invocationId : "";
+  const widget = invocationId ? clientDefinedWidgets?.[invocationId] : undefined;
+  if (!widget) return "";
+  if (typeof widget.content === "string") {
+    return formatFencedCodeBlock(widget.content, widget.language);
+  }
+  return widget.matchedText?.trim() || "";
+}
+
 function renderInlineMarkdown(
   node: VChild,
   appData: Record<string, unknown> | undefined,
@@ -443,12 +463,32 @@ function renderInlineMarkdown(
     case "Link": {
       const state = resolveComponentState(appData, node.props);
       const url = String(state?.url || node.props.url || "");
-      const title = String(state?.title || node.props.title || url || "链接");
+      const childText = node.children
+        .map((c) => renderInlineMarkdown(c, appData, usedComponents, target))
+        .join("")
+        .trim();
+      const title = childText || String(node.props.title || state?.title || url || "链接");
       if (/^https?:\/\//i.test(url)) {
         return `[${title.replace(/[\[\]]/g, "\\$&")}](${url})`;
       }
       return `\`${title}\``;
     }
+    case "Cite": {
+      const state = resolveComponentState(appData, node.props);
+      const rawItems = Array.isArray(state?.items) ? state.items : [];
+      const links = rawItems
+        .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+        .map((item) => ({
+          url: String(item.url || ""),
+          label: String(item.source_label || item.source_name || item.domain || item.title || "").trim()
+        }))
+        .filter((item) => Boolean(item.label && /^https?:\/\//i.test(item.url)));
+      if (!links.length) return "";
+      const first = links[0];
+      const suffix = links.length > 1 ? ` +${links.length - 1}` : "";
+      return ` ([${first.label.replace(/[\[\]]/g, "\\$&")}${suffix}](${first.url}))`;
+    }
+    case "MemoryCite":
     case "icon":
       return "";
     default:
@@ -460,7 +500,8 @@ function renderStaticBlockMarkdown(
   node: VChild,
   appData: Record<string, unknown> | undefined,
   usedComponents: Set<string>,
-  target: SplitTarget
+  target: SplitTarget,
+  clientDefinedWidgets?: Record<string, ClientDefinedWidgetData>
 ): string {
   if (typeof node === "string" || typeof node === "number") {
     return escapeText(String(node), target).trim();
@@ -469,7 +510,7 @@ function renderStaticBlockMarkdown(
 
   switch (node.tag) {
     case "__fragment__":
-      return node.children.map((c) => renderStaticBlockMarkdown(c, appData, usedComponents, target)).filter(Boolean).join("\n\n");
+      return node.children.map((c) => renderStaticBlockMarkdown(c, appData, usedComponents, target, clientDefinedWidgets)).filter(Boolean).join("\n\n");
     case "title": {
       const size = String(node.props.size || "md");
       const hashes = size === "2xl" || size === "xl" ? "#" : size === "lg" ? "##" : "###";
@@ -487,8 +528,10 @@ function renderStaticBlockMarkdown(
       return "---";
     case "code-block": {
       const raw = plainTextOf(node);
-      return `\`\`\`\n${raw}\n\`\`\``;
+      return formatFencedCodeBlock(raw, typeof node.props.language === "string" ? node.props.language : undefined);
     }
+    case "__chatgptClientDefinedWidget":
+      return renderClientDefinedWidgetMarkdown(node.props, clientDefinedWidgets);
     case "math": {
       const raw = typeof node.props.value === "string" ? node.props.value : plainTextOf(node);
       if (target === "markdown") {
@@ -558,10 +601,13 @@ function renderStaticBlockMarkdown(
     }
     case "FileCite":
     case "Link":
+    case "Cite":
+    case "MemoryCite":
       return renderInlineMarkdown(node, appData, usedComponents, target);
     case "box":
+    case "col":
     case "row": {
-      const inner = node.children.map((c) => renderStaticBlockMarkdown(c, appData, usedComponents, target)).filter(Boolean).join("\n\n");
+      const inner = node.children.map((c) => renderStaticBlockMarkdown(c, appData, usedComponents, target, clientDefinedWidgets)).filter(Boolean).join("\n\n");
       if (!inner) return "";
       if (node.tag === "box" && node.props.border) {
         return inner.split("\n").map((line) => (line.trim() ? `> ${line}` : ">")).join("\n");
@@ -569,7 +615,7 @@ function renderStaticBlockMarkdown(
       return inner;
     }
     default:
-      return node.children.map((c) => renderStaticBlockMarkdown(c, appData, usedComponents, target)).filter(Boolean).join("\n\n");
+      return node.children.map((c) => renderStaticBlockMarkdown(c, appData, usedComponents, target, clientDefinedWidgets)).filter(Boolean).join("\n\n");
   }
 }
 
@@ -578,7 +624,8 @@ function renderInteractiveCardAsObsidianCallout(
   appData: Record<string, unknown> | undefined,
   svgAssets: ExtractedSvgAsset[],
   safePrefix: string,
-  extractSvgFiles: boolean
+  extractSvgFiles: boolean,
+  clientDefinedWidgets?: Record<string, ClientDefinedWidgetData>
 ): string {
   const titleNode = findFirstNode(node, (n) => n.tag === "title");
   const title = titleNode ? plainTextOf(titleNode).trim() : "交互实验";
@@ -606,8 +653,8 @@ function renderInteractiveCardAsObsidianCallout(
       if (t) lines.push(t);
       return;
     }
-    if (current.tag === "table" || current.tag === "list" || current.tag === "code-block" || current.tag === "math" || current.tag === "AsyncImage" || current.tag === "AsyncImageGroup") {
-      const block = renderStaticBlockMarkdown(current, appData, new Set(), "markdown");
+    if (current.tag === "table" || current.tag === "list" || current.tag === "code-block" || current.tag === "__chatgptClientDefinedWidget" || current.tag === "math" || current.tag === "AsyncImage" || current.tag === "AsyncImageGroup") {
+      const block = renderStaticBlockMarkdown(current, appData, new Set(), "markdown", clientDefinedWidgets);
       if (block) lines.push(block);
       return;
     }
@@ -781,7 +828,7 @@ export function splitDilToIdiomaticMdx(
       if (target === "markdown") {
         if (isVNode(node)) {
           const barChartMd = !isInteractive ? tryRenderBarChartAsMarkdown(node) : null;
-          chunks.push(barChartMd || renderInteractiveCardAsObsidianCallout(node, interactive.appData, svgAssets, safePrefix, extractSvgFiles));
+          chunks.push(barChartMd || renderInteractiveCardAsObsidianCallout(node, interactive.appData, svgAssets, safePrefix, extractSvgFiles, interactive.clientDefinedWidgets));
         }
         continue;
       }
@@ -798,7 +845,8 @@ export function splitDilToIdiomaticMdx(
         code: buildWidgetCode(split.preamble, expr),
         constants: pruneConstantsForExpression(split.preamble, expr, interactive.constants),
         ...(interactive.requiredComponents?.length ? { requiredComponents: interactive.requiredComponents } : {}),
-        ...(normalizedAppData ? { appData: normalizedAppData } : {})
+        ...(normalizedAppData ? { appData: normalizedAppData } : {}),
+        ...(interactive.clientDefinedWidgets ? { clientDefinedWidgets: interactive.clientDefinedWidgets } : {})
       };
       widgetAssets.push({ id: widgetId, varName, title, path: widgetPath, data: widgetData });
       usedComponents.add("InteractiveWidget");
@@ -834,7 +882,7 @@ export function splitDilToIdiomaticMdx(
 
     if (isVNode(node) && node.tag === "card") {
       const cardMd = node.children
-        .map((c) => renderStaticBlockMarkdown(c, interactive.appData, usedComponents, target))
+        .map((c) => renderStaticBlockMarkdown(c, interactive.appData, usedComponents, target, interactive.clientDefinedWidgets))
         .filter(Boolean)
         .join("\n\n");
       if (cardMd) {
@@ -843,7 +891,7 @@ export function splitDilToIdiomaticMdx(
       continue;
     }
 
-    const md = renderStaticBlockMarkdown(node, interactive.appData, usedComponents, target);
+    const md = renderStaticBlockMarkdown(node, interactive.appData, usedComponents, target, interactive.clientDefinedWidgets);
     if (md) chunks.push(md);
   }
 

@@ -6,8 +6,9 @@ import { describe, expect, it } from "vitest";
 import { createConversationDocument } from "../src/core/document";
 import { localizeDocumentImages, type AssetProgress } from "../src/core/assets";
 import { createHtmlBundle, createMdxBundle } from "../src/core/bundle";
-import { DilRenderer } from "../src/core/dil-runtime";
+import { DilRenderer, DIL_RUNTIME_CSS } from "../src/core/dil-runtime";
 import { exportDocumentSelected, packBundleToZipBytes } from "../src/core/export";
+import { parseConversationPayload } from "../src/core/parser";
 import type { InteractiveData } from "../src/core/contracts";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -444,5 +445,202 @@ DIL.render(__dil.jsx(() => __dil.jsx(__dil.Fragment, null,
       expect.stringMatching(/^assets\/images\/img-.*\.jpg$/)
     ]));
     expect(strFromU8(mdxZip["assets/widgets/m1.js"])).toContain("assets/images/img-");
+  });
+
+  it("亮色模式适配局部 theme=dark 卡片、surface 浅灰背景、分割线色值、GitHub/双向箭头图标、Link 子文本、Cite 引用与 clientDefinedWidgets 代码块", async () => {
+    // 1. Verify CSS tokens fix light-mode surface contrast, dark sub-theme, divider stretch, and table header weight
+    expect(DIL_RUNTIME_CSS).toContain("--dil-surface: #f3f3f3;");
+    expect(DIL_RUNTIME_CSS).toContain("--dil-card-bg: #ffffff;");
+    expect(DIL_RUNTIME_CSS).toContain('.dil-root [data-theme="dark"]');
+    expect(DIL_RUNTIME_CSS).toContain("width: 100%; align-self: stretch;");
+
+    // 2. Verify parser resolves clientDefinedWidgets via metadata.content_references[refIndex]
+    const parsed = parseConversationPayload({
+      title: "了解代码图谱记忆",
+      current_node: "a1",
+      mapping: {
+        a1: {
+          id: "a1",
+          parent: null,
+          children: [],
+          message: {
+            id: "msg-dil-1",
+            author: { role: "assistant" },
+            content: { content_type: "text", parts: [""] },
+            metadata: {
+              content_references: [
+                {
+                  type: "client_defined_widget",
+                  category: "code_block",
+                  data: {
+                    widget_type: "code_block",
+                    language: "json",
+                    content: '{\n  "type": "architecture_decision"\n}'
+                  },
+                  matched_text: '```json\n{\n  "type": "architecture_decision"\n}\n```'
+                }
+              ],
+              model_dil_v2: {
+                fallbackMarkdown: "# 了解代码图谱记忆",
+                requiredComponents: ["Link", "Cite", "MemoryCite"],
+                clientDefinedWidgets: {
+                  "cdw-inv-1": { status: "resolved", refIndex: 0 }
+                },
+                constants: {
+                  "0": "cdw-inv-1"
+                },
+                appData: {
+                  opGenui: {
+                    componentResults: {
+                      "link-gh": {
+                        componentName: "Link",
+                        state: {
+                          url: "https://github.com/colbymchenry/codegraph",
+                          title: "github.com",
+                          domain: "github.com"
+                        }
+                      },
+                      "cite-multi": {
+                        componentName: "Cite",
+                        state: {
+                          items: [
+                            { url: "https://github.com/nxpatterns/gitnexus", source_label: "GitHub", title: "GitNexus Repo" },
+                            { url: "https://github.com/nxpatterns/gitnexus/blob/main/README.md", source_label: "GitHub", title: "GitNexus README" }
+                          ]
+                        }
+                      },
+                      "mem-1": {
+                        componentName: "MemoryCite",
+                        state: {}
+                      }
+                    }
+                  }
+                },
+                code: `function __dilSafe(evaluate,failureValue){try{return evaluate()}catch{return failureValue}}
+DIL.render(__dil.jsx(()=>{
+  const __dilConstants = DIL.useConstants();
+  return __dil.jsx(__dil.Fragment,null,
+    __dil.jsx("box",{"background":"surface","radius":"md","padding":3,"align":"center"},
+      __dil.jsx("text",null,"开发者")
+    ),
+    __dil.jsx("icon",{"name":"arrow-down-up","color":"secondary","size":"lg"}),
+    __dil.jsx("box",{"background":"#6478be","theme":"dark","radius":"md","padding":3,"align":"center"},
+      __dil.jsx("text",null,__dil.jsx("bold",null,"Skills")),
+      __dil.jsx("divider",{"color":"#ffffff44"}),
+      __dil.jsx("text",{"size":"sm"},"开发工作流")
+    ),
+    __dil.jsx("box",{"height":8,"radius":"sm","background":"surface"}),
+    __dil.jsx("row",{"align":"start"},
+      __dil.jsx("icon",{"name":"github","size":"3xl"}),
+      __dil.jsx("box",{"flex":1,"gap":1},
+        __dil.jsx("text",null,__dil.jsx("bold",null,__dil.jsx(Link,{"url":"https://github.com/colbymchenry/codegraph","__resolutionId":"link-gh"},"colbymchenry/codegraph"))),
+        __dil.jsx("text",null,"说明文本",__dil.jsx(Cite,{"__resolutionId":"cite-multi"}),__dil.jsx(MemoryCite,{"__resolutionId":"mem-1"}))
+      )
+    ),
+    __dil.jsx("__chatgptClientDefinedWidget",{"key":"cdw:0","invocationId":__dilConstants["0"]}),
+    __dil.jsx("col",{"gap":3},
+      __dil.jsx("pressable",{"inline":true,"onClick":()=>GenUI.issueNewTurn("test")},
+        __dil.jsx("text",{"inline":true,"underline":"dotted"},"继续追问")
+      )
+    )
+  );
+}));`
+              }
+            }
+          }
+        }
+      }
+    });
+
+    expect(parsed.messages).toHaveLength(1);
+    const interactive = parsed.messages[0].interactive!;
+    expect(interactive.clientDefinedWidgets?.["cdw-inv-1"]?.language).toBe("json");
+    expect(interactive.clientDefinedWidgets?.["cdw-inv-1"]?.content).toContain("architecture_decision");
+
+    // 3. Verify DilRenderer renders all adapted components cleanly
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(<DilRenderer interactive={interactive} />);
+    });
+
+    // Dark-themed colored box sets data-theme="dark" and applies custom divider color
+    const darkBox = container.querySelector('.dil-box[data-theme="dark"]') as HTMLElement;
+    expect(darkBox).not.toBeNull();
+    expect(darkBox.textContent).toContain("Skills");
+    const coloredDivider = darkBox.querySelector("hr.dil-divider") as HTMLElement;
+    expect(coloredDivider).not.toBeNull();
+    expect(coloredDivider.style.borderTopColor).toBeTruthy();
+
+    // Numeric height on box is preserved as px
+    const barBoxes = Array.from(container.querySelectorAll(".dil-box")) as HTMLElement[];
+    expect(barBoxes.some((el) => el.style.height === "8px")).toBe(true);
+
+    // arrow-down-up renders ↓↑ (not •) and github icon renders SVG at 28px
+    expect(container.textContent).toContain("↓↑");
+    const ghSvg = container.querySelector(".dil-icon-svg svg");
+    expect(ghSvg?.getAttribute("width")).toBe("28px");
+
+    // Link prefers children label ("colbymchenry/codegraph") over state.title ("github.com")
+    const inlineLink = container.querySelector("a.dil-inline-link") as HTMLAnchorElement;
+    expect(inlineLink).not.toBeNull();
+    expect(inlineLink.href).toBe("https://github.com/colbymchenry/codegraph");
+    expect(inlineLink.textContent).toContain("colbymchenry/codegraph");
+    expect(inlineLink.textContent).not.toContain("github.com");
+
+    // Cite renders "GitHub +1" pill and MemoryCite with empty state renders nothing
+    const citePill = container.querySelector("a.dil-cite-pill") as HTMLAnchorElement;
+    expect(citePill).not.toBeNull();
+    expect(citePill.textContent).toBe("GitHub +1");
+    expect(citePill.href).toBe("https://github.com/nxpatterns/gitnexus");
+    expect(container.textContent).not.toContain("MemoryCite");
+
+    // Client-defined code block widget renders JSON header, syntax highlight tokens & code content
+    const codeWidget = container.querySelector(".dil-code-widget");
+    expect(codeWidget).not.toBeNull();
+    expect(codeWidget?.querySelector(".dil-code-widget-lang")?.textContent).toContain("JSON");
+    expect(codeWidget?.querySelector("pre code")?.textContent).toContain('"type": "architecture_decision"');
+    expect(codeWidget?.querySelector(".dil-tok-key")?.textContent).toBe('"type"');
+    expect(codeWidget?.querySelector(".dil-tok-string")?.textContent).toBe('"architecture_decision"');
+
+    // Inline pressable + dotted underline text renders inline without throwing on click
+    const pressable = container.querySelector("span.dil-pressable.is-inline") as HTMLElement;
+    expect(pressable).not.toBeNull();
+    await act(async () => {
+      pressable.click();
+    });
+
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+
+    // 4. Verify MDX & Markdown exports preserve repo link text, citation, and fenced JSON code block
+    const doc = createConversationDocument("https://chatgpt.com/share/demo", "了解代码图谱记忆", {
+      source: "api-json",
+      messages: parsed.messages
+    });
+
+    const mdPkg = exportDocumentSelected(doc, ["msg-dil-1"], "markdown-package");
+    expect(mdPkg.ok).toBe(true);
+    if (mdPkg.ok) {
+      const files = unzipSync(Uint8Array.from(atob(mdPkg.content), (ch) => ch.charCodeAt(0)));
+      const md = strFromU8(files["conversation.md"]);
+      expect(md).toContain("[colbymchenry/codegraph](https://github.com/colbymchenry/codegraph)");
+      expect(md).not.toContain("[github.com](");
+      expect(md).toContain("[GitHub +1](https://github.com/nxpatterns/gitnexus)");
+      expect(md).toContain("```json\n{\n  \"type\": \"architecture_decision\"\n}\n```");
+    }
+
+    const mdxPkg = exportDocumentSelected(doc, ["msg-dil-1"], "mdx-package");
+    expect(mdxPkg.ok).toBe(true);
+    if (mdxPkg.ok) {
+      const files = unzipSync(Uint8Array.from(atob(mdxPkg.content), (ch) => ch.charCodeAt(0)));
+      const mdx = strFromU8(files["conversation.mdx"]);
+      expect(mdx).toContain("[colbymchenry/codegraph](https://github.com/colbymchenry/codegraph)");
+      expect(mdx).toContain("```json\n{\n  \"type\": \"architecture_decision\"\n}\n```");
+    }
   });
 });

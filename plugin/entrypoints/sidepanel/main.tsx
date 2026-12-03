@@ -13,7 +13,15 @@ import type {
   MessagesErrorResponse,
   MessagesResponse
 } from "../../src/core/contracts";
-import { orderedSelectedIds, reconcileSnapshot, selectAssistantOnly } from "../../src/core/panel";
+import {
+  conversationSelectionKey,
+  orderedSelectedIds,
+  reconcileSnapshot,
+  restoreConversationState,
+  saveConversationState,
+  selectAssistantOnly,
+  type ConversationTabState
+} from "../../src/core/panel";
 import { identifyPage } from "../../src/core/page";
 import "../../src/styles.css";
 
@@ -183,6 +191,38 @@ function summaryMessages(response: MessagesResponse): Message[] {
   }));
 }
 
+const SELECTION_STORAGE_KEY = "chatgpt-export-panel-selections-v1";
+
+function loadPersistedStates(): Map<string, ConversationTabState> {
+  const map = new Map<string, ConversationTabState>();
+  try {
+    const raw = typeof sessionStorage !== "undefined" ? sessionStorage.getItem(SELECTION_STORAGE_KEY) : null;
+    if (!raw) return map;
+    const parsed = JSON.parse(raw) as Array<[string, ConversationTabState]>;
+    if (!Array.isArray(parsed)) return map;
+    for (const entry of parsed) {
+      if (!Array.isArray(entry) || typeof entry[0] !== "string" || !entry[1] || typeof entry[1] !== "object") continue;
+      const ids = Array.isArray(entry[1].selectedIds)
+        ? entry[1].selectedIds.filter((id): id is string => typeof id === "string")
+        : [];
+      const tab = entry[1].activeTab === "preview" ? "preview" : "messages";
+      map.set(entry[0], { selectedIds: ids, activeTab: tab });
+    }
+  } catch {
+    // Ignore storage access or parse errors in restricted environments.
+  }
+  return map;
+}
+
+function persistStates(store: Map<string, ConversationTabState>): void {
+  try {
+    if (typeof sessionStorage === "undefined") return;
+    sessionStorage.setItem(SELECTION_STORAGE_KEY, JSON.stringify(Array.from(store.entries())));
+  } catch {
+    // Ignore storage quota or access errors.
+  }
+}
+
 function App() {
   const [response, setResponse] = useState<MessagesResponse | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
@@ -198,10 +238,38 @@ function App() {
 
   const activeTabIdRef = useRef<number | undefined>(undefined);
   const lastUrlRef = useRef<string>("");
+  const loadSeqRef = useRef(0);
+  const savedStatesRef = useRef<Map<string, ConversationTabState>>(loadPersistedStates());
+  const activeTabStateRef = useRef<"messages" | "preview">("messages");
+  const selectedRef = useRef<string[]>([]);
   const sandboxRef = useRef<HTMLIFrameElement | null>(null);
   const sandboxReadyRef = useRef(false);
   const clearProgressTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const messages = useMemo<Message[]>(() => response ? summaryMessages(response) : [], [response]);
+
+  const commitCurrentConversationState = useCallback((nextSelected: string[], nextTab: "messages" | "preview") => {
+    selectedRef.current = nextSelected;
+    activeTabStateRef.current = nextTab;
+    if (!lastUrlRef.current) return;
+    saveConversationState(savedStatesRef.current, lastUrlRef.current, {
+      selectedIds: nextSelected,
+      activeTab: nextTab
+    });
+    persistStates(savedStatesRef.current);
+  }, []);
+
+  const updateSelected = useCallback((next: string[] | ((current: string[]) => string[])) => {
+    setSelected((current) => {
+      const resolved = typeof next === "function" ? next(current) : next;
+      commitCurrentConversationState(resolved, activeTabStateRef.current);
+      return resolved;
+    });
+  }, [commitCurrentConversationState]);
+
+  const updateActiveTab = useCallback((nextTab: "messages" | "preview") => {
+    setActiveTab(nextTab);
+    commitCurrentConversationState(selectedRef.current, nextTab);
+  }, [commitCurrentConversationState]);
 
   const sandboxUrl = useMemo(() => {
     if (typeof chrome !== "undefined" && chrome.runtime?.getURL) {
@@ -299,6 +367,7 @@ function App() {
       if (value.errorCode === "UNSUPPORTED_PAGE" || value.errorCode === "NO_MESSAGES") {
         setResponse(null);
         setSelected([]);
+        selectedRef.current = [];
         setPreviewDoc(null);
         lastUrlRef.current = "";
       }
@@ -310,31 +379,50 @@ function App() {
       return;
     }
     const next = value as MessagesResponse;
-    const switchedConversation = Boolean(lastUrlRef.current && lastUrlRef.current !== next.url);
+    const prevKey = conversationSelectionKey(lastUrlRef.current);
+    const nextKey = conversationSelectionKey(next.url);
+    const switchedConversation = prevKey !== nextKey;
     lastUrlRef.current = next.url;
 
+    const nextMessages = summaryMessages(next);
     setResponse(next);
     setPageBlocked(false);
 
     if (switchedConversation) {
-      setSelected([]);
+      const restored = restoreConversationState(savedStatesRef.current, next.url, nextMessages);
+      selectedRef.current = restored.selectedIds;
+      activeTabStateRef.current = restored.activeTab;
+      setSelected(restored.selectedIds);
+      setActiveTab(restored.activeTab);
       setPreviewDoc(null);
-      setNotice("");
-      setActiveTab("messages");
+      setNotice(restored.notice === "PARTIAL_SELECTION_INVALIDATED" ? "PARTIAL_SELECTION_INVALIDATED" : "");
+      saveConversationState(savedStatesRef.current, next.url, {
+        selectedIds: restored.selectedIds,
+        activeTab: restored.activeTab
+      });
+      persistStates(savedStatesRef.current);
       return;
     }
 
     setSelected((currentSelected) => {
-      const reconciled = reconcileSnapshot({ messages: summaryMessages(next), selectedIds: currentSelected }, summaryMessages(next));
+      const reconciled = reconcileSnapshot({ messages: nextMessages, selectedIds: currentSelected }, nextMessages);
+      selectedRef.current = reconciled.selectedIds;
       setNotice(reconciled.notice === "PARTIAL_SELECTION_INVALIDATED" ? "PARTIAL_SELECTION_INVALIDATED" : "");
+      saveConversationState(savedStatesRef.current, next.url, {
+        selectedIds: reconciled.selectedIds,
+        activeTab: activeTabStateRef.current
+      });
+      persistStates(savedStatesRef.current);
       return reconciled.selectedIds;
     });
   }, []);
 
   const loadMessages = useCallback((type: "GET_MESSAGES" | "REFRESH_MESSAGES") => {
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     setNotice("");
     void activeTabMessage({ type }).then(({ tabId, value }) => {
+      if (seq !== loadSeqRef.current) return;
       activeTabIdRef.current = tabId;
       applyResponse(value);
     });
@@ -558,15 +646,15 @@ function App() {
         </div>
 
         {/* Segmented tabs for narrow side panel (hidden on wide split view) */}
-        <div className="mt-2.5 grid w-full grid-cols-2 gap-1 rounded-full bg-muted p-0.5 lg:hidden" role="tablist">
+        <div className="mt-2.5 grid w-full grid-cols-2 gap-1 rounded-full bg-muted p-1 lg:hidden" role="tablist">
           <button
             type="button"
             role="tab"
             aria-selected={activeTab === "messages"}
-            onClick={() => setActiveTab("messages")}
-            className={`cursor-pointer truncate rounded-full px-2.5 py-1.5 text-xs font-medium transition-colors ${
+            onClick={() => updateActiveTab("messages")}
+            className={`cursor-pointer truncate rounded-full px-2.5 py-1.5 text-xs font-medium transition-all ${
               activeTab === "messages"
-                ? "bg-secondary text-foreground shadow-sm"
+                ? "bg-tab-active text-foreground shadow-xs ring-1 ring-border"
                 : "text-muted-foreground hover:text-foreground"
             }`}
           >
@@ -576,10 +664,10 @@ function App() {
             type="button"
             role="tab"
             aria-selected={activeTab === "preview"}
-            onClick={() => setActiveTab("preview")}
-            className={`cursor-pointer truncate rounded-full px-2.5 py-1.5 text-xs font-medium transition-colors ${
+            onClick={() => updateActiveTab("preview")}
+            className={`cursor-pointer truncate rounded-full px-2.5 py-1.5 text-xs font-medium transition-all ${
               activeTab === "preview"
-                ? "bg-secondary text-foreground shadow-sm"
+                ? "bg-tab-active text-foreground shadow-xs ring-1 ring-border"
                 : "text-muted-foreground hover:text-foreground"
             }`}
           >
@@ -605,13 +693,13 @@ function App() {
           aria-label="消息选择"
           className={`${activeTab === "messages" ? "flex" : "hidden"} min-h-0 w-full flex-1 flex-col lg:flex lg:max-w-sm lg:border-r lg:border-border`}
         >
-          <div className="flex w-full shrink-0 items-center justify-between gap-2 border-b border-border bg-card/60 px-3 py-1.5">
+          <div className="flex w-full shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-3 py-1.5">
             <div className="flex items-center gap-1">
               <Button
                 variant="ghost"
                 size="sm"
                 disabled={!totalCount}
-                onClick={() => setSelected(response?.messageIds || [])}
+                onClick={() => updateSelected(response?.messageIds || [])}
               >
                 全选
               </Button>
@@ -619,7 +707,7 @@ function App() {
                 variant="ghost"
                 size="sm"
                 disabled={!messages.some((message) => message.role === "assistant")}
-                onClick={() => setSelected(selectAssistantOnly({ messages, selectedIds: selected }).selectedIds)}
+                onClick={() => updateSelected(selectAssistantOnly({ messages, selectedIds: selected }).selectedIds)}
                 title="仅选中全部 ChatGPT 助手回复"
               >
                 仅选回复
@@ -628,7 +716,7 @@ function App() {
                 variant="ghost"
                 size="sm"
                 disabled={!selected.length}
-                onClick={() => setSelected([])}
+                onClick={() => updateSelected([])}
               >
                 清空
               </Button>
@@ -638,24 +726,24 @@ function App() {
             </span>
           </div>
 
-          <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto overflow-x-hidden p-2.5">
+          <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overflow-x-hidden p-3">
             {response?.summaries.map((summary, index) => {
               const checked = selected.includes(summary.id);
               const isAssistant = summary.role === "assistant";
               return (
                 <label
                   key={summary.id}
-                  className={`flex cursor-pointer items-start gap-2.5 rounded-2xl border p-2.5 transition-colors ${
+                  className={`flex cursor-pointer items-start gap-2.5 rounded-2xl border p-3 transition-all ${
                     checked
-                      ? "border-ring/45 bg-secondary"
-                      : "border-border bg-muted/40 hover:border-input hover:bg-secondary/60"
+                      ? "border-primary/55 bg-selected shadow-xs ring-1 ring-primary/12"
+                      : "border-border bg-card shadow-[0_1px_2px_rgba(0,0,0,0.03)] hover:border-input hover:bg-card"
                   }`}
                 >
                   <Checkbox
                     className="mt-0.5"
                     checked={checked}
                     onChange={() =>
-                      setSelected((current) =>
+                      updateSelected((current) =>
                         current.includes(summary.id)
                           ? current.filter((item) => item !== summary.id)
                           : [...current, summary.id]
@@ -668,15 +756,15 @@ function App() {
                       <span
                         className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
                           isAssistant
-                            ? "bg-primary/10 text-foreground"
-                            : "bg-secondary text-muted-foreground"
+                            ? "bg-primary text-primary-foreground"
+                            : "bg-muted text-muted-foreground"
                         }`}
                       >
                         {roleDisplay(summary.role)}
                       </span>
                     </span>
                     {summary.excerpt && (
-                      <span className="mt-1 block line-clamp-2 text-xs leading-5 text-muted-foreground">
+                      <span className="mt-1.5 line-clamp-2 text-xs leading-5 text-muted-foreground">
                         {summary.excerpt}
                       </span>
                     )}
@@ -704,7 +792,7 @@ function App() {
           aria-label="预览"
           className={`${activeTab === "preview" ? "flex" : "hidden"} min-h-0 w-full flex-1 flex-col bg-background lg:flex`}
         >
-          <div className="flex w-full shrink-0 items-center justify-between gap-2 border-b border-border bg-card/60 px-3 py-1.5">
+          <div className="flex w-full shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-3 py-1.5">
             <span className="truncate text-xs font-medium text-foreground">预览</span>
             <span className="shrink-0 text-[11px] text-muted-foreground">
               {previewLoading ? "加载中…" : selected.length > 0 ? `已选 ${selected.length} 条` : "未选择消息"}
@@ -744,7 +832,7 @@ function App() {
         )}
         <div className="flex min-w-0 items-center gap-2">
           <Select
-            className="min-w-0 flex-1 rounded-full px-3"
+            className="min-w-0 flex-1 rounded-full pl-3.5 pr-9"
             value={format}
             disabled={isExporting}
             onChange={(event) => setFormat(event.target.value as ExportFormat)}

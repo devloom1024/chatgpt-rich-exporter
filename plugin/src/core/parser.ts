@@ -1,4 +1,4 @@
-import type { Block, InteractiveData, Message, MessageRole, ParseResult } from "./contracts";
+import type { Block, ClientDefinedWidgetData, InteractiveData, Message, MessageRole, ParseResult } from "./contracts";
 import { identifyPage } from "./page";
 
 export type ParseInput = {
@@ -254,17 +254,83 @@ function extractInteractiveData(record: Record<string, unknown>): InteractiveDat
   const appData = dil.appData && typeof dil.appData === "object" && !Array.isArray(dil.appData)
     ? dil.appData as Record<string, unknown>
     : undefined;
+  const clientDefinedWidgets = extractClientDefinedWidgets(dil, metadata);
 
-  if (!fallbackMarkdown && !code && !appData && !requiredComponents?.length) return undefined;
+  if (!fallbackMarkdown && !code && !appData && !requiredComponents?.length && !clientDefinedWidgets) return undefined;
   return {
     kind: "dil",
     ...(code ? { code } : {}),
     ...(constants ? { constants } : {}),
     ...(requiredComponents?.length ? { requiredComponents } : {}),
     ...(appData ? { appData } : {}),
+    ...(clientDefinedWidgets ? { clientDefinedWidgets } : {}),
     ...(rawSource ? { rawSource } : {}),
     ...(fallbackMarkdown ? { fallbackMarkdown } : {})
   };
+}
+
+function parseFencedCodeBlock(raw: string): { language?: string; content: string } | undefined {
+  const match = /^`{3,}([^\n`]*)\n([\s\S]*?)\n?`{3,}\s*$/.exec(raw.trim());
+  if (!match) return undefined;
+  const language = match[1].trim() || undefined;
+  return { ...(language ? { language } : {}), content: match[2] };
+}
+
+function extractClientDefinedWidgets(
+  dil: Record<string, unknown>,
+  metadata?: Record<string, unknown>
+): Record<string, ClientDefinedWidgetData> | undefined {
+  const rawWidgets = dil.clientDefinedWidgets && typeof dil.clientDefinedWidgets === "object" && !Array.isArray(dil.clientDefinedWidgets)
+    ? dil.clientDefinedWidgets as Record<string, unknown>
+    : undefined;
+  if (!rawWidgets) return undefined;
+
+  const contentRefs = Array.isArray(metadata?.content_references) ? metadata.content_references : [];
+  const resolved: Record<string, ClientDefinedWidgetData> = {};
+
+  for (const [invocationId, rawEntry] of Object.entries(rawWidgets)) {
+    if (!rawEntry || typeof rawEntry !== "object" || Array.isArray(rawEntry)) continue;
+    const entry = rawEntry as Record<string, unknown>;
+    const refIndex = typeof entry.refIndex === "number" ? entry.refIndex : undefined;
+    const refObj = refIndex != null && contentRefs[refIndex] && typeof contentRefs[refIndex] === "object"
+      ? contentRefs[refIndex] as Record<string, unknown>
+      : undefined;
+    const dataObj = (entry.data && typeof entry.data === "object" && !Array.isArray(entry.data)
+      ? entry.data as Record<string, unknown>
+      : refObj?.data && typeof refObj.data === "object" && !Array.isArray(refObj.data)
+        ? refObj.data as Record<string, unknown>
+        : undefined);
+
+    const category = stringValue(refObj?.category || entry.category) || undefined;
+    const widgetType = stringValue(dataObj?.widget_type || entry.widget_type || category) || undefined;
+    const matchedText = stringValue(refObj?.matched_text || entry.matched_text) || undefined;
+    let language = stringValue(dataObj?.language || entry.language) || undefined;
+    let content = typeof dataObj?.content === "string"
+      ? dataObj.content
+      : typeof entry.content === "string"
+        ? entry.content
+        : undefined;
+
+    if (content == null && matchedText) {
+      const fenced = parseFencedCodeBlock(matchedText);
+      if (fenced) {
+        content = fenced.content;
+        if (!language && fenced.language) language = fenced.language;
+      }
+    }
+
+    if (content != null || matchedText || widgetType || category) {
+      resolved[invocationId] = {
+        ...(category ? { category } : {}),
+        ...(widgetType ? { widgetType } : {}),
+        ...(language ? { language } : {}),
+        ...(content != null ? { content } : {}),
+        ...(matchedText ? { matchedText } : {})
+      };
+    }
+  }
+
+  return Object.keys(resolved).length ? resolved : undefined;
 }
 
 function findMessageArrays(value: unknown): unknown[][] {

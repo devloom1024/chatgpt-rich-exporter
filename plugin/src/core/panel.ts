@@ -1,5 +1,62 @@
 import type { ErrorCode, Message, MessagesResponse, PanelSnapshot, ParseSource } from "./contracts";
 
+export type ConversationTabState = {
+  selectedIds: string[];
+  activeTab: "messages" | "preview";
+};
+
+export function conversationSelectionKey(url: string): string {
+  const trimmed = url.trim();
+  if (!trimmed) return "";
+  try {
+    const parsed = new URL(trimmed);
+    const pathname = parsed.pathname.replace(/\/+$/, "") || "/";
+    return `${parsed.origin}${pathname}`;
+  } catch {
+    return trimmed.split(/[?#]/)[0] || trimmed;
+  }
+}
+
+export function saveConversationState(
+  store: Map<string, ConversationTabState>,
+  url: string,
+  state: ConversationTabState,
+  maxEntries = 50
+): void {
+  const key = conversationSelectionKey(url);
+  if (!key) return;
+  if (store.has(key)) store.delete(key);
+  store.set(key, {
+    selectedIds: [...state.selectedIds],
+    activeTab: state.activeTab
+  });
+  while (store.size > maxEntries) {
+    const oldest = store.keys().next().value;
+    if (oldest !== undefined) store.delete(oldest);
+    else break;
+  }
+}
+
+export function restoreConversationState(
+  store: Map<string, ConversationTabState>,
+  url: string,
+  messages: Message[]
+): { selectedIds: string[]; activeTab: "messages" | "preview"; notice?: "PARTIAL_SELECTION_INVALIDATED" } {
+  const key = conversationSelectionKey(url);
+  const saved = key ? store.get(key) : undefined;
+  if (!saved) {
+    return { selectedIds: [], activeTab: "messages" };
+  }
+  const reconciled = reconcileSnapshot({ messages, selectedIds: saved.selectedIds }, messages);
+  return {
+    selectedIds: reconciled.selectedIds,
+    activeTab: reconciled.selectedIds.length > 0 ? saved.activeTab : "messages",
+    ...(reconciled.notice === "PARTIAL_SELECTION_INVALIDATED"
+      ? { notice: "PARTIAL_SELECTION_INVALIDATED" as const }
+      : {})
+  };
+}
+
 export function createPanelSnapshot(messages: Message[]): PanelSnapshot {
   return { messages, selectedIds: [] };
 }
