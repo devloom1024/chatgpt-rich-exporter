@@ -2,9 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Button, Checkbox, Select } from "../../src/components/ui";
 import { localizeDocumentImages, type AssetProgress } from "../../src/core/assets";
-import { createHtmlBundle, createMarkdownBundle, createMdxBundle } from "../../src/core/bundle";
+import { createHtmlBundle, createMarkdownBundle, createMdxBundle, renderSingleMarkdownWithSplits } from "../../src/core/bundle";
 import { exportDocumentSelected, packBundleToZipBytes } from "../../src/core/export";
-import type { MdxSplitResult } from "../../src/core/mdx-splitter";
+import type { MdxSplitResult, SplitTarget } from "../../src/core/mdx-splitter";
 import type {
   ConversationDocument,
   ExportFormat,
@@ -219,7 +219,11 @@ function App() {
     return "./sandbox.html";
   }, []);
 
-  const splitMdxInSandbox = useCallback((doc: ConversationDocument): Promise<Record<string, MdxSplitResult | null> | undefined> => {
+  const splitMdxInSandbox = useCallback((
+    doc: ConversationDocument,
+    target: SplitTarget = "mdx",
+    extractSvgFiles = true
+  ): Promise<Record<string, MdxSplitResult | null> | undefined> => {
     const hasDil = doc.messages.some((m) => m.interactive?.kind === "dil" && Boolean(m.interactive.code));
     if (!hasDil) return Promise.resolve(undefined);
 
@@ -245,7 +249,7 @@ function App() {
       const sendRequest = () => {
         const win = sandboxRef.current?.contentWindow;
         if (!win) return false;
-        win.postMessage({ type: "SPLIT_MDX", requestId, document: doc }, "*");
+        win.postMessage({ type: "SPLIT_MDX", requestId, document: doc, target, extractSvgFiles }, "*");
         return true;
       };
 
@@ -448,14 +452,22 @@ function App() {
 
       if (format === "markdown") {
         setExportProgress({ stage: "packing", completed: 1, total: 1, failed: 0, label: "正在生成 Markdown…" });
-        const rendered = exportDocumentSelected(rawDoc, orderedIds, "markdown");
-        if (!rendered.ok) {
-          setNotice(rendered.errorCode);
-          setExportProgress(null);
-          return;
+        const hasDil = rawDoc.messages.some((m) => orderedIds.includes(m.id) && m.interactive?.kind === "dil" && Boolean(m.interactive.code));
+        let mdContent = "";
+        if (hasDil) {
+          const preSplit = await splitMdxInSandbox(rawDoc, "markdown", false);
+          mdContent = renderSingleMarkdownWithSplits(rawDoc, orderedIds, preSplit);
+        } else {
+          const rendered = exportDocumentSelected(rawDoc, orderedIds, "markdown");
+          if (!rendered.ok) {
+            setNotice(rendered.errorCode);
+            setExportProgress(null);
+            return;
+          }
+          mdContent = rendered.content;
         }
         await triggerBlobDownload(
-          new Blob([rendered.content], { type: rendered.mime }),
+          new Blob([mdContent], { type: "text/markdown;charset=utf-8" }),
           sanitizeFilename(rawDoc.title || response?.title, "md")
         );
         setExportProgress({ stage: "done", completed: 1, total: 1, failed: 0, label: "导出完成" });
@@ -481,14 +493,16 @@ function App() {
       await new Promise((resolve) => setTimeout(resolve, 20));
 
       const preSplit = format === "mdx-package"
-        ? await splitMdxInSandbox(localizedDoc)
-        : undefined;
+        ? await splitMdxInSandbox(localizedDoc, "mdx", true)
+        : format === "markdown-package"
+          ? await splitMdxInSandbox(localizedDoc, "markdown", true)
+          : undefined;
 
       const bundle = format === "html-package"
         ? createHtmlBundle(localizedDoc, orderedIds)
         : format === "mdx-package"
           ? createMdxBundle(localizedDoc, orderedIds, preSplit)
-          : createMarkdownBundle(localizedDoc, orderedIds);
+          : createMarkdownBundle(localizedDoc, orderedIds, preSplit);
 
       const zipBytes = packBundleToZipBytes(bundle);
       const blob = new Blob([zipBytes as unknown as BlobPart], { type: "application/zip" });

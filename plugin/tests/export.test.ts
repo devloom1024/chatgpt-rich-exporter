@@ -137,7 +137,12 @@ describe("Markdown 和 HTML 导出", () => {
       const mdx = strFromU8(files["conversation.mdx"]);
       expect(mdx).toContain("你好");
       expect(mdx).not.toContain("<Message");
-      expect(files["runtime/components.tsx"]).toBeDefined();
+      expect(files["runtime/components.js"]).toBeDefined();
+      expect(files["runtime/components.tsx"]).toBeUndefined();
+      expect(files["jsconfig.json"]).toBeDefined();
+      const runtimeCode = strFromU8(files["runtime/components.js"]);
+      expect(runtimeCode).toContain("InteractiveWidget");
+      expect(runtimeCode).not.toContain("import type");
       expect(strFromU8(files["conversation-data.json"])).toContain("\"messageCount\": 1");
     }
   });

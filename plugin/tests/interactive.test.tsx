@@ -193,19 +193,40 @@ DIL.render(__dil.jsx(()=>{
       // Native Markdown for user text, heading, paragraph, table, and static SVG diagram!
       expect(mdx).toContain("继续下一讲");
       expect(mdx).not.toContain("<TextBlock");
+      expect(mdx).toContain('from "./runtime/components.js"');
+      expect(mdx).toContain('import widget1 from "./assets/widgets/a1-widget-1.js"');
       expect(mdx).toContain("# 第 03 讲");
       expect(mdx).toContain("这是正文段落。");
       expect(mdx).toContain("| 材料 | 性质 |");
       expect(mdx).toContain("| 铜 | 导体 |");
-      expect(mdx).toContain("![铜导线示意图](assets/svg/a1-diagram-1.svg)");
+      expect(mdx).toContain("![铜导线示意图](./assets/svg/a1-diagram-1.svg)");
       expect(strFromU8(files["assets/svg/a1-diagram-1.svg"])).toContain("stroke-width=\"2\"");
-      // Only the truly interactive card becomes an <InteractiveWidget />!
+      // Only the truly interactive card becomes an <InteractiveWidget /> with static JS import!
       expect(mdx).toContain("<InteractiveWidget");
-      expect(mdx).toContain("assets/widgets/a1-widget-1.json");
+      expect(mdx).toContain("data={widget1}");
       expect(mdx).not.toContain("<InteractiveDil");
-      const widgetJson = JSON.parse(strFromU8(files["assets/widgets/a1-widget-1.json"]));
+      expect(files["runtime/components.js"]).toBeDefined();
+      const widgetJs = strFromU8(files["assets/widgets/a1-widget-1.js"]);
+      expect(widgetJs.startsWith("export default ")).toBe(true);
+      const widgetJson = JSON.parse(widgetJs.replace(/^export default /, "").replace(/;\s*$/, ""));
       expect(widgetJson.code).toContain("DIL.render");
       expect(widgetJson.code).not.toContain("这是正文段落");
+    }
+
+    // Obsidian-native Markdown 资源包 must emit zero JSX / imports and preserve all content + SVG!
+    const mdPkg = exportDocumentSelected(doc, ["u1", "a1"], "markdown-package");
+    expect(mdPkg.ok).toBe(true);
+    if (mdPkg.ok) {
+      const files = unzipSync(Uint8Array.from(atob(mdPkg.content), (ch) => ch.charCodeAt(0)));
+      const md = strFromU8(files["conversation.md"]);
+      expect(md).toContain("> **你：** 继续下一讲");
+      expect(md).toContain("# 第 03 讲");
+      expect(md).toContain("| 材料 | 性质 |");
+      expect(md).toContain("![铜导线示意图](./assets/svg/a1-diagram-1.svg)");
+      expect(md).toContain("> [!note] 互动实验");
+      expect(md).not.toContain("<InteractiveWidget");
+      expect(md).not.toContain("import ");
+      expect(files["assets/svg/a1-diagram-1.svg"]).toBeDefined();
     }
   });
 
@@ -353,10 +374,11 @@ DIL.render(__dil.jsx(() => __dil.jsx(__dil.Fragment, null,
     const mdxZip = unzipSync(packBundleToZipBytes(createMdxBundle(localized, ["m1"])));
     expect(Object.keys(mdxZip)).toEqual(expect.arrayContaining([
       "conversation.mdx",
-      "assets/widgets/m1.json",
+      "runtime/components.js",
+      "assets/widgets/m1.js",
       expect.stringMatching(/^assets\/images\/img-.*\.png$/),
       expect.stringMatching(/^assets\/images\/img-.*\.jpg$/)
     ]));
-    expect(strFromU8(mdxZip["assets/widgets/m1.json"])).toContain("assets/images/img-");
+    expect(strFromU8(mdxZip["assets/widgets/m1.js"])).toContain("assets/images/img-");
   });
 });

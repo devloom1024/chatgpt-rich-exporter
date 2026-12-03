@@ -1,28 +1,40 @@
 import type { ConversationDocument, ExportAsset, ExportBundle, Message } from "./contracts";
 import { DIL_RUNTIME_CSS } from "./dil-runtime";
 import { INTERACTIVE_HTML_RUNTIME_JS } from "./generated-html-runtime";
-import { splitDilToIdiomaticMdx, type MdxSplitResult } from "./mdx-splitter";
+import { MDX_RUNTIME_COMPONENTS_JS } from "./generated-mdx-runtime";
+import { splitDilToIdiomaticMdx, splitDilToMarkdown, type MdxSplitResult } from "./mdx-splitter";
 import { renderMarkdown, replaceMarkdownSvgAssets } from "./render";
 import { selectMessages } from "./document";
 import { EXPORT_PAGE_CSS } from "../runtime/ConversationPreview";
 
 export function createMarkdownBundle(
   document: ConversationDocument,
-  selectedIds: string[]
+  selectedIds: string[],
+  preSplitResults?: Record<string, MdxSplitResult | null>
 ): ExportBundle {
   const selected = selectMessages(document, selectedIds);
   const assets = collectAssets(selected);
+  const extraFiles: ExportBundle["files"] = [];
+  const extraAssets: ExportAsset[] = [];
+
+  const hasDil = selected.messages.some((m) => m.interactive?.kind === "dil" && Boolean(m.interactive.code));
+  const markdownContent = hasDil
+    ? renderObsidianMarkdown(selected.messages, assets.paths, extraFiles, extraAssets, preSplitResults)
+    : renderMarkdown(selected.messages, assets.paths);
+
+  const allAssets = [...assets.items, ...extraAssets];
   const files: ExportBundle["files"] = [
     {
       path: "conversation.md",
       mime: "text/markdown;charset=utf-8",
-      content: renderMarkdown(selected.messages, assets.paths)
+      content: markdownContent
     },
     {
       path: "manifest.json",
       mime: "application/json;charset=utf-8",
-      content: JSON.stringify(manifestFor(selected, assets.items), null, 2)
-    }
+      content: JSON.stringify(manifestFor(selected, allAssets), null, 2)
+    },
+    ...extraFiles
   ];
 
   for (const asset of assets.items) {
@@ -35,6 +47,60 @@ export function createMarkdownBundle(
   }
 
   return { entry: "conversation.md", files };
+}
+
+export function renderSingleMarkdownWithSplits(
+  document: ConversationDocument,
+  selectedIds: string[],
+  preSplitResults?: Record<string, MdxSplitResult | null>
+): string {
+  const selected = selectMessages(document, selectedIds);
+  const assets = collectAssets(selected);
+  const hasDil = selected.messages.some((m) => m.interactive?.kind === "dil" && Boolean(m.interactive.code));
+  if (!hasDil) return renderMarkdown(selected.messages, assets.paths);
+  return renderObsidianMarkdown(selected.messages, assets.paths, [], [], preSplitResults, false);
+}
+
+function renderObsidianMarkdown(
+  messages: Message[],
+  assetPaths: Map<string, string>,
+  extraFiles: ExportBundle["files"],
+  extraAssets: ExportAsset[],
+  preSplitResults?: Record<string, MdxSplitResult | null>,
+  extractSvgFiles = true
+): string {
+  const isMultiTurn = messages.length > 1;
+  const sections = messages.map((message) => {
+    if (message.interactive?.kind === "dil" && message.interactive.code) {
+      const split = preSplitResults && message.id in preSplitResults
+        ? preSplitResults[message.id]
+        : splitDilToMarkdown(message.id, message.interactive, { extractSvgFiles });
+      if (split && split.markdown.trim()) {
+        if (extractSvgFiles) {
+          for (const svg of split.svgAssets) {
+            extraFiles.push({ path: svg.path, mime: "image/svg+xml", content: svg.markup });
+            extraAssets.push({
+              id: svg.path.replace(/^assets\/svg\//, "").replace(/\.svg$/, ""),
+              kind: "svg",
+              mime: "image/svg+xml",
+              localPath: svg.path,
+              status: "embedded"
+            });
+          }
+        }
+        return split.markdown;
+      }
+    }
+
+    const rendered = renderMarkdown([message], assetPaths).replace(/^## (?:user|assistant|system|未知角色)\n\n/, "");
+    if (!rendered.trim()) return "";
+    if (isMultiTurn && message.role === "user") {
+      return rendered.split("\n").map((line, index) => (index === 0 ? `> **你：** ${line}` : `> ${line}`)).join("\n");
+    }
+    return rendered;
+  }).filter(Boolean);
+
+  return `${sections.join("\n\n---\n\n")}\n`;
 }
 
 function stripBinaryAssets(document: ConversationDocument, assets: ExportAsset[]): ConversationDocument {
@@ -140,12 +206,32 @@ export function createMdxBundle(
     {
       path: "README.md",
       mime: "text/markdown;charset=utf-8",
-      content: "# ChatGPT 对话 MDX 资源包\n\n`conversation.mdx` 以原生 Markdown 为主，仅在需要图集、引用或交互实验处嵌入轻量组件。使用 `mdx-preview` 或支持 `remark-gfm` 的 React + MDX 环境打开即可。\n"
+      content: [
+        "# ChatGPT 对话 MDX 资源包",
+        "",
+        "`conversation.mdx` 以原生 Markdown 为主，仅在需要图集、引用或交互实验处嵌入标准 React 组件。",
+        "",
+        "## 直接预览方式",
+        "- **VS Code**：安装 `MDX Preview` 插件并打开此文件夹（确认信任工作区 / Trusted Mode），直接预览 `conversation.mdx` 即可渲染图集与交互组件，无需 `npm install`。",
+        "- **本项目 mdx-preview**：直接将导出的 `.zip` 拖入预览页面即可。",
+        "- **Obsidian**：Obsidian 原生不支持 `.mdx`，如需导入 Obsidian 笔记库，建议使用插件的「Markdown 资源包」导出格式。"
+      ].join("\n") + "\n"
     },
     {
-      path: "runtime/components.tsx",
-      mime: "text/typescript;charset=utf-8",
-      content: mdxRuntimeComponents
+      path: "runtime/components.js",
+      mime: "application/javascript;charset=utf-8",
+      content: MDX_RUNTIME_COMPONENTS_JS
+    },
+    {
+      path: "jsconfig.json",
+      mime: "application/json;charset=utf-8",
+      content: JSON.stringify({
+        compilerOptions: {
+          baseUrl: ".",
+          moduleResolution: "node",
+          jsx: "react"
+        }
+      }, null, 2)
     },
     {
       path: "package.json",
@@ -204,6 +290,10 @@ function escapeMarkdownForMdx(value: string): string {
   }).join("\n");
 }
 
+function toRelPath(path: string): string {
+  return path.startsWith("assets/") ? `./${path}` : path;
+}
+
 function renderIdiomaticMdx(
   messages: Message[],
   assets: ExportAsset[],
@@ -217,13 +307,15 @@ function renderIdiomaticMdx(
   }));
 
   const usedComponents = new Set<string>();
+  const widgetImports: Array<{ varName: string; path: string }> = [];
   const isMultiTurn = messages.length > 1;
+  let nextWidgetIndex = 1;
 
   const sections = messages.map((message) => {
     if (message.interactive?.kind === "dil" && message.interactive.code) {
       const split = preSplitResults && message.id in preSplitResults
         ? preSplitResults[message.id]
-        : splitDilToIdiomaticMdx(message.id, message.interactive);
+        : splitDilToIdiomaticMdx(message.id, message.interactive, { target: "mdx", widgetStartIndex: nextWidgetIndex });
       if (split && split.markdown.trim()) {
         for (const comp of split.usedComponents) usedComponents.add(comp);
         for (const svg of split.svgAssets) {
@@ -236,30 +328,38 @@ function renderIdiomaticMdx(
             status: "embedded"
           });
         }
+        let sectionMd = split.markdown;
         for (const widget of split.widgetAssets) {
+          const finalVar = `widget${nextWidgetIndex++}`;
+          if (widget.varName && widget.varName !== finalVar) {
+            sectionMd = sectionMd.split(`data={${widget.varName}}`).join(`data={${finalVar}}`);
+          }
           extraFiles.push({
             path: widget.path,
-            mime: "application/json;charset=utf-8",
-            content: JSON.stringify(widget.data, null, 2)
+            mime: "application/javascript;charset=utf-8",
+            content: `export default ${JSON.stringify(widget.data, null, 2)};\n`
           });
+          widgetImports.push({ varName: finalVar, path: widget.path });
         }
-        return split.markdown;
+        return sectionMd;
       }
 
       // Fallback when DIL code cannot be split into top-level blocks
       const safeId = message.id.replace(/[^a-zA-Z0-9_-]/g, "_");
-      const widgetPath = `assets/widgets/${safeId}.json`;
+      const widgetPath = `assets/widgets/${safeId}.js`;
+      const varName = `widget${nextWidgetIndex++}`;
       extraFiles.push({
         path: widgetPath,
-        mime: "application/json;charset=utf-8",
-        content: JSON.stringify(message.interactive, null, 2)
+        mime: "application/javascript;charset=utf-8",
+        content: `export default ${JSON.stringify(message.interactive, null, 2)};\n`
       });
+      widgetImports.push({ varName, path: widgetPath });
       usedComponents.add("InteractiveWidget");
       const fallback = replaceMarkdownSvgAssets(
         message.interactive.fallbackMarkdown || message.blocks.find((block) => block.type === "markdown")?.value || "",
         assetPaths
       );
-      return `<InteractiveWidget id={${JSON.stringify(message.id)}} src={${JSON.stringify(widgetPath)}} fallbackMarkdown={${JSON.stringify(fallback)}} />`;
+      return `<InteractiveWidget id={${JSON.stringify(message.id)}} data={${varName}} fallbackMarkdown={${JSON.stringify(fallback)}} />`;
     }
 
     const blocks = message.blocks.map((block) => {
@@ -286,14 +386,14 @@ function renderIdiomaticMdx(
           return `<Formula value={${JSON.stringify(block.markup)}} display=${JSON.stringify(block.display)} />`;
         case "svg": {
           const path = assetPaths.get(block.markup);
-          if (path) return `![SVG 图形](${path})`;
+          if (path) return `![SVG 图形](${toRelPath(path)})`;
           usedComponents.add("SvgBlock");
           return `<SvgBlock markup={${JSON.stringify(block.markup)}} />`;
         }
         case "image": {
           const src = assetPaths.get(block.src) || block.src;
           const alt = (block.alt || "").replace(/[\[\]\r\n]/g, " ");
-          return `![${alt}](${src})`;
+          return `![${alt}](${toRelPath(src)})`;
         }
         case "link": {
           const label = (block.label || block.href).replace(/[\[\]\r\n]/g, " ");
@@ -313,76 +413,16 @@ function renderIdiomaticMdx(
   }).filter(Boolean);
 
   const body = sections.join("\n\n---\n\n");
-  if (!usedComponents.size) return `${body}\n`;
-  const importList = Array.from(usedComponents).join(", ");
-  return `import { ${importList} } from "./runtime/components";\n\n${body}\n`;
+  const headerLines: string[] = [];
+  if (usedComponents.size) {
+    headerLines.push(`import { ${Array.from(usedComponents).join(", ")} } from "./runtime/components.js";`);
+  }
+  for (const w of widgetImports) {
+    headerLines.push(`import ${w.varName} from "./${w.path}";`);
+  }
+  if (!headerLines.length) return `${body}\n`;
+  return `${headerLines.join("\n")}\n\n${body}\n`;
 }
-
-const mdxRuntimeComponents = `import type { ReactNode } from "react";
-
-export function Message({ role, label, children }: { role?: string; label?: string; children?: ReactNode }) {
-  return <article><h2>{label || role || "消息"}</h2>{children}</article>;
-}
-
-export function TextBlock({ value }: { value: string }) {
-  return <p>{value}</p>;
-}
-
-export function MarkdownBlock({ value }: { value: string }) {
-  return <pre>{value}</pre>;
-}
-
-export function InteractiveDil({ id, src, fallbackMarkdown }: { id?: string; src?: string; fallbackMarkdown?: string }) {
-  return <section data-interactive-dil={id || src}><pre>{fallbackMarkdown || "请使用 mdx-preview 或挂载 DilRenderer 以渲染组件。"}</pre></section>;
-}
-
-export function InteractiveWidget({ id, title, src, fallbackMarkdown }: { id?: string; title?: string; src?: string; fallbackMarkdown?: string }) {
-  return <section data-interactive-widget={id || src}>{title && <h3>{title}</h3>}<pre>{fallbackMarkdown || "请使用 mdx-preview 或挂载 DilRenderer 以渲染此实验组件。"}</pre></section>;
-}
-
-export function ImageGallery({ images }: { layout?: string; images: Array<{ src: string; title?: string }> }) {
-  return <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))", gap: 8 }}>{images.map((img, i) => <img key={i} src={img.src} alt={img.title || ""} style={{ width: "100%", borderRadius: 12 }} />)}</div>;
-}
-
-export function ImageGrid({ columns = 3, items }: { columns?: number; items: Array<{ src: string; title?: string; caption?: string }> }) {
-  return <div style={{ display: "grid", gridTemplateColumns: \`repeat(\${columns}, minmax(0, 1fr))\`, gap: 12 }}>{items.map((item, i) => <figure key={i} style={{ margin: 0 }}><img src={item.src} alt={item.title || ""} style={{ width: "100%", borderRadius: 12 }} />{item.title && <figcaption><strong>{item.title}</strong>{item.caption ? \` — \${item.caption}\` : ""}</figcaption>}</figure>)}</div>;
-}
-
-export function FileCite({ name, pages }: { name: string; pages?: string }) {
-  return <span>📄 {name}{pages ? \` P.\${pages}\` : ""}</span>;
-}
-
-export function ConversationTable({ headers, rows }: { headers: string[]; rows: string[][] }) {
-  return <table><thead><tr>{headers.map((header) => <th key={header}>{header}</th>)}</tr></thead><tbody>{rows.map((row, rowIndex) => <tr key={rowIndex}>{row.map((cell, cellIndex) => <td key={cellIndex}>{cell}</td>)}</tr>)}</tbody></table>;
-}
-
-export function Formula({ value }: { value: string }) {
-  return <code>{value}</code>;
-}
-
-export function SvgBlock({ src, markup }: { src?: string; markup?: string }) {
-  return markup ? <span dangerouslySetInnerHTML={{ __html: sanitizeMarkup(markup) }} /> : <img src={src} alt="SVG 图形" />;
-}
-
-export function ImageBlock({ src, alt }: { src: string; alt?: string }) {
-  return <img src={src} alt={alt || ""} />;
-}
-
-export function LinkBlock({ href, label }: { href: string; label: string }) {
-  return <a href={href}>{label}</a>;
-}
-
-export function UnknownBlock({ component, fallback }: { component: string; fallback?: ReactNode }) {
-  return <p>（{component}）{fallback || "暂不支持的组件"}</p>;
-}
-
-function sanitizeMarkup(value: string): string {
-  return value
-    .replace(/<script[\\s\\S]*?<\\/script>/gi, "")
-    .replace(/\\son[a-z]+\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s>]+)/gi, "")
-    .replace(/\\s(?:href|xlink:href)\\s*=\\s*["']\\s*javascript:[^"']*["']/gi, "");
-}
-`;
 
 function collectAssets(document: ConversationDocument): {
   items: ExportAsset[];

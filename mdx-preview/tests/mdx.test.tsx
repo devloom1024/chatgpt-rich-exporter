@@ -12,9 +12,10 @@ describe("MDX 预览运行时", () => {
     expect(component).toBeTypeOf("function");
   });
 
-  it("支持编译包含原生 GFM 表格、图集与 InteractiveWidget 的 MDX", async () => {
+  it("支持编译包含原生 GFM 表格、图集与静态 import widget 的标准 MDX", async () => {
     const component = await compileMdx(`
-<Message role="assistant">
+import { ImageGallery, InteractiveWidget } from "./runtime/components.js";
+import widget1 from "./assets/widgets/w1.js";
 
 # 第 03 讲
 
@@ -22,11 +23,9 @@ describe("MDX 预览运行时", () => {
 | --- | --- |
 | 铜 | 导体 |
 
-<ImageGallery layout="bento" images={[{ src: "https://example.com/1.jpg", title: "1" }]} />
+<ImageGallery layout="bento" images={[{ src: "./assets/images/1.jpg", title: "1" }]} />
 
-<InteractiveWidget id="w1" title="实验" src="assets/widgets/w1.json" fallbackMarkdown="保底" />
-
-</Message>
+<InteractiveWidget id="w1" title="实验" data={widget1} />
 `);
     expect(component).toBeTypeOf("function");
   });

@@ -74,4 +74,22 @@ describe("MDX 资源包加载", () => {
     expect(resolvedState.opGenui.componentResults["img-1"].state.images[0]?.content_url).toMatch(/^data:image\/png;base64,/);
     expect(loaded.mdx).toContain('src="assets/dil/m1.json"');
   });
+
+  it("加载 ZIP 内的 assets/widgets/*.js ESM 模块供 InteractiveWidget 预览", async () => {
+    const widgetPayload = {
+      kind: "dil",
+      code: 'DIL.render(__dil.jsx(() => __dil.jsx("text", null, "JS Widget OK")))',
+      constants: {}
+    };
+    const file = new File([zipSync({
+      "conversation.mdx": strToU8('import { InteractiveWidget } from "./runtime/components.js";\nimport widget1 from "./assets/widgets/m1-widget-1.js";\n\n<InteractiveWidget id={"m1-widget-1"} data={widget1} />'),
+      "assets/widgets/m1-widget-1.js": strToU8(`export default ${JSON.stringify(widgetPayload)};\n`)
+    })], "widget-esm.zip", { type: "application/zip" });
+
+    const loaded = await loadPreviewFile(file);
+
+    expect(loaded.interactiveMap?.["assets/widgets/m1-widget-1.js"]?.code).toContain("JS Widget OK");
+    expect(loaded.interactiveMap?.["m1-widget-1"]?.code).toContain("JS Widget OK");
+    expect(loaded.mdx).toContain('import widget1 from "./assets/widgets/m1-widget-1.js";');
+  });
 });

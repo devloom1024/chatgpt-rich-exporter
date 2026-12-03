@@ -1,5 +1,7 @@
 import type { InteractiveData } from "./contracts";
 
+export type SplitTarget = "mdx" | "markdown";
+
 export type ExtractedSvgAsset = {
   path: string;
   markup: string;
@@ -7,6 +9,7 @@ export type ExtractedSvgAsset = {
 
 export type ExtractedWidgetAsset = {
   id: string;
+  varName: string;
   title: string;
   path: string;
   data: InteractiveData;
@@ -17,6 +20,12 @@ export type MdxSplitResult = {
   usedComponents: string[];
   svgAssets: ExtractedSvgAsset[];
   widgetAssets: ExtractedWidgetAsset[];
+};
+
+export type SplitDilOptions = {
+  target?: SplitTarget;
+  widgetStartIndex?: number;
+  extractSvgFiles?: boolean;
 };
 
 type VNode = {
@@ -71,12 +80,17 @@ function flattenChildren(children: unknown[]): VChild[] {
   return out;
 }
 
+function toRelativeAssetUrl(src: string): string {
+  const trimmed = src.trim();
+  if (trimmed.startsWith("assets/")) return `./${trimmed}`;
+  return trimmed;
+}
+
 function splitTopLevelFragment(code: string): { preamble: string; expressions: string[] } | null {
   const marker = "return __dil.jsx(__dil.Fragment,null,";
   const retIdx = code.indexOf(marker);
   if (retIdx < 0) return null;
 
-  // Find start of root arrow body: DIL.render(__dil.jsx(()=>{
   const bodyMarker = "DIL.render(__dil.jsx(()=>{";
   const bodyIdx = code.indexOf(bodyMarker);
   if (bodyIdx < 0 || bodyIdx > retIdx) return null;
@@ -233,8 +247,8 @@ function plainTextOf(node: VChild): string {
   return node.children.map(plainTextOf).join("");
 }
 
-function escapeMdxText(value: string): string {
-  return value.replace(/([{}<>])/g, "\\$1");
+function escapeText(value: string, target: SplitTarget): string {
+  return target === "mdx" ? value.replace(/([{}<>])/g, "\\$1") : value;
 }
 
 function resolveComponentState(appData: Record<string, unknown> | undefined, props: Record<string, unknown>): Record<string, unknown> | undefined {
@@ -254,7 +268,8 @@ function extractResolvedImages(state?: Record<string, unknown>): Array<{ src: st
   return raw
     .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
     .map((item) => {
-      const src = String(item.content_url || item.original_content_url || item.thumbnail_url || "").trim();
+      const rawSrc = String(item.content_url || item.original_content_url || item.thumbnail_url || "").trim();
+      const src = rawSrc ? toRelativeAssetUrl(rawSrc) : "";
       const title = String(item.title || item.image_search_query || "").trim();
       const sourceUrl = typeof item.url === "string" && /^https?:\/\//i.test(item.url) ? item.url : undefined;
       return { src, title, ...(sourceUrl ? { sourceUrl } : {}) };
@@ -301,20 +316,21 @@ function serializeSvgNode(node: VChild, isRoot = false): string {
 function renderInlineMarkdown(
   node: VChild,
   appData: Record<string, unknown> | undefined,
-  usedComponents: Set<string>
+  usedComponents: Set<string>,
+  target: SplitTarget
 ): string {
-  if (typeof node === "string" || typeof node === "number") return escapeMdxText(String(node));
+  if (typeof node === "string" || typeof node === "number") return escapeText(String(node), target);
   if (!isVNode(node)) return "";
 
   switch (node.tag) {
     case "__fragment__":
-      return node.children.map((c) => renderInlineMarkdown(c, appData, usedComponents)).join("");
+      return node.children.map((c) => renderInlineMarkdown(c, appData, usedComponents, target)).join("");
     case "bold": {
-      const inner = node.children.map((c) => renderInlineMarkdown(c, appData, usedComponents)).join("").trim();
+      const inner = node.children.map((c) => renderInlineMarkdown(c, appData, usedComponents, target)).join("").trim();
       return inner ? `**${inner}**` : "";
     }
     case "italic": {
-      const inner = node.children.map((c) => renderInlineMarkdown(c, appData, usedComponents)).join("").trim();
+      const inner = node.children.map((c) => renderInlineMarkdown(c, appData, usedComponents, target)).join("").trim();
       return inner ? `*${inner}*` : "";
     }
     case "code": {
@@ -323,6 +339,7 @@ function renderInlineMarkdown(
     }
     case "math": {
       const raw = typeof node.props.value === "string" ? node.props.value : plainTextOf(node);
+      if (target === "markdown") return `$${raw.trim()}$`;
       usedComponents.add("Formula");
       return `<Formula value={${JSON.stringify(raw)}} display="inline" />`;
     }
@@ -335,6 +352,9 @@ function renderInlineMarkdown(
       const pStart = payload?.page_range_start;
       const pEnd = payload?.page_range_end;
       const pages = pStart != null ? (pEnd != null && pEnd !== pStart ? `${pStart}-${pEnd}` : String(pStart)) : "";
+      if (target === "markdown") {
+        return `\`📄 ${name}${pages ? ` P.${pages}` : ""}\``;
+      }
       usedComponents.add("FileCite");
       return pages
         ? `<FileCite name={${JSON.stringify(name)}} pages={${JSON.stringify(pages)}} />`
@@ -352,37 +372,36 @@ function renderInlineMarkdown(
     case "icon":
       return "";
     default:
-      return node.children.map((c) => renderInlineMarkdown(c, appData, usedComponents)).join("");
+      return node.children.map((c) => renderInlineMarkdown(c, appData, usedComponents, target)).join("");
   }
 }
 
 function renderStaticBlockMarkdown(
   node: VChild,
   appData: Record<string, unknown> | undefined,
-  usedComponents: Set<string>
+  usedComponents: Set<string>,
+  target: SplitTarget
 ): string {
   if (typeof node === "string" || typeof node === "number") {
-    const text = escapeMdxText(String(node)).trim();
-    return text;
+    return escapeText(String(node), target).trim();
   }
   if (!isVNode(node)) return "";
 
   switch (node.tag) {
     case "__fragment__":
-      return node.children.map((c) => renderStaticBlockMarkdown(c, appData, usedComponents)).filter(Boolean).join("\n\n");
+      return node.children.map((c) => renderStaticBlockMarkdown(c, appData, usedComponents, target)).filter(Boolean).join("\n\n");
     case "title": {
       const size = String(node.props.size || "md");
       const hashes = size === "2xl" || size === "xl" ? "#" : size === "lg" ? "##" : "###";
-      const text = node.children.map((c) => renderInlineMarkdown(c, appData, usedComponents)).join("").trim();
+      const text = node.children.map((c) => renderInlineMarkdown(c, appData, usedComponents, target)).join("").trim();
       return text ? `${hashes} ${text}` : "";
     }
     case "caption": {
-      const text = node.children.map((c) => renderInlineMarkdown(c, appData, usedComponents)).join("").trim();
+      const text = node.children.map((c) => renderInlineMarkdown(c, appData, usedComponents, target)).join("").trim();
       return text ? `> ${text}` : "";
     }
     case "text": {
-      const text = node.children.map((c) => renderInlineMarkdown(c, appData, usedComponents)).join("").trim();
-      return text;
+      return node.children.map((c) => renderInlineMarkdown(c, appData, usedComponents, target)).join("").trim();
     }
     case "divider":
       return "---";
@@ -392,6 +411,9 @@ function renderStaticBlockMarkdown(
     }
     case "math": {
       const raw = typeof node.props.value === "string" ? node.props.value : plainTextOf(node);
+      if (target === "markdown") {
+        return node.props.block ? `$$\n${raw.trim()}\n$$` : `$${raw.trim()}$`;
+      }
       usedComponents.add("Formula");
       return `<Formula value={${JSON.stringify(raw)}} display=${JSON.stringify(node.props.block ? "block" : "inline")} />`;
     }
@@ -400,7 +422,7 @@ function renderStaticBlockMarkdown(
       return node.children
         .filter((c): c is VNode => isVNode(c) && c.tag === "list-item")
         .map((item, idx) => {
-          const line = item.children.map((c) => renderInlineMarkdown(c, appData, usedComponents)).join("").trim();
+          const line = item.children.map((c) => renderInlineMarkdown(c, appData, usedComponents, target)).join("").trim();
           return line ? `${ordered ? `${idx + 1}.` : "-"} ${line}` : "";
         })
         .filter(Boolean)
@@ -414,7 +436,7 @@ function renderStaticBlockMarkdown(
           .filter((c): c is VNode => isVNode(c) && c.tag === "table-cell")
           .map((cell) =>
             cell.children
-              .map((c) => renderInlineMarkdown(c, appData, usedComponents))
+              .map((c) => renderInlineMarkdown(c, appData, usedComponents, target))
               .join("")
               .replace(/\r?\n/g, " ")
               .replace(/\|/g, "\\|")
@@ -445,16 +467,21 @@ function renderStaticBlockMarkdown(
       const state = resolveComponentState(appData, node.props);
       const imgs = extractResolvedImages(state);
       if (!imgs.length) return "";
+      if (target === "markdown") {
+        return imgs
+          .map((img, idx) => `![${(img.title || `图片 ${idx + 1}`).replace(/[\[\]\r\n]/g, " ").trim()}](${img.src})`)
+          .join("\n\n");
+      }
       const layout = String(state?.layout || node.props.layout || "bento");
       usedComponents.add("ImageGallery");
       return `<ImageGallery layout={${JSON.stringify(layout)}} images={${JSON.stringify(imgs)}} />`;
     }
     case "FileCite":
     case "Link":
-      return renderInlineMarkdown(node, appData, usedComponents);
+      return renderInlineMarkdown(node, appData, usedComponents, target);
     case "box":
     case "row": {
-      const inner = node.children.map((c) => renderStaticBlockMarkdown(c, appData, usedComponents)).filter(Boolean).join("\n\n");
+      const inner = node.children.map((c) => renderStaticBlockMarkdown(c, appData, usedComponents, target)).filter(Boolean).join("\n\n");
       if (!inner) return "";
       if (node.tag === "box" && node.props.border) {
         return inner.split("\n").map((line) => (line.trim() ? `> ${line}` : ">")).join("\n");
@@ -462,14 +489,78 @@ function renderStaticBlockMarkdown(
       return inner;
     }
     default:
-      return node.children.map((c) => renderStaticBlockMarkdown(c, appData, usedComponents)).filter(Boolean).join("\n\n");
+      return node.children.map((c) => renderStaticBlockMarkdown(c, appData, usedComponents, target)).filter(Boolean).join("\n\n");
   }
+}
+
+function renderInteractiveCardAsObsidianCallout(
+  node: VNode,
+  appData: Record<string, unknown> | undefined,
+  svgAssets: ExtractedSvgAsset[],
+  safePrefix: string,
+  extractSvgFiles: boolean
+): string {
+  const titleNode = findFirstNode(node, (n) => n.tag === "title");
+  const title = titleNode ? plainTextOf(titleNode).trim() : "交互实验";
+  const lines: string[] = [];
+
+  const collectLines = (current: VChild) => {
+    if (!isVNode(current)) return;
+    if (current === titleNode) return;
+    if (current.tag === "svg") {
+      if (extractSvgFiles) {
+        const svgNum = svgAssets.length + 1;
+        const svgPath = `assets/svg/${safePrefix}-diagram-${svgNum}.svg`;
+        svgAssets.push({ path: svgPath, markup: serializeSvgNode(current, true) });
+        lines.push(`![${title}](./${svgPath})`);
+      }
+      return;
+    }
+    if (current.tag === "title") {
+      const t = plainTextOf(current).trim();
+      if (t) lines.push(`**${t}**`);
+      return;
+    }
+    if (current.tag === "text" || current.tag === "caption") {
+      const t = renderInlineMarkdown(current, appData, new Set(), "markdown").trim();
+      if (t) lines.push(t);
+      return;
+    }
+    if (current.tag === "table" || current.tag === "list" || current.tag === "code-block" || current.tag === "math" || current.tag === "AsyncImage" || current.tag === "AsyncImageGroup") {
+      const block = renderStaticBlockMarkdown(current, appData, new Set(), "markdown");
+      if (block) lines.push(block);
+      return;
+    }
+    if (current.tag === "button" || current.tag === "radio" || current.tag === "checkbox") {
+      const label = String(current.props.label || plainTextOf(current) || "").trim();
+      if (label) lines.push(`- ${label}`);
+      return;
+    }
+    if (current.tag === "slider") {
+      const label = String(current.props.label || "参数调节").trim();
+      const val = current.props.value ?? "";
+      const min = current.props.min ?? "";
+      const max = current.props.max ?? "";
+      const range = min !== "" && max !== "" ? ` (${min} ~ ${max})` : "";
+      lines.push(`- 滑块：${label}${val !== "" ? ` = ${val}` : ""}${range}`);
+      return;
+    }
+    for (const child of current.children) collectLines(child);
+  };
+
+  for (const child of node.children) collectLines(child);
+
+  const uniqueLines = lines.filter((line, idx) => line && line !== lines[idx - 1]);
+  const body = uniqueLines.length ? uniqueLines.join("\n\n") : "（此部分为交互演示模块，导出 HTML 或 MDX 资源包可交互体验）";
+  const quotedBody = body.split("\n").map((line) => (line.trim() ? `> ${line}` : ">")).join("\n");
+  return `> [!note] ${title}\n>\n${quotedBody}`;
 }
 
 function tryRenderImageGrid(
   gridNode: VNode,
   appData: Record<string, unknown> | undefined,
-  usedComponents: Set<string>
+  usedComponents: Set<string>,
+  target: SplitTarget
 ): string | null {
   const gridItems = gridNode.children.filter((c): c is VNode => isVNode(c) && c.tag === "grid-item");
   if (!gridItems.length) return null;
@@ -490,6 +581,22 @@ function tryRenderImageGrid(
       ...(captionNode ? { caption: plainTextOf(captionNode).trim() } : {}),
       aspectRatio
     });
+  }
+
+  if (target === "markdown") {
+    const escCell = (value: string) => value.replace(/\|/g, "\\|").replace(/\r?\n/g, " ").trim();
+    const hasCaptions = parsedItems.some((item) => Boolean(item.caption));
+    const header = hasCaptions ? "| 图示 | 名称 | 说明 |" : "| 图示 | 名称 |";
+    const sep = hasCaptions ? "| --- | --- | --- |" : "| --- | --- |";
+    const rows = parsedItems.map((item) => {
+      const alt = (item.title || "").replace(/[\[\]\r\n]/g, " ").trim();
+      const imgMd = `![${alt}](${item.src})`;
+      const titleMd = item.title ? `**${escCell(item.title)}**` : "";
+      return hasCaptions
+        ? `| ${imgMd} | ${titleMd} | ${escCell(item.caption || "")} |`
+        : `| ${imgMd} | ${titleMd} |`;
+    });
+    return [header, sep, ...rows].join("\n");
   }
 
   const columns = typeof gridNode.props.columns === "number" ? gridNode.props.columns : 3;
@@ -520,10 +627,40 @@ function buildWidgetCode(preamble: string, expr: string): string {
   return `function __dilSafe(evaluate,failureValue){try{return evaluate()}catch{return failureValue}}\n\nDIL.render(__dil.jsx(()=>{${preamble}\nreturn (${expr});}));`;
 }
 
+function normalizeInteractiveImageUrls(appData: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
+  if (!appData) return undefined;
+  const cloned = JSON.parse(JSON.stringify(appData)) as Record<string, unknown>;
+  const opGenui = cloned.opGenui && typeof cloned.opGenui === "object"
+    ? cloned.opGenui as Record<string, unknown>
+    : undefined;
+  const results = opGenui?.componentResults && typeof opGenui.componentResults === "object"
+    ? opGenui.componentResults as Record<string, unknown>
+    : undefined;
+  if (results) {
+    for (const entry of Object.values(results)) {
+      const state = entry && typeof entry === "object" ? (entry as Record<string, unknown>).state : undefined;
+      const images = state && typeof state === "object" ? (state as Record<string, unknown>).images : undefined;
+      if (!Array.isArray(images)) continue;
+      for (const item of images) {
+        if (!item || typeof item !== "object") continue;
+        const img = item as Record<string, unknown>;
+        if (typeof img.content_url === "string") img.content_url = toRelativeAssetUrl(img.content_url);
+        if (typeof img.thumbnail_url === "string") img.thumbnail_url = toRelativeAssetUrl(img.thumbnail_url);
+      }
+    }
+  }
+  return cloned;
+}
+
 export function splitDilToIdiomaticMdx(
   messageId: string,
-  interactive: InteractiveData
+  interactive: InteractiveData,
+  options: SplitDilOptions = {}
 ): MdxSplitResult | null {
+  const target: SplitTarget = options.target || "mdx";
+  const widgetStartIndex = options.widgetStartIndex ?? 1;
+  const extractSvgFiles = options.extractSvgFiles ?? true;
+
   if (!interactive.code) return null;
   const split = splitTopLevelFragment(interactive.code);
   if (!split) return null;
@@ -548,60 +685,71 @@ export function splitDilToIdiomaticMdx(
     if (!node || !expr) continue;
 
     if (isVNode(node) && node.tag === "grid" && !hasInteractiveDescendant(node)) {
-      const gridMdx = tryRenderImageGrid(node, interactive.appData, usedComponents);
-      if (gridMdx) {
-        chunks.push(gridMdx);
+      const gridMd = tryRenderImageGrid(node, interactive.appData, usedComponents, target);
+      if (gridMd) {
+        chunks.push(gridMd);
         continue;
       }
     }
 
-    // Check if this top-level node is a <card> or interactive <box>/<grid>
     const isInteractive = hasInteractiveDescendant(node);
     const isCard = isVNode(node) && node.tag === "card";
 
     if (isInteractive) {
-      const widgetNum = widgetAssets.length + 1;
-      const widgetId = `${safePrefix}-widget-${widgetNum}`;
-      const widgetPath = `assets/widgets/${widgetId}.json`;
+      if (target === "markdown") {
+        if (isVNode(node)) {
+          chunks.push(renderInteractiveCardAsObsidianCallout(node, interactive.appData, svgAssets, safePrefix, extractSvgFiles));
+        }
+        continue;
+      }
+      const localNum = widgetAssets.length + 1;
+      const globalNum = widgetStartIndex + widgetAssets.length;
+      const widgetId = `${safePrefix}-widget-${localNum}`;
+      const widgetPath = `assets/widgets/${widgetId}.js`;
+      const varName = `widget${globalNum}`;
       const titleNode = findFirstNode(node, (n) => n.tag === "title");
-      const title = titleNode ? plainTextOf(titleNode).trim() : `交互组件 ${widgetNum}`;
+      const title = titleNode ? plainTextOf(titleNode).trim() : `交互组件 ${localNum}`;
+      const normalizedAppData = normalizeInteractiveImageUrls(interactive.appData);
       const widgetData: InteractiveData = {
         kind: "dil",
         code: buildWidgetCode(split.preamble, expr),
         constants: pruneConstantsForExpression(split.preamble, expr, interactive.constants),
         ...(interactive.requiredComponents?.length ? { requiredComponents: interactive.requiredComponents } : {}),
-        ...(interactive.appData ? { appData: interactive.appData } : {})
+        ...(normalizedAppData ? { appData: normalizedAppData } : {})
       };
-      widgetAssets.push({ id: widgetId, title, path: widgetPath, data: widgetData });
+      widgetAssets.push({ id: widgetId, varName, title, path: widgetPath, data: widgetData });
       usedComponents.add("InteractiveWidget");
-      chunks.push(`<InteractiveWidget id={${JSON.stringify(widgetId)}} title={${JSON.stringify(title)}} src={${JSON.stringify(widgetPath)}} />`);
+      chunks.push(`<InteractiveWidget id={${JSON.stringify(widgetId)}} title={${JSON.stringify(title)}} data={${varName}} />`);
       continue;
     }
 
     if (isCard) {
       const svgNode = findFirstNode(node, (n) => n.tag === "svg");
       if (svgNode) {
-        const svgNum = svgAssets.length + 1;
-        const svgPath = `assets/svg/${safePrefix}-diagram-${svgNum}.svg`;
-        const markup = serializeSvgNode(svgNode, true);
-        svgAssets.push({ path: svgPath, markup });
         const captionNode = findFirstNode(node, (n) => n.tag === "caption");
         const titleNode = findFirstNode(node, (n) => n.tag === "title");
-        const alt = (captionNode ? plainTextOf(captionNode) : titleNode ? plainTextOf(titleNode) : `示意图 ${svgNum}`)
+        const alt = (captionNode ? plainTextOf(captionNode) : titleNode ? plainTextOf(titleNode) : `示意图 ${svgAssets.length + 1}`)
           .replace(/[\[\]\r\n]/g, " ")
           .trim();
         const extraLines: string[] = [];
         if (titleNode && captionNode) {
           extraLines.push(`### ${plainTextOf(titleNode).trim()}`);
         }
-        extraLines.push(`![${alt}](${svgPath})`);
+        if (extractSvgFiles) {
+          const svgNum = svgAssets.length + 1;
+          const svgPath = `assets/svg/${safePrefix}-diagram-${svgNum}.svg`;
+          const markup = serializeSvgNode(svgNode, true);
+          svgAssets.push({ path: svgPath, markup });
+          extraLines.push(`![${alt}](./${svgPath})`);
+        } else {
+          extraLines.push(`> *${alt}*`);
+        }
         chunks.push(extraLines.join("\n\n"));
         continue;
       }
 
-      // Non-SVG static card -> render cleanly as Markdown blockquote / content
       const cardMd = node.children
-        .map((c) => renderStaticBlockMarkdown(c, interactive.appData, usedComponents))
+        .map((c) => renderStaticBlockMarkdown(c, interactive.appData, usedComponents, target))
         .filter(Boolean)
         .join("\n\n");
       if (cardMd) {
@@ -610,8 +758,7 @@ export function splitDilToIdiomaticMdx(
       continue;
     }
 
-    // Pure Markdown / static content
-    const md = renderStaticBlockMarkdown(node, interactive.appData, usedComponents);
+    const md = renderStaticBlockMarkdown(node, interactive.appData, usedComponents, target);
     if (md) chunks.push(md);
   }
 
@@ -621,4 +768,12 @@ export function splitDilToIdiomaticMdx(
     svgAssets,
     widgetAssets
   };
+}
+
+export function splitDilToMarkdown(
+  messageId: string,
+  interactive: InteractiveData,
+  options: Omit<SplitDilOptions, "target"> = {}
+): MdxSplitResult | null {
+  return splitDilToIdiomaticMdx(messageId, interactive, { ...options, target: "markdown" });
 }
