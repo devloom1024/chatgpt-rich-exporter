@@ -4,6 +4,7 @@ import { Button, Checkbox, Select } from "../../src/components/ui";
 import { localizeDocumentImages, type AssetProgress } from "../../src/core/assets";
 import { createHtmlBundle, createMarkdownBundle, createMdxBundle } from "../../src/core/bundle";
 import { exportDocumentSelected, packBundleToZipBytes } from "../../src/core/export";
+import type { MdxSplitResult } from "../../src/core/mdx-splitter";
 import type {
   ConversationDocument,
   ExportFormat,
@@ -207,6 +208,7 @@ function App() {
   const activeTabIdRef = useRef<number | undefined>(undefined);
   const lastUrlRef = useRef<string>("");
   const sandboxRef = useRef<HTMLIFrameElement | null>(null);
+  const sandboxReadyRef = useRef(false);
   const clearProgressTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const messages = useMemo<Message[]>(() => response ? summaryMessages(response) : [], [response]);
 
@@ -215,6 +217,47 @@ function App() {
       return chrome.runtime.getURL("sandbox.html");
     }
     return "./sandbox.html";
+  }, []);
+
+  const splitMdxInSandbox = useCallback((doc: ConversationDocument): Promise<Record<string, MdxSplitResult | null> | undefined> => {
+    const hasDil = doc.messages.some((m) => m.interactive?.kind === "dil" && Boolean(m.interactive.code));
+    if (!hasDil) return Promise.resolve(undefined);
+
+    const requestId = `split-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (value: Record<string, MdxSplitResult | null> | undefined) => {
+        if (settled) return;
+        settled = true;
+        window.removeEventListener("message", onResult);
+        clearTimeout(timeout);
+        clearInterval(poll);
+        resolve(value);
+      };
+
+      const onResult = (event: MessageEvent) => {
+        const data = event.data as { type?: string; requestId?: string; results?: Record<string, MdxSplitResult | null> } | undefined;
+        if (data?.type === "SPLIT_MDX_RESULT" && data.requestId === requestId) {
+          finish(data.results);
+        }
+      };
+
+      const sendRequest = () => {
+        const win = sandboxRef.current?.contentWindow;
+        if (!win) return false;
+        win.postMessage({ type: "SPLIT_MDX", requestId, document: doc }, "*");
+        return true;
+      };
+
+      window.addEventListener("message", onResult);
+      const timeout = setTimeout(() => finish(undefined), 5000);
+      let sent = sandboxReadyRef.current ? sendRequest() : false;
+      const poll = setInterval(() => {
+        if (!sent && sandboxReadyRef.current) {
+          sent = sendRequest();
+        }
+      }, 60);
+    });
   }, []);
 
   const postToSandbox = useCallback((doc: ConversationDocument | null, emptyMessage?: string) => {
@@ -230,6 +273,7 @@ function App() {
   useEffect(() => {
     const onWindowMessage = (event: MessageEvent) => {
       if (event.data && typeof event.data === "object" && (event.data as { type?: string }).type === "PREVIEW_SANDBOX_READY") {
+        sandboxReadyRef.current = true;
         setSandboxReady(true);
       }
     };
@@ -433,14 +477,17 @@ function App() {
         }
       });
 
-      setExportProgress({ stage: "packing", completed: 1, total: 1, failed: failedCount, label: "正在打包资源包…" });
-      // Allow UI to paint packing status before synchronous zipSync
+      setExportProgress({ stage: "packing", completed: 1, total: 1, failed: failedCount, label: "正在生成与打包资源包…" });
       await new Promise((resolve) => setTimeout(resolve, 20));
+
+      const preSplit = format === "mdx-package"
+        ? await splitMdxInSandbox(localizedDoc)
+        : undefined;
 
       const bundle = format === "html-package"
         ? createHtmlBundle(localizedDoc, orderedIds)
         : format === "mdx-package"
-          ? createMdxBundle(localizedDoc, orderedIds)
+          ? createMdxBundle(localizedDoc, orderedIds, preSplit)
           : createMarkdownBundle(localizedDoc, orderedIds);
 
       const zipBytes = packBundleToZipBytes(bundle);
@@ -636,6 +683,7 @@ function App() {
             ref={sandboxRef}
             src={sandboxUrl}
             onLoad={() => {
+              sandboxReadyRef.current = true;
               setSandboxReady(true);
               if (previewDoc && selected.length && !pageBlocked) {
                 postToSandbox(previewDoc);

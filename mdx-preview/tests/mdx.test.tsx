@@ -12,8 +12,22 @@ describe("MDX 预览运行时", () => {
     expect(component).toBeTypeOf("function");
   });
 
-  it("支持编译包含 InteractiveDil 的 MDX", async () => {
-    const component = await compileMdx('<Message role="assistant"><InteractiveDil id="m1" src="assets/dil/m1.json" fallbackMarkdown="保底" /></Message>');
+  it("支持编译包含原生 GFM 表格、图集与 InteractiveWidget 的 MDX", async () => {
+    const component = await compileMdx(`
+<Message role="assistant">
+
+# 第 03 讲
+
+| 材料 | 特点 |
+| --- | --- |
+| 铜 | 导体 |
+
+<ImageGallery layout="bento" images={[{ src: "https://example.com/1.jpg", title: "1" }]} />
+
+<InteractiveWidget id="w1" title="实验" src="assets/widgets/w1.json" fallbackMarkdown="保底" />
+
+</Message>
+`);
     expect(component).toBeTypeOf("function");
   });
 });

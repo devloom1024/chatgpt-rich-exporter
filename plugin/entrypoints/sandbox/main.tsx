@@ -2,11 +2,13 @@ import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { ConversationDocument } from "../../src/core/contracts";
 import { DIL_RUNTIME_CSS } from "../../src/core/dil-runtime";
+import { splitDilToIdiomaticMdx, type MdxSplitResult } from "../../src/core/mdx-splitter";
 import { ConversationPreview, EXPORT_PAGE_CSS } from "../../src/runtime/ConversationPreview";
 
 type SandboxMessage =
   | { type: "RENDER_PREVIEW"; document: ConversationDocument }
-  | { type: "CLEAR_PREVIEW"; message?: string };
+  | { type: "CLEAR_PREVIEW"; message?: string }
+  | { type: "SPLIT_MDX"; requestId: string; document: ConversationDocument };
 
 function SandboxApp() {
   const [doc, setDoc] = useState<ConversationDocument | null>(null);
@@ -23,6 +25,18 @@ function SandboxApp() {
       if (payload.type === "CLEAR_PREVIEW") {
         setDoc(null);
         setEmptyMessage(payload.message || "请在消息列表中勾选需要导出的消息");
+        return;
+      }
+      if (payload.type === "SPLIT_MDX" && payload.requestId && payload.document) {
+        const results: Record<string, MdxSplitResult | null> = {};
+        for (const message of payload.document.messages || []) {
+          if (message.interactive?.kind === "dil" && message.interactive.code) {
+            results[message.id] = splitDilToIdiomaticMdx(message.id, message.interactive);
+          }
+        }
+        if (window.parent && window.parent !== window) {
+          window.parent.postMessage({ type: "SPLIT_MDX_RESULT", requestId: payload.requestId, results }, "*");
+        }
       }
     };
 

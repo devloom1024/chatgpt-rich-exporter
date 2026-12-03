@@ -151,25 +151,61 @@ describe("交互式 DIL 运行时与 HTML / MDX 导出", () => {
     expect(unsupported).toEqual({ ok: false, errorCode: "UNSUPPORTED_FORMAT" });
   });
 
-  it("含 DIL 消息导出 mdx-package 时生成 assets/dil/*.json 与 <InteractiveDil />", () => {
+  it("含 DIL 消息导出 mdx-package 时拆分为原生 Markdown、静态 SVG 与局部 InteractiveWidget", () => {
+    const multiChildDil: InteractiveData = {
+      kind: "dil",
+      constants: { "0": "第 03 讲", "1": "这是正文段落。", "2": "铜导线示意图", "3": "互动实验", "4": "切换" },
+      code: `function __dilSafe(evaluate,failureValue){try{return evaluate()}catch{return failureValue}}
+DIL.render(__dil.jsx(()=>{
+  const __dilConstants = DIL.useConstants();
+  const [on, setOn] = DIL.useState(false);
+  return __dil.jsx(__dil.Fragment,null,
+    __dil.jsx("title",{"size":"xl"},__dilConstants["0"]),
+    __dil.jsx("text",null,__dilConstants["1"]),
+    __dil.jsx("table",null,
+      __dil.jsx("table-row",null,__dil.jsx("table-cell",{"header":true},"材料"),__dil.jsx("table-cell",{"header":true},"性质")),
+      __dil.jsx("table-row",null,__dil.jsx("table-cell",null,"铜"),__dil.jsx("table-cell",null,"导体"))
+    ),
+    __dil.jsx("card",{"gap":2},
+      __dil.jsx("svg",{"viewBox":"0 0 100 40"},__dil.jsx("rect",{"x":0,"y":0,"width":50,"height":20,"strokeWidth":2})),
+      __dil.jsx("caption",null,__dilConstants["2"])
+    ),
+    __dil.jsx("card",{"gap":3},
+      __dil.jsx("title",{"size":"lg"},__dilConstants["3"]),
+      __dil.jsx("button",{"onClick":()=>setOn(v=>!v)},__dilConstants["4"])
+    )
+  );
+}));`
+    };
     const doc = createConversationDocument("https://chatgpt.com/c/demo", "物理实验", {
       source: "api-json",
       messages: [
-        { id: "a1", role: "assistant", label: "assistant", order: 0, blocks: [{ type: "markdown", value: sampleDil.fallbackMarkdown! }], interactive: sampleDil }
+        { id: "u1", role: "user", label: "user", order: 0, blocks: [{ type: "text", value: "继续下一讲" }] },
+        { id: "a1", role: "assistant", label: "assistant", order: 1, blocks: [{ type: "markdown", value: "# 保底" }], interactive: multiChildDil }
       ]
     });
 
-    const mdxPkg = exportDocumentSelected(doc, ["a1"], "mdx-package");
+    const mdxPkg = exportDocumentSelected(doc, ["u1", "a1"], "mdx-package");
     expect(mdxPkg.ok).toBe(true);
     if (mdxPkg.ok) {
       const files = unzipSync(Uint8Array.from(atob(mdxPkg.content), (ch) => ch.charCodeAt(0)));
-      expect(files["assets/dil/a1.json"]).toBeDefined();
       const mdx = strFromU8(files["conversation.mdx"]);
-      expect(mdx).toContain("<InteractiveDil");
-      expect(mdx).toContain("assets/dil/a1.json");
-      const dilJson = JSON.parse(strFromU8(files["assets/dil/a1.json"]));
-      expect(dilJson.kind).toBe("dil");
-      expect(dilJson.code).toContain("DIL.render");
+      // Native Markdown for user text, heading, paragraph, table, and static SVG diagram!
+      expect(mdx).toContain("继续下一讲");
+      expect(mdx).not.toContain("<TextBlock");
+      expect(mdx).toContain("# 第 03 讲");
+      expect(mdx).toContain("这是正文段落。");
+      expect(mdx).toContain("| 材料 | 性质 |");
+      expect(mdx).toContain("| 铜 | 导体 |");
+      expect(mdx).toContain("![铜导线示意图](assets/svg/a1-diagram-1.svg)");
+      expect(strFromU8(files["assets/svg/a1-diagram-1.svg"])).toContain("stroke-width=\"2\"");
+      // Only the truly interactive card becomes an <InteractiveWidget />!
+      expect(mdx).toContain("<InteractiveWidget");
+      expect(mdx).toContain("assets/widgets/a1-widget-1.json");
+      expect(mdx).not.toContain("<InteractiveDil");
+      const widgetJson = JSON.parse(strFromU8(files["assets/widgets/a1-widget-1.json"]));
+      expect(widgetJson.code).toContain("DIL.render");
+      expect(widgetJson.code).not.toContain("这是正文段落");
     }
   });
 
@@ -317,10 +353,10 @@ DIL.render(__dil.jsx(() => __dil.jsx(__dil.Fragment, null,
     const mdxZip = unzipSync(packBundleToZipBytes(createMdxBundle(localized, ["m1"])));
     expect(Object.keys(mdxZip)).toEqual(expect.arrayContaining([
       "conversation.mdx",
-      "assets/dil/m1.json",
+      "assets/widgets/m1.json",
       expect.stringMatching(/^assets\/images\/img-.*\.png$/),
       expect.stringMatching(/^assets\/images\/img-.*\.jpg$/)
     ]));
-    expect(strFromU8(mdxZip["assets/dil/m1.json"])).toContain("assets/images/img-");
+    expect(strFromU8(mdxZip["assets/widgets/m1.json"])).toContain("assets/images/img-");
   });
 });

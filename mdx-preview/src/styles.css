@@ -50,7 +50,7 @@
 }
 
 * { box-sizing: border-box; }
-body { margin: 0; min-width: 320px; background: var(--color-muted); color: var(--color-foreground); }
+html, body, #root { height: 100%; width: 100%; margin: 0; overflow: hidden; background: var(--color-background); color: var(--color-foreground); }
 button, input, textarea { font: inherit; }
 
 .conversation article,
@@ -58,11 +58,26 @@ button, input, textarea { font: inherit; }
 .conversation article:last-child,
 .mdx-message:last-child { border-bottom: 0; }
 .conversation h2,
-.mdx-message h2 { margin: 0 0 0.625rem; font-size: 0.875rem; color: var(--color-muted-foreground); }
-.conversation table { width: 100%; border-collapse: collapse; overflow: auto; }
+.mdx-message > h2 { margin: 0 0 0.625rem; font-size: 0.875rem; color: var(--color-muted-foreground); }
+.mdx-user-bubble { display: inline-block; max-width: 85%; padding: 0.625rem 1rem; border-radius: 1.25rem; background: var(--color-secondary); color: var(--color-foreground); }
+.mdx-prose { display: flex; flex-direction: column; gap: 0.75rem; line-height: 1.72; font-size: 15px; }
+.mdx-prose h1 { margin: 0.5rem 0 0.25rem; font-size: 1.5rem; font-weight: 600; line-height: 1.35; }
+.mdx-prose h2 { margin: 0.75rem 0 0.25rem; font-size: 1.15rem; font-weight: 600; line-height: 1.4; }
+.mdx-prose h3 { margin: 0.5rem 0 0.2rem; font-size: 1rem; font-weight: 600; }
+.mdx-prose p { margin: 0; }
+.mdx-prose ul, .mdx-prose ol { margin: 0; padding-left: 1.35rem; display: flex; flex-direction: column; gap: 0.35rem; }
+.mdx-prose ul { list-style: disc; }
+.mdx-prose ol { list-style: decimal; }
+.mdx-prose blockquote { margin: 0; padding: 0.5rem 0.875rem; border-left: 3px solid var(--color-input); background: var(--color-secondary); border-radius: 0 0.5rem 0.5rem 0; color: var(--color-muted-foreground); font-size: 0.9em; }
+.mdx-prose hr { border: 0; border-top: 1px solid var(--color-border); margin: 0.5rem 0; }
+.mdx-prose table,
+.conversation table { width: 100%; border-collapse: collapse; overflow: auto; font-size: 0.9rem; }
+.mdx-prose th, .mdx-prose td,
 .conversation th,
-.conversation td { padding: 0.5rem 0.625rem; border-bottom: 1px solid var(--color-border); text-align: left; vertical-align: top; }
+.conversation td { padding: 0.5rem 0.625rem; border-bottom: 1px solid var(--color-border); text-align: left; vertical-align: middle; }
+.mdx-prose th { font-weight: 600; color: var(--color-muted-foreground); }
+.mdx-prose img,
 .conversation img,
-.conversation .svg-block { display: block; max-width: 100%; height: auto; }
+.conversation .svg-block { display: block; max-width: 100%; height: auto; border-radius: 0.75rem; }
 .conversation .formula,
 .conversation .markdown-block { display: block; white-space: pre-wrap; }

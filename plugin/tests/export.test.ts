@@ -125,7 +125,7 @@ describe("Markdown 和 HTML 导出", () => {
     }
   });
 
-  it("SP-048 MDX 资源包引用受控组件", () => {
+  it("SP-048 MDX 资源包保留原生 Markdown 并附带运行时与规范化数据", () => {
     const document = documentFromMessages([message("m1", "assistant", [
       text("你好")
     ])]);
@@ -135,8 +135,8 @@ describe("Markdown 和 HTML 导出", () => {
     if (result.ok) {
       const files = unzipSync(base64ToBytes(result.content));
       const mdx = strFromU8(files["conversation.mdx"]);
-      expect(mdx).toContain("<Message");
-      expect(mdx).toContain("./runtime/components");
+      expect(mdx).toContain("你好");
+      expect(mdx).not.toContain("<Message");
       expect(files["runtime/components.tsx"]).toBeDefined();
       expect(strFromU8(files["conversation-data.json"])).toContain("\"messageCount\": 1");
     }

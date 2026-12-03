@@ -5,6 +5,7 @@ export type LoadedPreviewBundle = {
   document?: ConversationDocument;
   mdx?: string;
   interactiveMap?: Record<string, InteractiveData>;
+  assetUrlMap?: Record<string, string>;
 };
 
 export async function loadPreviewFile(file: File): Promise<LoadedPreviewBundle> {
@@ -18,7 +19,7 @@ export async function loadPreviewFile(file: File): Promise<LoadedPreviewBundle> 
 
     for (const [path, content] of Object.entries(files)) {
       if (!path.startsWith("assets/") || path.endsWith("/")) continue;
-      if (path.startsWith("assets/dil/") && path.endsWith(".json")) {
+      if ((path.startsWith("assets/dil/") || path.startsWith("assets/widgets/")) && path.endsWith(".json")) {
         rawDilFiles.push({ path, text: strFromU8(content) });
         continue;
       }
@@ -31,10 +32,10 @@ export async function loadPreviewFile(file: File): Promise<LoadedPreviewBundle> 
         const parsed = JSON.parse(text) as InteractiveData;
         const resolved = rewriteInteractiveAssetUrls(parsed, assetUrls);
         interactiveMap[path] = resolved;
-        const baseName = path.replace(/^assets\/dil\//, "").replace(/\.json$/, "");
+        const baseName = path.replace(/^assets\/(?:dil|widgets)\//, "").replace(/\.json$/, "");
         if (baseName) interactiveMap[baseName] = resolved;
       } catch {
-        // Ignore malformed DIL asset and allow fallbackMarkdown rendering.
+        // Ignore malformed DIL/widget asset and allow fallbackMarkdown rendering.
       }
     }
 
@@ -47,11 +48,15 @@ export async function loadPreviewFile(file: File): Promise<LoadedPreviewBundle> 
       }
     }
 
-    const mdx = files["conversation.mdx"]
-      ? replaceAssetReferences(strFromU8(files["conversation.mdx"]), assetUrls)
-      : undefined;
+    // Preserve clean relative asset paths (assets/images/*, assets/svg/*) in MDX source!
+    const mdx = files["conversation.mdx"] ? strFromU8(files["conversation.mdx"]) : undefined;
     if (!document && !mdx) throw new Error("资源包缺少 conversation-data.json 或 conversation.mdx");
-    return { document, mdx, interactiveMap };
+    return {
+      document,
+      mdx,
+      interactiveMap,
+      assetUrlMap: Object.fromEntries(assetUrls)
+    };
   }
 
   const content = await file.text();
