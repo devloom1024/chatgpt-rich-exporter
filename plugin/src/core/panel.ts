@@ -17,6 +17,15 @@ export function selectAll(snapshot: PanelSnapshot): PanelSnapshot {
   return { ...snapshot, selectedIds: snapshot.messages.map((message) => message.id) };
 }
 
+export function selectAssistantOnly(snapshot: PanelSnapshot): PanelSnapshot {
+  return {
+    ...snapshot,
+    selectedIds: snapshot.messages
+      .filter((message) => message.role === "assistant")
+      .map((message) => message.id)
+  };
+}
+
 export function clearSelection(snapshot: PanelSnapshot): PanelSnapshot {
   return { ...snapshot, selectedIds: [] };
 }
