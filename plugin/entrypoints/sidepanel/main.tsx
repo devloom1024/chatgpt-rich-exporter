@@ -13,7 +13,7 @@ import type {
   MessagesErrorResponse,
   MessagesResponse
 } from "../../src/core/contracts";
-import { orderedSelectedIds, reconcileSnapshot } from "../../src/core/panel";
+import { orderedSelectedIds, reconcileSnapshot, selectAssistantOnly } from "../../src/core/panel";
 import { identifyPage } from "../../src/core/page";
 import "../../src/styles.css";
 
@@ -614,6 +614,15 @@ function App() {
                 onClick={() => setSelected(response?.messageIds || [])}
               >
                 全选
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={!messages.some((message) => message.role === "assistant")}
+                onClick={() => setSelected(selectAssistantOnly({ messages, selectedIds: selected }).selectedIds)}
+                title="仅选中全部 ChatGPT 助手回复"
+              >
+                仅选回复
               </Button>
               <Button
                 variant="ghost"

@@ -8,6 +8,7 @@ import {
   recoverConnection,
   reconcileSnapshot,
   selectAll,
+  selectAssistantOnly,
   toggleSelection
 } from "../src/core/panel";
 import { exportSelected } from "../src/core/export";
@@ -36,6 +37,13 @@ describe("选择、预览和通信", () => {
     expect(orderedSelectedIds(selected)).toEqual(["m1", "m2", "m3"]);
     expect(cleared.selectedIds).toEqual([]);
     expect(buildPreview(cleared, () => "preview").content).toBe("");
+  });
+
+  it("SP-032b 仅选回复只选中全部 assistant 消息", () => {
+    const assistantOnly = selectAssistantOnly(createPanelSnapshot(messages));
+
+    expect(assistantOnly.selectedIds).toEqual(["m2", "m3"]);
+    expect(orderedSelectedIds(assistantOnly)).toEqual(["m2", "m3"]);
   });
 
   it("SP-033 点击顺序不改变页面导出顺序", () => {
