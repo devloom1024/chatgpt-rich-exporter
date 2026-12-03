@@ -1,6 +1,8 @@
-# ChatGPT 对话导出插件技术方案
+# ChatGPT Rich Exporter 技术方案（设计归档）
 
-统一数据模型、资源包、双 workspace 目录和 MDX 预览的完整方案见 [docs/architecture/export-model-and-workspaces.md](./architecture/export-model-and-workspaces.md)。
+> **说明**：本文档为早期方案设计稿，部分细节（如 4 种导出格式、MV3 Sandbox 渲染与拆解、预编译纯 JS `runtime/components.js`、Obsidian 原生 Markdown 资源包等）已演进，最新架构与使用方式请以根目录 [README.md](../README.md) 为准。
+
+统一数据模型、资源包、双 workspace 目录和 MDX 预览的早期架构草案见 [docs/architecture/export-model-and-workspaces.md](./architecture/export-model-and-workspaces.md)。
 
 ## 1. 目标
 

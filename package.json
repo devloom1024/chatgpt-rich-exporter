@@ -1,5 +1,7 @@
 {
-  "name": "chatgpt-content-exporter-workspace",
+  "name": "chatgpt-rich-exporter",
+  "description": "Export ChatGPT conversations (regular, Projects/GPTs, and shared links) with full interactive widgets, charts, SVGs, and offline original images into HTML, VS Code MDX, and Obsidian Markdown bundles.",
+  "license": "MIT",
   "private": true,
   "workspaces": [
     "plugin",

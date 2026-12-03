@@ -119,14 +119,14 @@ describe("ChatGPT 后端 JSON 解析与异步会话读取", () => {
     const fetchImpl: FetchLike = async (url, init) => {
       calls.push(url);
       if (url === "/api/auth/session") return mockResponse(200, { accessToken: "tok-123" });
-      if (url === "/backend-api/conversation/6b0b1459-89d4-83ea-ae39-2efb10c6f78d") {
+      if (url === "/backend-api/conversation/00000000-0000-0000-0000-000000000001") {
         expect((init?.headers as Record<string, string>)?.Authorization).toBe("Bearer tok-123");
         return mockResponse(200, backendPayload);
       }
       return mockResponse(404, {});
     };
 
-    const url = "https://chatgpt.com/g/g-p-6b0b08d264c48191837fb2d66dc0f4ca/c/6b0b1459-89d4-83ea-ae39-2efb10c6f78d";
+    const url = "https://chatgpt.com/g/g-p-00000000000000000000000000000001/c/00000000-0000-0000-0000-000000000001";
     const document = documentFrom("<div>空 DOM（模拟虚拟滚动未挂载）</div>");
     const { response } = await readPageAsync(document, url, { fetchImpl });
 
@@ -166,11 +166,11 @@ describe("ChatGPT 后端 JSON 解析与异步会话读取", () => {
   it("共享链接支持 /backend-api/share/:id 且无需登录态即可解析", async () => {
     const fetchImpl: FetchLike = async (url) => {
       if (url === "/api/auth/session") return mockResponse(401, {});
-      if (url === "/backend-api/share/6b0d5b69-6d68-83e9-a0f4-eb20069c99d3") return mockResponse(200, backendPayload);
+      if (url === "/backend-api/share/00000000-0000-0000-0000-000000000002") return mockResponse(200, backendPayload);
       return mockResponse(404, {});
     };
 
-    const url = "https://chatgpt.com/share/6b0d5b69-6d68-83e9-a0f4-eb20069c99d3";
+    const url = "https://chatgpt.com/share/00000000-0000-0000-0000-000000000002";
     const document = documentFrom("<div>share page</div>");
     const { response } = await readPageAsync(document, url, { fetchImpl });
 

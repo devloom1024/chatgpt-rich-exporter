@@ -1,0 +1,64 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build & Publish Release ZIPs
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Build plugin and mdx-preview
+        run: npm run build
+
+      - name: Package release ZIPs
+        id: pkg
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          mkdir -p release-assets
+          (cd plugin/.output/chrome-mv3 && zip -r "../../../release-assets/chatgpt-rich-exporter-${TAG}-chrome-mv3.zip" .)
+          (cd mdx-preview/dist && zip -r "../../release-assets/chatgpt-rich-exporter-${TAG}-mdx-preview.zip" .)
+          ls -lh release-assets/
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.pkg.outputs.tag }}"
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" release-assets/*.zip --clobber
+          else
+            gh release create "${TAG}" release-assets/*.zip \
+              --title "ChatGPT Rich Exporter ${TAG}" \
+              --generate-notes
+          fi

@@ -1,5 +1,8 @@
 {
-  "name": "@chatgpt-exporter/mdx-preview",
+  "name": "@chatgpt-rich-exporter/mdx-preview",
+  "version": "0.1.0",
+  "description": "Local React + MDX preview workbench for bundles exported by chatgpt-rich-exporter.",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "scripts": {

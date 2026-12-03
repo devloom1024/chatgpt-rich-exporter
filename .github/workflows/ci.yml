@@ -1,0 +1,90 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - "**"
+    tags-ignore:
+      - "v*"
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  verify-and-package:
+    name: Typecheck, Test & Build Extension ZIP
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Build plugin and mdx-preview
+        run: npm run build
+
+      - name: Package Chrome MV3 extension & mdx-preview ZIPs
+        run: |
+          mkdir -p artifacts
+          SHORT_SHA="${GITHUB_SHA::7}"
+          (cd plugin/.output/chrome-mv3 && zip -r "../../../artifacts/chatgpt-rich-exporter-chrome-mv3-${SHORT_SHA}.zip" .)
+          (cd mdx-preview/dist && zip -r "../../artifacts/chatgpt-rich-exporter-mdx-preview-${SHORT_SHA}.zip" .)
+          ls -lh artifacts/
+
+      - name: Upload Chrome MV3 extension ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: chatgpt-rich-exporter-chrome-mv3-${{ github.sha }}
+          path: artifacts/chatgpt-rich-exporter-chrome-mv3-*.zip
+          retention-days: 30
+
+      - name: Upload mdx-preview ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: chatgpt-rich-exporter-mdx-preview-${{ github.sha }}
+          path: artifacts/chatgpt-rich-exporter-mdx-preview-*.zip
+          retention-days: 14
+
+  auto-pr:
+    name: Auto-create Pull Request
+    needs: verify-and-package
+    if: github.event_name == 'push' && github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Create PR if none exists
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          BRANCH="${GITHUB_REF_NAME}"
+          EXISTING_PR=$(gh pr list --head "${BRANCH}" --base main --state open --json number --jq '.[0].number // empty')
+          if [ -n "${EXISTING_PR}" ]; then
+            echo "Open PR #${EXISTING_PR} already exists for branch ${BRANCH}."
+            exit 0
+          fi
+          gh pr create \
+            --base main \
+            --head "${BRANCH}" \
+            --fill
