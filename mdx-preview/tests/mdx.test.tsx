@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { compileMdx } from "../src/loaders/mdx";
 
 describe("MDX 预览运行时", () => {
-  it("编译受控组件并返回 React 组件", async () => {
-    const component = await compileMdx("<Message role=\"assistant\">你好</Message>");
+  it("编译纯 Markdown 文档并返回 React 组件", async () => {
+    const component = await compileMdx("# 标题\n\n这是一段正文。");
     expect(component).toBeTypeOf("function");
   });
 

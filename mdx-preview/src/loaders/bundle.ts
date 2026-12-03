@@ -19,10 +19,7 @@ export async function loadPreviewFile(file: File): Promise<LoadedPreviewBundle> 
 
     for (const [path, content] of Object.entries(files)) {
       if (!path.startsWith("assets/") || path.endsWith("/")) continue;
-      if (
-        (path.startsWith("assets/dil/") || path.startsWith("assets/widgets/"))
-        && (path.endsWith(".json") || path.endsWith(".js"))
-      ) {
+      if (path.startsWith("assets/widgets/") && path.endsWith(".js")) {
         rawDilFiles.push({ path, text: strFromU8(content) });
         continue;
       }
@@ -32,17 +29,15 @@ export async function loadPreviewFile(file: File): Promise<LoadedPreviewBundle> 
     const interactiveMap: Record<string, InteractiveData> = {};
     for (const { path, text } of rawDilFiles) {
       try {
-        const jsonText = path.endsWith(".js")
-          ? text.replace(/^\s*export\s+default\s+/, "").replace(/;\s*$/, "")
-          : text;
+        const jsonText = text.replace(/^\s*export\s+default\s+/, "").replace(/;\s*$/, "");
         const parsed = JSON.parse(jsonText) as InteractiveData;
         const resolved = rewriteInteractiveAssetUrls(parsed, assetUrls);
         interactiveMap[path] = resolved;
         interactiveMap[`./${path}`] = resolved;
-        const baseName = path.replace(/^assets\/(?:dil|widgets)\//, "").replace(/\.(?:json|js)$/, "");
+        const baseName = path.replace(/^assets\/widgets\//, "").replace(/\.js$/, "");
         if (baseName) interactiveMap[baseName] = resolved;
       } catch {
-        // Ignore malformed DIL/widget asset and allow fallbackMarkdown rendering.
+        // Ignore malformed widget asset and allow fallbackMarkdown rendering.
       }
     }
 

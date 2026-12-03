@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { unzipSync, strFromU8 } from "fflate";
-import { downloadExport, exportBundleSelected, exportSelected } from "../src/core/export";
+import { buildExportFilename, downloadExport, exportBundleSelected, exportSelected } from "../src/core/export";
 import { documentFromMessages } from "../src/core/document";
 import { renderHtml, renderMarkdown } from "../src/core/render";
 import { message, text } from "./fixtures";
@@ -163,6 +163,41 @@ describe("Markdown 和 HTML 导出", () => {
       expect(markdown).not.toContain("```svg");
       expect(Object.keys(files)).toEqual(expect.arrayContaining([expect.stringMatching(/^assets\/svg\//)]));
     }
+  });
+
+  it("SP-050 按格式生成带明确后缀的导出文件名，单条带标题消息优先使用消息主标题", () => {
+    const lesson = message("m3", "assistant", [{ type: "markdown", value: "# 第 03 讲：导体、绝缘体与半导体\n\n正文内容" }], 0);
+    const other = message("m4", "user", [text("继续下一讲")], 1);
+
+    expect(buildExportFilename({
+      documentTitle: "重新组织课程大纲",
+      selectedMessages: [lesson],
+      format: "mdx-package"
+    })).toBe("第 03 讲：导体、绝缘体与半导体-mdx.zip");
+
+    expect(buildExportFilename({
+      documentTitle: "重新组织课程大纲",
+      selectedMessages: [lesson],
+      format: "html-package"
+    })).toBe("第 03 讲：导体、绝缘体与半导体-html.zip");
+
+    expect(buildExportFilename({
+      documentTitle: "重新组织课程大纲",
+      selectedMessages: [lesson],
+      format: "markdown-package"
+    })).toBe("第 03 讲：导体、绝缘体与半导体-markdown.zip");
+
+    expect(buildExportFilename({
+      documentTitle: "重新组织课程大纲",
+      selectedMessages: [lesson],
+      format: "markdown"
+    })).toBe("第 03 讲：导体、绝缘体与半导体.md");
+
+    expect(buildExportFilename({
+      documentTitle: "重新组织课程大纲",
+      selectedMessages: [other, lesson],
+      format: "mdx-package"
+    })).toBe("重新组织课程大纲-mdx.zip");
   });
 });
 

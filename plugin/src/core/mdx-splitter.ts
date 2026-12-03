@@ -231,6 +231,86 @@ function hasInteractiveDescendant(node: VChild): boolean {
   return node.children.some(hasInteractiveDescendant);
 }
 
+function countNodes(node: VChild, predicate: (n: VNode) => boolean): number {
+  if (!isVNode(node)) return 0;
+  let total = predicate(node) ? 1 : 0;
+  for (const child of node.children) total += countNodes(child, predicate);
+  return total;
+}
+
+function hasVisualBoxStyle(props: Record<string, unknown>): boolean {
+  return Boolean(
+    props.background
+    || props.width
+    || props.height
+    || props.size
+    || props.clip
+    || props.radius === "full"
+  );
+}
+
+function hasVisualLayout(root: VNode): boolean {
+  if (root.tag === "box" && hasVisualBoxStyle(root.props)) return true;
+  if (countNodes(root, (n) => n.tag === "svg") > 1) return true;
+
+  const inspectDescendant = (child: VChild): boolean => {
+    if (!isVNode(child)) return false;
+    if (child.tag === "grid" || child.tag === "icon") return true;
+    if (child.tag === "box" && (hasVisualBoxStyle(child.props) || Boolean(child.props.border))) return true;
+    return child.children.some(inspectDescendant);
+  };
+
+  return root.children.some(inspectDescendant);
+}
+
+function tryRenderBarChartAsMarkdown(node: VNode): string | null {
+  const rows: Array<{ label: string; value: string; bold: boolean }> = [];
+  const collectRows = (cur: VChild) => {
+    if (!isVNode(cur)) return;
+    if (cur.tag === "row") {
+      const texts = cur.children.filter((c): c is VNode => isVNode(c) && c.tag === "text");
+      const hasBarBox = cur.children.some((c) => isVNode(c) && c.tag === "box" && hasVisualLayout(c));
+      if (hasBarBox && texts.length >= 2) {
+        const label = plainTextOf(texts[0]).trim();
+        const value = plainTextOf(texts[texts.length - 1]).trim();
+        const bold = texts[0].props.weight === "medium" || texts[0].props.weight === "bold" || texts[0].props.weight === "semibold";
+        if (label && value) {
+          rows.push({ label, value, bold });
+          return;
+        }
+      }
+    }
+    for (const child of cur.children) collectRows(child);
+  };
+  collectRows(node);
+  if (rows.length < 2) return null;
+
+  const parts: string[] = [];
+  const titleNode = findFirstNode(node, (n) => n.tag === "title");
+  if (titleNode) parts.push(`### ${plainTextOf(titleNode).trim()}`);
+  const captions = node.children.filter((c): c is VNode => isVNode(c) && c.tag === "caption");
+  const firstRowIdx = node.children.findIndex((c) => isVNode(c) && (c.tag === "row" || c.tag === "__fragment__"));
+  for (const cap of captions) {
+    const capIdx = node.children.indexOf(cap);
+    if (firstRowIdx >= 0 && capIdx < firstRowIdx) {
+      parts.push(`> ${plainTextOf(cap).trim()}`);
+    }
+  }
+  const esc = (v: string) => v.replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
+  parts.push([
+    "| 项目 | 数值 |",
+    "| --- | ---: |",
+    ...rows.map((r) => `| ${r.bold ? `**${esc(r.label)}**` : esc(r.label)} | ${esc(r.value)} |`)
+  ].join("\n"));
+  for (const cap of captions) {
+    const capIdx = node.children.indexOf(cap);
+    if (firstRowIdx < 0 || capIdx > firstRowIdx) {
+      parts.push(`> ${plainTextOf(cap).trim()}`);
+    }
+  }
+  return parts.join("\n\n");
+}
+
 function findFirstNode(node: VChild, predicate: (n: VNode) => boolean): VNode | undefined {
   if (!isVNode(node)) return undefined;
   if (predicate(node)) return node;
@@ -693,12 +773,15 @@ export function splitDilToIdiomaticMdx(
     }
 
     const isInteractive = hasInteractiveDescendant(node);
-    const isCard = isVNode(node) && node.tag === "card";
+    const isContainer = isVNode(node) && (node.tag === "card" || node.tag === "box" || node.tag === "grid");
+    const svgCount = countNodes(node, (n) => n.tag === "svg");
+    const isVisualContainer = isContainer && (node.tag === "grid" || hasVisualLayout(node));
 
-    if (isInteractive) {
+    if (isInteractive || isVisualContainer) {
       if (target === "markdown") {
         if (isVNode(node)) {
-          chunks.push(renderInteractiveCardAsObsidianCallout(node, interactive.appData, svgAssets, safePrefix, extractSvgFiles));
+          const barChartMd = !isInteractive ? tryRenderBarChartAsMarkdown(node) : null;
+          chunks.push(barChartMd || renderInteractiveCardAsObsidianCallout(node, interactive.appData, svgAssets, safePrefix, extractSvgFiles));
         }
         continue;
       }
@@ -708,7 +791,7 @@ export function splitDilToIdiomaticMdx(
       const widgetPath = `assets/widgets/${widgetId}.js`;
       const varName = `widget${globalNum}`;
       const titleNode = findFirstNode(node, (n) => n.tag === "title");
-      const title = titleNode ? plainTextOf(titleNode).trim() : `交互组件 ${localNum}`;
+      const title = titleNode ? plainTextOf(titleNode).trim() : (isInteractive ? `交互组件 ${localNum}` : `可视化图表 ${localNum}`);
       const normalizedAppData = normalizeInteractiveImageUrls(interactive.appData);
       const widgetData: InteractiveData = {
         kind: "dil",
@@ -723,7 +806,7 @@ export function splitDilToIdiomaticMdx(
       continue;
     }
 
-    if (isCard) {
+    if (isContainer && svgCount === 1) {
       const svgNode = findFirstNode(node, (n) => n.tag === "svg");
       if (svgNode) {
         const captionNode = findFirstNode(node, (n) => n.tag === "caption");
@@ -747,7 +830,9 @@ export function splitDilToIdiomaticMdx(
         chunks.push(extraLines.join("\n\n"));
         continue;
       }
+    }
 
+    if (isVNode(node) && node.tag === "card") {
       const cardMd = node.children
         .map((c) => renderStaticBlockMarkdown(c, interactive.appData, usedComponents, target))
         .filter(Boolean)

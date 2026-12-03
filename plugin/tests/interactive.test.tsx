@@ -230,6 +230,70 @@ DIL.render(__dil.jsx(()=>{
     }
   });
 
+  it("非 SVG 可视化卡片（如柱状图）在 MDX 中保留为组件渲染、在 Markdown 资源包中转为表格，且单 SVG box 正常提取", () => {
+    const chartDil: InteractiveData = {
+      kind: "dil",
+      constants: { "0": "常见金属的电导率对比", "1": "单位：10⁶ S/m", "2": "补充参考数据", "3": "三类材料谱图" },
+      code: `function __dilSafe(evaluate,failureValue){try{return evaluate()}catch{return failureValue}}
+DIL.render(__dil.jsx(()=>{
+  const __dilConstants = DIL.useConstants();
+  return __dil.jsx(__dil.Fragment,null,
+    __dil.jsx("card",{"gap":3},
+      __dil.jsx("title",null,__dilConstants["0"]),
+      __dil.jsx("caption",null,__dilConstants["1"]),
+      __dilSafe(()=>([{n:"银",v:63},{n:"铜",v:59.6}].map((item)=>
+        __dil.jsx("row",{"align":"center","gap":2},
+          __dil.jsx("text",{"weight":item.n==="铜"?"medium":"normal","width":"25px","size":"sm"},item.n),
+          __dil.jsx("box",{"flex":1},
+            __dil.jsx("box",{"height":"23px","radius":"sm","background":"surface-tertiary","clip":true},
+              __dil.jsx("box",{"height":"23px","radius":"sm","width":\`\${item.v/63*100}%\`,"background":item.n==="铜"?"#bf8b50":"#879bb1"})
+            )
+          ),
+          __dil.jsx("text",{"width":"40px","textAlign":"end","tabularNums":true,"size":"sm"},item.v.toFixed(1))
+        )
+      )),[]),
+      __dil.jsx("caption",null,__dilConstants["2"])
+    ),
+    __dil.jsx("box",{"border":true,"radius":"lg","padding":3,"gap":2},
+      __dil.jsx("svg",{"viewBox":"0 0 200 60"},__dil.jsx("rect",{"x":0,"y":0,"width":200,"height":20})),
+      __dil.jsx("caption",null,__dilConstants["3"])
+    )
+  );
+}));`
+    };
+    const doc = createConversationDocument("https://chatgpt.com/c/demo", "柱状图测试", {
+      source: "api-json",
+      messages: [
+        { id: "c1", role: "assistant", label: "assistant", order: 0, blocks: [{ type: "markdown", value: "# 保底" }], interactive: chartDil }
+      ]
+    });
+
+    const mdxPkg = exportDocumentSelected(doc, ["c1"], "mdx-package");
+    expect(mdxPkg.ok).toBe(true);
+    if (mdxPkg.ok) {
+      const files = unzipSync(Uint8Array.from(atob(mdxPkg.content), (ch) => ch.charCodeAt(0)));
+      const mdx = strFromU8(files["conversation.mdx"]);
+      // Bar chart preserved as faithful visual widget, NOT flattened into blockquote!
+      expect(mdx).toContain('title={"常见金属的电导率对比"}');
+      expect(mdx).toContain("data={widget1}");
+      expect(mdx).not.toContain("> 银");
+      // Single-SVG <box border> extracted cleanly as standalone SVG!
+      expect(mdx).toContain("![三类材料谱图](./assets/svg/c1-diagram-1.svg)");
+      expect(files["assets/svg/c1-diagram-1.svg"]).toBeDefined();
+    }
+
+    const mdPkg = exportDocumentSelected(doc, ["c1"], "markdown-package");
+    expect(mdPkg.ok).toBe(true);
+    if (mdPkg.ok) {
+      const files = unzipSync(Uint8Array.from(atob(mdPkg.content), (ch) => ch.charCodeAt(0)));
+      const md = strFromU8(files["conversation.md"]);
+      expect(md).toContain("### 常见金属的电导率对比");
+      expect(md).toContain("| 项目 | 数值 |");
+      expect(md).toContain("| **铜** | 59.6 |");
+      expect(md).toContain("![三类材料谱图](./assets/svg/c1-diagram-1.svg)");
+    }
+  });
+
   it("AsyncImageGroup 还原 Bento 拼图并支持点击灯箱，AsyncImage 按比例裁剪且不输出杂乱来源标题", async () => {
     const img = (n: number) => ({
       content_url: `https://example.com/img-${n}.jpg`,

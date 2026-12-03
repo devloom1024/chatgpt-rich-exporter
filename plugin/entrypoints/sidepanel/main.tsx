@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { Button, Checkbox, Select } from "../../src/components/ui";
 import { localizeDocumentImages, type AssetProgress } from "../../src/core/assets";
 import { createHtmlBundle, createMarkdownBundle, createMdxBundle, renderSingleMarkdownWithSplits } from "../../src/core/bundle";
-import { exportDocumentSelected, packBundleToZipBytes } from "../../src/core/export";
+import { buildExportFilename, exportDocumentSelected, packBundleToZipBytes } from "../../src/core/export";
 import type { MdxSplitResult, SplitTarget } from "../../src/core/mdx-splitter";
 import type {
   ConversationDocument,
@@ -75,15 +75,6 @@ const errorLabel = (code: string) => ({
   UNSUPPORTED_FORMAT: "不支持当前导出格式",
   STALE_SELECTION: "当前页面消息已更新，请重新选择"
 }[code] || code);
-
-function sanitizeFilename(title: string | undefined, extension: string): string {
-  const cleaned = (title || "")
-    .replace(/[\\/:*?"<>|\x00-\x1f]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 80);
-  return `${cleaned || "chatgpt-conversation"}.${extension}`;
-}
 
 function queryActiveTab(): Promise<{ id?: number; url?: string } | undefined> {
   if (typeof chrome === "undefined" || !chrome.tabs) return Promise.resolve(undefined);
@@ -449,13 +440,17 @@ function App() {
       }
 
       const rawDoc = (value as { document: ConversationDocument }).document;
+      const selectedMessages = rawDoc.messages.filter((m) => orderedIds.includes(m.id));
+      const singleId = selectedMessages.length === 1 ? selectedMessages[0].id : undefined;
 
       if (format === "markdown") {
         setExportProgress({ stage: "packing", completed: 1, total: 1, failed: 0, label: "正在生成 Markdown…" });
-        const hasDil = rawDoc.messages.some((m) => orderedIds.includes(m.id) && m.interactive?.kind === "dil" && Boolean(m.interactive.code));
+        const hasDil = selectedMessages.some((m) => m.interactive?.kind === "dil" && Boolean(m.interactive.code));
         let mdContent = "";
+        let singleSplitMd: string | undefined;
         if (hasDil) {
           const preSplit = await splitMdxInSandbox(rawDoc, "markdown", false);
+          singleSplitMd = singleId ? preSplit?.[singleId]?.markdown : undefined;
           mdContent = renderSingleMarkdownWithSplits(rawDoc, orderedIds, preSplit);
         } else {
           const rendered = exportDocumentSelected(rawDoc, orderedIds, "markdown");
@@ -468,7 +463,12 @@ function App() {
         }
         await triggerBlobDownload(
           new Blob([mdContent], { type: "text/markdown;charset=utf-8" }),
-          sanitizeFilename(rawDoc.title || response?.title, "md")
+          buildExportFilename({
+            documentTitle: rawDoc.title || response?.title,
+            selectedMessages,
+            splitMarkdown: singleSplitMd,
+            format: "markdown"
+          })
         );
         setExportProgress({ stage: "done", completed: 1, total: 1, failed: 0, label: "导出完成" });
         clearProgressTimerRef.current = setTimeout(() => setExportProgress(null), 3000);
@@ -506,7 +506,15 @@ function App() {
 
       const zipBytes = packBundleToZipBytes(bundle);
       const blob = new Blob([zipBytes as unknown as BlobPart], { type: "application/zip" });
-      await triggerBlobDownload(blob, sanitizeFilename(localizedDoc.title || response?.title, "zip"));
+      await triggerBlobDownload(
+        blob,
+        buildExportFilename({
+          documentTitle: localizedDoc.title || response?.title,
+          selectedMessages,
+          splitMarkdown: singleId ? preSplit?.[singleId]?.markdown : undefined,
+          format
+        })
+      );
 
       const doneLabel = failedCount > 0
         ? `导出完成（${failedCount} 张图片下载失败，已保留原链接）`

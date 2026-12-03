@@ -151,6 +151,11 @@ function DilText({ props, children }: { props: Record<string, unknown>; children
   else if (props.size === "sm") style.fontSize = "13px";
   else if (props.size === "lg") style.fontSize = "17px";
   else if (props.size === "xl") style.fontSize = "20px";
+  if (typeof props.width === "string") {
+    style.width = props.width;
+    style.flexShrink = 0;
+  }
+  if (props.flex != null) style.flex = props.flex as CSSProperties["flex"];
   if (typeof props.textAlign === "string") style.textAlign = props.textAlign as CSSProperties["textAlign"];
   if (props.tabularNums) style.fontVariantNumeric = "tabular-nums";
   return <div className="dil-text" style={style}>{children}</div>;
@@ -241,12 +246,14 @@ function renderDilPrimitive(type: string, rawProps: Record<string, unknown> | nu
         background: colorValue(props.background, BG_COLOR_MAP),
         borderRadius: props.radius ? (RADIUS_SCALE[String(props.radius)] || String(props.radius)) : undefined,
         border: props.border ? "1px solid var(--dil-border, #e2e8f0)" : undefined,
+        overflow: props.clip ? "hidden" : undefined,
         flex: props.flex != null ? (props.flex as CSSProperties["flex"]) : undefined,
+        minWidth: props.flex != null ? 0 : undefined,
         width: typeof props.width === "string" ? props.width : size,
         height: typeof props.height === "string" ? props.height : size,
         alignItems: size ? "center" : mapAlign(props.align),
         justifyContent: size ? "center" : mapJustify(props.justify),
-        flexShrink: size ? 0 : undefined
+        flexShrink: size || props.width ? 0 : undefined
       };
       return <div key={key} className="dil-box" style={style}>{children}</div>;
     }

@@ -16,18 +16,23 @@ body.vscode-dark .mdx-widget-wrap,
 body.vscode-dark .mdx-gallery-wrap,
 body.vscode-dark .mdx-grid-wrap,
 .vscode-dark .dil-root {
-  --dil-bg: #181818;
-  --dil-surface: #212121;
-  --dil-surface-soft: #1b1b1b;
-  --dil-border: #2c2c2c;
-  --dil-border-strong: #3a3a3a;
+  --dil-bg: #0e0e0e;
+  --dil-surface: #181818;
+  --dil-surface-2: #161616;
+  --dil-surface-3: #212121;
+  --dil-hover: #2c2c2c;
+  --dil-border: rgba(255, 255, 255, 0.10);
+  --dil-border-strong: rgba(255, 255, 255, 0.16);
   --dil-text: #ededed;
-  --dil-text-muted: #9e9e9e;
-  --dil-accent: #10a37f;
-  --dil-accent-bg: rgba(16, 163, 127, 0.16);
-  --dil-btn-primary-bg: #ededed;
-  --dil-btn-primary-text: #0e0e0e;
-  --dil-card-shadow: 0 1px 2px rgba(0, 0, 0, 0.42);
+  --dil-title: #f5f5f5;
+  --dil-muted: #a3a3a3;
+  --dil-subtle: #7a7a7a;
+  --dil-primary-bg: #ffffff;
+  --dil-primary-fg: #0d0d0d;
+  --dil-accent: #ededed;
+  --dil-accent-bg: rgba(255, 255, 255, 0.09);
+  --dil-accent-border: rgba(255, 255, 255, 0.26);
+  --dil-accent-fg: #f5f5f5;
 }
 `;
 

@@ -121,6 +121,62 @@ export async function downloadExportAsync(
   }
 }
 
+function extractHeadingFromMarkdown(text?: string): string {
+  if (!text) return "";
+  const match = /^\s*#{1,3}\s+(.+)$/m.exec(text);
+  if (!match) return "";
+  return match[1]
+    .replace(/[*_`~]/g, "")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .trim();
+}
+
+export function extractSingleMessageTitle(message?: Message, splitMarkdown?: string): string | undefined {
+  if (!message) return undefined;
+  const candidates: Array<string | undefined> = [
+    splitMarkdown,
+    message.interactive?.fallbackMarkdown
+  ];
+  for (const block of message.blocks) {
+    if (block.type === "markdown" || block.type === "text") {
+      candidates.push(block.value);
+    }
+  }
+  for (const candidate of candidates) {
+    const heading = extractHeadingFromMarkdown(candidate);
+    if (heading) return heading;
+  }
+  return undefined;
+}
+
+export function buildExportFilename(options: {
+  documentTitle?: string;
+  selectedMessages?: Message[];
+  splitMarkdown?: string;
+  format: ExportFormat;
+}): string {
+  const singleMessage = options.selectedMessages?.length === 1 ? options.selectedMessages[0] : undefined;
+  const preferredTitle = extractSingleMessageTitle(singleMessage, options.splitMarkdown) || options.documentTitle;
+  const base = (preferredTitle || "")
+    .replace(/[\\/:*?"<>|\x00-\x1f]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 80) || "chatgpt-conversation";
+
+  switch (options.format) {
+    case "html-package":
+      return `${base}-html.zip`;
+    case "mdx-package":
+      return `${base}-mdx.zip`;
+    case "markdown-package":
+      return `${base}-markdown.zip`;
+    case "markdown":
+      return `${base}.md`;
+    case "html":
+      return `${base}.html`;
+  }
+}
+
 function bytesToBase64(bytes: Uint8Array): string {
   let binary = "";
   const chunkSize = 0x8000;

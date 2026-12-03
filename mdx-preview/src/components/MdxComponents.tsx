@@ -1,5 +1,5 @@
 import { createContext, useContext, useState } from "react";
-import type { ElementType, ImgHTMLAttributes, PropsWithChildren, ReactNode } from "react";
+import type { ElementType, ImgHTMLAttributes, ReactNode } from "react";
 import type { InteractiveData } from "../../../plugin/src/core/contracts";
 import { DilRenderer } from "../../../plugin/src/core/dil-runtime";
 
@@ -12,22 +12,6 @@ function useResolvedAssetUrl(src?: string): string {
   const normalized = src.replace(/^\.\//, "");
   const mapped = assetUrls[src] || assetUrls[normalized];
   return safeImageUrl(mapped || src);
-}
-
-export function Message({ role, label, children }: PropsWithChildren<{ role?: string; label?: string }>) {
-  const display = role === "user" ? "你" : role === "assistant" ? "ChatGPT" : (label || role || "消息");
-  return (
-    <article className={`mdx-message ${role || ""}`}>
-      {role === "user" ? <div className="mdx-user-bubble">{children}</div> : <>
-        {role !== "assistant" && <h2>{display}</h2>}
-        <div className="mdx-prose">{children}</div>
-      </>}
-    </article>
-  );
-}
-
-export function TextBlock({ value }: { value: string }) {
-  return <p>{value}</p>;
 }
 
 export function MarkdownBlock({ value }: { value: string }) {
@@ -46,22 +30,6 @@ export function MarkdownBlock({ value }: { value: string }) {
     }
     return <span key={index}>{line}<br /></span>;
   })}</div>;
-}
-
-export function InteractiveDil({
-  id,
-  src,
-  data,
-  fallbackMarkdown
-}: {
-  id?: string;
-  src?: string;
-  data?: InteractiveData;
-  fallbackMarkdown?: string;
-}) {
-  const interactiveMap = useContext(InteractiveDilContext);
-  const interactive = data || (id ? interactiveMap[id] : undefined) || (src ? interactiveMap[src] : undefined);
-  return <DilRenderer interactive={interactive} fallbackMarkdown={fallbackMarkdown} />;
 }
 
 export function InteractiveWidget({
@@ -196,10 +164,6 @@ export function FileCite({ name, pages }: { name: string; pages?: string }) {
   return <span className="dil-file-cite">📄 {name}{pages ? ` P.${pages}` : ""}</span>;
 }
 
-export function ConversationTable({ headers, rows }: { headers: string[]; rows: string[][] }) {
-  return <table><thead><tr>{headers.map((header) => <th key={header}>{header}</th>)}</tr></thead><tbody>{rows.map((row, rowIndex) => <tr key={rowIndex}>{row.map((cell, cellIndex) => <td key={cellIndex}>{cell}</td>)}</tr>)}</tbody></table>;
-}
-
 function formatLatexReadable(latex: string): string {
   return latex
     .replace(/\\boxed\{([^{}]+)\}/g, "$1")
@@ -227,18 +191,9 @@ export function SvgBlock({ src, markup }: { src?: string; markup?: string }) {
   return <img src={resolved} alt="SVG 图形" />;
 }
 
-export function ImageBlock({ src, alt }: { src: string; alt?: string }) {
-  const resolved = useResolvedAssetUrl(src);
-  return <img src={resolved} alt={alt || ""} />;
-}
-
 function MdxImg({ src, alt, ...rest }: ImgHTMLAttributes<HTMLImageElement>) {
   const resolved = useResolvedAssetUrl(src);
   return <img {...rest} src={resolved} alt={alt || ""} loading="lazy" referrerPolicy="no-referrer" />;
-}
-
-export function LinkBlock({ href, label }: { href: string; label: string }) {
-  return <a href={href} target="_blank" rel="noreferrer">{label}</a>;
 }
 
 export function UnknownBlock({ component, fallback }: { component: string; fallback?: ReactNode }) {
@@ -247,19 +202,12 @@ export function UnknownBlock({ component, fallback }: { component: string; fallb
 
 export const mdxComponents = {
   img: MdxImg,
-  Message,
-  TextBlock,
-  MarkdownBlock,
-  InteractiveDil,
   InteractiveWidget,
   ImageGallery,
   ImageGrid,
   FileCite,
-  ConversationTable,
   Formula,
   SvgBlock,
-  ImageBlock,
-  LinkBlock,
   UnknownBlock
 };
 
