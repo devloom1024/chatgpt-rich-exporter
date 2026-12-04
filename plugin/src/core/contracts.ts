@@ -60,6 +60,16 @@ export type ConversationMetadata = {
   messageCount: number;
 };
 
+export type ExportPageNavigation = {
+  indexHref?: string;
+  indexLabel?: string;
+  prevHref?: string;
+  prevLabel?: string;
+  nextHref?: string;
+  nextLabel?: string;
+  positionLabel?: string;
+};
+
 export type ConversationDocument = {
   id: string;
   title: string;
@@ -69,6 +79,7 @@ export type ConversationDocument = {
   assets: ExportAsset[];
   metadata: ConversationMetadata;
   fidelity?: FidelitySnapshot;
+  navigation?: ExportPageNavigation;
 };
 
 export type ExportBundleFile = {
@@ -112,6 +123,29 @@ export type PageResult = {
 };
 
 export type ExportFormat = "markdown" | "markdown-package" | "mdx-package" | "html" | "html-package";
+export type ExportSplitMode = "single" | "per-message";
+export type PerMessageNaming = "index-title" | "index-role" | "title-only";
+
+export type ExportSettings = {
+  splitMode: ExportSplitMode;
+  perMessageNaming: PerMessageNaming;
+  includeIndex: boolean;
+  showBlockTrimControls: boolean;
+  hideExcludedBlocks: boolean;
+  resetSelectionAfterExport: boolean;
+};
+
+export const DEFAULT_EXPORT_SETTINGS: ExportSettings = {
+  splitMode: "single",
+  perMessageNaming: "index-title",
+  includeIndex: true,
+  showBlockTrimControls: true,
+  hideExcludedBlocks: false,
+  resetSelectionAfterExport: false
+};
+
+export type MessageExclusions = Record<string, number[]>;
+
 export type ExportResult =
   | { ok: true; content: string; mime: string; extension: "md" | "html"; encoding?: "utf8" }
   | { ok: true; content: string; mime: "application/zip"; extension: "zip"; encoding: "base64" }

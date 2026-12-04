@@ -1,7 +1,14 @@
 import { zipSync, strToU8 } from "fflate";
-import type { ConversationDocument, ExportBundle, ExportFormat, ExportResult, Message } from "./contracts";
-import { createHtmlBundle, createMarkdownBundle, createMdxBundle } from "./bundle";
+import type { ConversationDocument, ExportBundle, ExportFormat, ExportResult, ExportSplitMode, Message } from "./contracts";
+import {
+  createHtmlBundle,
+  createMarkdownBundle,
+  createMdxBundle,
+  createPlainMarkdownFilesBundle,
+  type BundleExportOptions
+} from "./bundle";
 import { selectMessages } from "./document";
+import { applyMessageExclusions } from "./segments";
 import { render, renderInteractiveHtml } from "./render";
 
 export function exportSelected(
@@ -46,18 +53,31 @@ export function packBundleToZipBytes(bundle: ExportBundle): Uint8Array {
 export function exportBundleSelected(
   document: ConversationDocument,
   selectedIds: string[],
-  format: ExportFormat | string
+  format: ExportFormat | string,
+  options: BundleExportOptions = {}
 ): ExportResult {
   if (selectedIds.length === 0) return { ok: false, errorCode: "NO_SELECTION" };
   if (format !== "markdown-package" && format !== "mdx-package" && format !== "html-package") {
     return { ok: false, errorCode: "UNSUPPORTED_FORMAT" };
   }
 
+  const filteredDoc = applyMessageExclusions(selectMessages(document, selectedIds), options.exclusions);
+  if (filteredDoc.messages.length === 0) {
+    return { ok: false, errorCode: "EMPTY_EXPORT" };
+  }
+
+  const bundleOptions: BundleExportOptions = {
+    splitMode: options.splitMode,
+    perMessageNaming: options.perMessageNaming,
+    includeIndex: options.includeIndex
+  };
+  const filteredIds = filteredDoc.messages.map((m) => m.id);
+
   const bundle = format === "markdown-package"
-    ? createMarkdownBundle(document, selectedIds)
+    ? createMarkdownBundle(filteredDoc, filteredIds, undefined, bundleOptions)
     : format === "html-package"
-      ? createHtmlBundle(document, selectedIds)
-      : createMdxBundle(document, selectedIds);
+      ? createHtmlBundle(filteredDoc, filteredIds, bundleOptions)
+      : createMdxBundle(filteredDoc, filteredIds, undefined, bundleOptions);
   if (!bundle.files.some((file) => typeof file.content === "string" && file.content.trim())) {
     return { ok: false, errorCode: "EMPTY_EXPORT" };
   }
@@ -74,14 +94,36 @@ export function exportBundleSelected(
 export function exportDocumentSelected(
   document: ConversationDocument,
   selectedIds: string[],
-  format: ExportFormat | string
+  format: ExportFormat | string,
+  options: BundleExportOptions = {}
 ): ExportResult {
   if (format === "markdown-package" || format === "mdx-package" || format === "html-package") {
-    return exportBundleSelected(document, selectedIds, format);
+    return exportBundleSelected(document, selectedIds, format, options);
   }
+  if (selectedIds.length === 0) return { ok: false, errorCode: "NO_SELECTION" };
+  const selectedDoc = applyMessageExclusions(selectMessages(document, selectedIds), options.exclusions);
+  if (selectedDoc.messages.length === 0) return { ok: false, errorCode: "EMPTY_EXPORT" };
+  const filteredIds = selectedDoc.messages.map((m) => m.id);
+
+  if (format === "markdown" && options.splitMode === "per-message" && selectedDoc.messages.length >= 2) {
+    const bundle = createPlainMarkdownFilesBundle(selectedDoc, filteredIds, undefined, {
+      perMessageNaming: options.perMessageNaming,
+      includeIndex: options.includeIndex
+    });
+    if (!bundle.files.some((file) => typeof file.content === "string" && file.content.trim())) {
+      return { ok: false, errorCode: "EMPTY_EXPORT" };
+    }
+    const archive = packBundleToZipBytes(bundle);
+    return {
+      ok: true,
+      content: bytesToBase64(archive),
+      mime: "application/zip",
+      extension: "zip",
+      encoding: "base64"
+    };
+  }
+
   if (format === "html") {
-    if (selectedIds.length === 0) return { ok: false, errorCode: "NO_SELECTION" };
-    const selectedDoc = selectMessages(document, selectedIds);
     const hasInteractive = selectedDoc.messages.some((message) => message.interactive?.kind === "dil" && Boolean(message.interactive.code));
     if (hasInteractive) {
       return {
@@ -92,7 +134,7 @@ export function exportDocumentSelected(
       };
     }
   }
-  return exportSelected(document.messages, selectedIds, format);
+  return exportSelected(selectedDoc.messages, filteredIds, format);
 }
 
 export function downloadExport(
@@ -154,6 +196,7 @@ export function buildExportFilename(options: {
   selectedMessages?: Message[];
   splitMarkdown?: string;
   format: ExportFormat;
+  splitMode?: ExportSplitMode;
 }): string {
   const singleMessage = options.selectedMessages?.length === 1 ? options.selectedMessages[0] : undefined;
   const preferredTitle = extractSingleMessageTitle(singleMessage, options.splitMarkdown) || options.documentTitle;
@@ -171,6 +214,9 @@ export function buildExportFilename(options: {
     case "markdown-package":
       return `${base}-markdown.zip`;
     case "markdown":
+      if (options.splitMode === "per-message" && (options.selectedMessages?.length ?? 0) >= 2) {
+        return `${base}-markdown-files.zip`;
+      }
       return `${base}.md`;
     case "html":
       return `${base}.html`;

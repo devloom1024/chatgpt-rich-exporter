@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { unzipSync, strFromU8 } from "fflate";
-import { buildExportFilename, downloadExport, exportBundleSelected, exportSelected } from "../src/core/export";
+import {
+  buildExportFilename,
+  downloadExport,
+  exportBundleSelected,
+  exportDocumentSelected,
+  exportSelected
+} from "../src/core/export";
 import { documentFromMessages } from "../src/core/document";
 import { renderHtml, renderMarkdown } from "../src/core/render";
 import { message, text } from "./fixtures";
@@ -198,6 +204,144 @@ describe("Markdown 和 HTML 导出", () => {
       selectedMessages: [other, lesson],
       format: "mdx-package"
     })).toBe("重新组织课程大纲-mdx.zip");
+
+    expect(buildExportFilename({
+      documentTitle: "重新组织课程大纲",
+      selectedMessages: [other, lesson],
+      format: "markdown",
+      splitMode: "per-message"
+    })).toBe("重新组织课程大纲-markdown-files.zip");
+
+    expect(buildExportFilename({
+      documentTitle: "重新组织课程大纲",
+      selectedMessages: [lesson],
+      format: "markdown",
+      splitMode: "per-message"
+    })).toBe("第 03 讲：导体、绝缘体与半导体.md");
+  });
+
+  it("SP-051 Markdown 资源包支持每条消息独立文件、目录索引与 ../assets/ 相对路径重写", () => {
+    const doc = documentFromMessages([
+      message("m1", "user", [text("介绍一下欧姆定律")], 0),
+      message("m2", "assistant", [
+        { type: "markdown", value: "# 欧姆定律\n\n正文说明\n\n不想导出的附言" },
+        { type: "svg", markup: '<svg viewBox="0 0 10 10"><rect width="10" height="10"/></svg>' }
+      ], 1)
+    ]);
+
+    const result = exportBundleSelected(doc, ["m1", "m2"], "markdown-package", {
+      splitMode: "per-message",
+      perMessageNaming: "index-title",
+      includeIndex: true,
+      exclusions: { m2: [2] }
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      const files = unzipSync(base64ToBytes(result.content));
+      const names = Object.keys(files);
+      expect(names).toContain("index.md");
+      expect(names).toContain("manifest.json");
+      expect(names).toContain("messages/01-介绍一下欧姆定律.md");
+      expect(names).toContain("messages/02-欧姆定律.md");
+      expect(names).toEqual(expect.arrayContaining([expect.stringMatching(/^assets\/svg\//)]));
+
+      const indexMd = strFromU8(files["index.md"]!);
+      expect(indexMd).toContain("messages/");
+      const m2Md = strFromU8(files["messages/02-欧姆定律.md"]!);
+      expect(m2Md).toContain("# 欧姆定律");
+      expect(m2Md).toContain("正文说明");
+      expect(m2Md).not.toContain("不想导出的附言");
+      expect(m2Md).toContain("../assets/svg/");
+
+      const manifest = JSON.parse(strFromU8(files["manifest.json"]!));
+      expect(manifest.mode).toBe("per-message");
+      expect(manifest.messageFiles).toHaveLength(2);
+    }
+  });
+
+  it("SP-052 纯 Markdown 分文件模式在多条消息时打包 ZIP，单条保持 .md", () => {
+    const doc = documentFromMessages([
+      message("m1", "user", [text("问题一")], 0),
+      message("m2", "assistant", [{ type: "markdown", value: "# 回答一\n\n内容" }], 1)
+    ]);
+
+    const multi = exportDocumentSelected(doc, ["m1", "m2"], "markdown", {
+      splitMode: "per-message",
+      perMessageNaming: "index-role",
+      includeIndex: false
+    });
+    expect(multi).toMatchObject({ ok: true, mime: "application/zip", extension: "zip" });
+    if (multi.ok) {
+      const files = unzipSync(base64ToBytes(multi.content));
+      expect(files["index.md"]).toBeUndefined();
+      expect(files["messages/01-你.md"]).toBeDefined();
+      expect(files["messages/02-ChatGPT.md"]).toBeDefined();
+    }
+
+    const single = exportDocumentSelected(doc, ["m2"], "markdown", {
+      splitMode: "per-message"
+    });
+    expect(single).toMatchObject({ ok: true, extension: "md" });
+  });
+
+  it("SP-053 HTML 与 MDX 资源包均支持每条消息独立文件，共享运行时与资源并支持重名去重", () => {
+    const doc = {
+      ...documentFromMessages([
+        message("m1", "assistant", [
+          { type: "markdown", value: "# 同名章节\n\n第一条正文" },
+          { type: "image", src: "assets/images/img-a.png", alt: "图A" }
+        ], 0),
+        message("m2", "assistant", [
+          { type: "markdown", value: "# 同名章节\n\n第二条正文" },
+          { type: "formula", value: "E=mc^2", display: "block" }
+        ], 1)
+      ]),
+      assets: [{
+        id: "img-a",
+        kind: "image" as const,
+        mime: "image/png",
+        localPath: "assets/images/img-a.png",
+        content: new Uint8Array([137, 80, 78, 71]),
+        status: "downloaded" as const
+      }]
+    };
+
+    const htmlRes = exportBundleSelected(doc, ["m1", "m2"], "html-package", {
+      splitMode: "per-message",
+      perMessageNaming: "title-only",
+      includeIndex: true
+    });
+    expect(htmlRes.ok).toBe(true);
+    if (htmlRes.ok) {
+      const files = unzipSync(base64ToBytes(htmlRes.content));
+      expect(files["index.html"]).toBeDefined();
+      expect(files["runtime.js"]).toBeDefined();
+      expect(files["assets/images/img-a.png"]).toBeDefined();
+      expect(files["messages/同名章节.html"]).toBeDefined();
+      expect(files["messages/同名章节-2.html"]).toBeDefined();
+      const firstPage = strFromU8(files["messages/同名章节.html"]!);
+      expect(firstPage).toContain('src="../runtime.js"');
+      expect(firstPage).toContain("../assets/images/img-a.png");
+      expect(firstPage).toContain("../index.html");
+      expect(firstPage).toContain("1 / 2");
+    }
+
+    const mdxRes = exportBundleSelected(doc, ["m1", "m2"], "mdx-package", {
+      splitMode: "per-message",
+      perMessageNaming: "index-title",
+      includeIndex: true
+    });
+    expect(mdxRes.ok).toBe(true);
+    if (mdxRes.ok) {
+      const files = unzipSync(base64ToBytes(mdxRes.content));
+      expect(files["runtime/components.js"]).toBeDefined();
+      expect(files["messages/01-同名章节.mdx"]).toBeDefined();
+      expect(files["messages/02-同名章节.mdx"]).toBeDefined();
+      expect(strFromU8(files["messages/01-同名章节.mdx"]!)).toContain("../assets/images/img-a.png");
+      expect(strFromU8(files["messages/02-同名章节.mdx"]!)).toContain('from "../runtime/components.js"');
+      expect(strFromU8(files["README.md"]!)).toContain("## 消息索引");
+    }
   });
 });
 

@@ -6,6 +6,8 @@ import { KATEX_INLINE_CSS } from "./generated-katex-css";
 import { MathFormula } from "./math";
 
 const SvgContext = createContext(false);
+type TopLevelItemWrapper = (index: number, child: ReactNode) => ReactNode;
+const TopLevelWrapperContext = createContext<TopLevelItemWrapper | null>(null);
 const RadioGroupContext = createContext<{
   name: string;
   value: string;
@@ -1111,12 +1113,38 @@ function compileDilRoot(interactive: InteractiveData): React.ComponentType | nul
   runner(...paramValues);
 
   const renderedElement = renderedRef.current;
+  const renderWrappedTree = (tree: ReactNode, wrapItem: TopLevelItemWrapper | null): ReactNode => {
+    if (!wrapItem) return tree;
+    if (React.isValidElement(tree) && tree.type === React.Fragment) {
+      const rawChildren = (tree.props as { children?: ReactNode }).children;
+      const list = Array.isArray(rawChildren) ? rawChildren : [rawChildren];
+      return (
+        <>
+          {list.map((child, index) => {
+            if (child === null || child === undefined || typeof child === "boolean") return null;
+            return <React.Fragment key={index}>{wrapItem(index, child)}</React.Fragment>;
+          })}
+        </>
+      );
+    }
+    if (tree === null || tree === undefined || typeof tree === "boolean") return null;
+    return wrapItem(0, tree);
+  };
+
   if (React.isValidElement(renderedElement) && typeof renderedElement.type === "function") {
-    return renderedElement.type as React.ComponentType;
+    const RawRoot = renderedElement.type as (props: Record<string, unknown>) => ReactNode;
+    return function WrappedDilRoot() {
+      const wrapItem = useContext(TopLevelWrapperContext);
+      const tree = RawRoot({});
+      return <>{renderWrappedTree(tree, wrapItem)}</>;
+    };
   }
   if (renderedElement != null) {
     const staticEl = renderedElement;
-    return function StaticDilRoot() { return <>{staticEl}</>; };
+    return function StaticDilRoot() {
+      const wrapItem = useContext(TopLevelWrapperContext);
+      return <>{renderWrappedTree(staticEl, wrapItem)}</>;
+    };
   }
   return null;
 }
@@ -1141,11 +1169,13 @@ class DilErrorBoundary extends Component<
 export function DilRenderer({
   interactive,
   fallbackMarkdown,
-  className
+  className,
+  wrapTopLevelItem
 }: {
   interactive?: InteractiveData;
   fallbackMarkdown?: string;
   className?: string;
+  wrapTopLevelItem?: TopLevelItemWrapper | null;
 }) {
   const compiled = useMemo(() => {
     if (!interactive?.code) return { component: null as React.ComponentType | null, failed: false };
@@ -1170,9 +1200,11 @@ export function DilRenderer({
     <div className={`dil-root${className ? ` ${className}` : ""}`}>
       {canInteractive && RootComponent ? (
         <DilErrorBoundary fallback={fallbackView}>
-          <div className="dil-stage">
-            <RootComponent />
-          </div>
+          <TopLevelWrapperContext.Provider value={wrapTopLevelItem ?? null}>
+            <div className="dil-stage">
+              <RootComponent />
+            </div>
+          </TopLevelWrapperContext.Provider>
         </DilErrorBoundary>
       ) : fallbackView}
     </div>

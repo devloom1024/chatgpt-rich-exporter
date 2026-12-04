@@ -73,4 +73,29 @@ describe("MDX 资源包加载", () => {
     expect(resolvedState.opGenui.componentResults["img-1"].state.images[0]?.content_url).toMatch(/^data:image\/png;base64,/);
     expect(loaded.mdx).toContain('import widget1 from "./assets/widgets/m1-widget-1.js";');
   });
+
+  it("兼容加载每条消息独立文件的 MDX 资源包（messages/*.mdx 与 ../assets/ 相对路径）", async () => {
+    const file = new File([zipSync({
+      "manifest.json": strToU8(JSON.stringify({
+        version: 1,
+        mode: "per-message",
+        messageFiles: [
+          { messageId: "m1", role: "user", title: "提问", path: "messages/01-提问.mdx" },
+          { messageId: "m2", role: "assistant", title: "第 01 讲", path: "messages/02-第 01 讲.mdx" }
+        ]
+      })),
+      "messages/01-提问.mdx": strToU8("请问导体是什么？\n"),
+      "messages/02-第 01 讲.mdx": strToU8('import { Formula } from "../runtime/components.js";\n\n# 第 01 讲\n\n![示意图](../assets/svg/d1.svg)\n\n<Formula value={"I = U / R"} display="block" />\n'),
+      "assets/svg/d1.svg": strToU8("<svg></svg>")
+    })], "split-mdx.zip", { type: "application/zip" });
+
+    const loaded = await loadPreviewFile(file);
+
+    expect(loaded.mdxFiles).toHaveLength(2);
+    expect(loaded.mdxFiles?.[0]?.path).toBe("messages/01-提问.mdx");
+    expect(loaded.mdx).toContain("请问导体是什么？");
+    expect(loaded.mdx).toContain("# 第 01 讲");
+    expect(loaded.mdx).toContain("../assets/svg/d1.svg");
+    expect(loaded.assetUrlMap?.["assets/svg/d1.svg"]).toMatch(/^data:image\/svg\+xml;base64,/);
+  });
 });
