@@ -1,6 +1,7 @@
 import React from "react";
 import type { Block, ConversationDocument, Message } from "../core/contracts";
 import { DilRenderer } from "../core/dil-runtime";
+import { MathFormula, renderLatexToHtml } from "../core/math";
 
 function sanitizeMarkup(value: string): string {
   return value
@@ -32,12 +33,169 @@ function roleDisplay(role: Message["role"]): string {
   return "未知角色";
 }
 
+function htmlEscape(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function renderInlineMarkdownWithMath(value: string): string {
+  const placeholders: string[] = [];
+  const stash = (html: string) => {
+    const token = `\u0000MATH${placeholders.length}\u0000`;
+    placeholders.push(html);
+    return token;
+  };
+
+  let working = value.replace(/`([^`]+)`/g, (_match, code: string) =>
+    stash(`<code class="dil-inline-code">${htmlEscape(code)}</code>`)
+  );
+  working = working.replace(/\\\(([\s\S]+?)\\\)/g, (_match, expr: string) =>
+    stash(`<span class="dil-math dil-math-inline">${renderLatexToHtml(expr, false)}</span>`)
+  );
+  working = working.replace(/\$\$([\s\S]+?)\$\$/g, (_match, expr: string) =>
+    stash(`<span class="dil-math dil-math-inline">${renderLatexToHtml(expr, false)}</span>`)
+  );
+
+  let result = htmlEscape(working);
+  result = result.replace(/!\[([^\]]*)\]\((https?:[^\s)]+)\)/g, (_match, alt, url) => `<img src="${htmlEscape(url)}" alt="${htmlEscape(alt)}" referrerpolicy="no-referrer">`);
+  result = result.replace(/\[([^\]]+)\]\((https?:[^\s)]+)\)/g, (_match, label, url) => `<a class="dil-inline-link" href="${htmlEscape(url)}" target="_blank" rel="noopener noreferrer">${label}</a>`);
+  result = result.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  result = result.replace(/__([^_]+)__/g, "<strong>$1</strong>");
+  result = result.replace(/\*([^*]+)\*/g, "<em>$1</em>");
+  result = result.replace(/_([^_]+)_/g, "<em>$1</em>");
+  return result.replace(/\u0000MATH(\d+)\u0000/g, (_m, idx) => placeholders[Number(idx)] || "");
+}
+
+function renderMarkdownWithMathToHtml(value: string): string {
+  const lines = value.replace(/\r\n/g, "\n").split("\n");
+  const output: string[] = [];
+  let paragraph: string[] = [];
+  let list: string[] = [];
+  let code: { lang: string; lines: string[] } | undefined;
+  let mathBlock: { delim: "\\]" | "$$"; lines: string[] } | undefined;
+
+  const flushParagraph = () => {
+    if (paragraph.length) output.push(`<p class="dil-text">${renderInlineMarkdownWithMath(paragraph.join("\n")).replace(/\n/g, "<br>\n")}</p>`);
+    paragraph = [];
+  };
+  const flushList = () => {
+    if (list.length) output.push(`<ul class="dil-list">${list.map((item) => `<li class="dil-list-item">${renderInlineMarkdownWithMath(item)}</li>`).join("")}</ul>`);
+    list = [];
+  };
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (code) {
+      if (trimmed.startsWith("```")) {
+        const body = code.lines.join("\n");
+        if (code.lang === "svg" && /<svg[\s>]/i.test(body)) output.push(`<div class="dil-svg-wrap">${sanitizeMarkup(body)}</div>`);
+        else output.push(`<pre class="dil-code-block"><code>${htmlEscape(body)}</code></pre>`);
+        code = undefined;
+      } else {
+        code.lines.push(line);
+      }
+      continue;
+    }
+
+    if (mathBlock) {
+      if (trimmed === mathBlock.delim) {
+        const expr = mathBlock.lines.join("\n").trim();
+        output.push(`<div class="dil-math dil-math-block">${renderLatexToHtml(expr, true)}</div>`);
+        mathBlock = undefined;
+      } else if (trimmed.endsWith(mathBlock.delim)) {
+        mathBlock.lines.push(line.slice(0, line.lastIndexOf(mathBlock.delim)));
+        const expr = mathBlock.lines.join("\n").trim();
+        output.push(`<div class="dil-math dil-math-block">${renderLatexToHtml(expr, true)}</div>`);
+        mathBlock = undefined;
+      } else {
+        mathBlock.lines.push(line);
+      }
+      continue;
+    }
+
+    if (trimmed.startsWith("```")) {
+      flushParagraph();
+      flushList();
+      code = { lang: trimmed.slice(3).trim().toLowerCase(), lines: [] };
+      continue;
+    }
+
+    const singleBracketMath = /^\\\[([\s\S]+)\\\]$/.exec(trimmed);
+    if (singleBracketMath) {
+      flushParagraph();
+      flushList();
+      output.push(`<div class="dil-math dil-math-block">${renderLatexToHtml(singleBracketMath[1], true)}</div>`);
+      continue;
+    }
+    const singleDollarMath = /^\$\$([\s\S]+)\$\$$/.exec(trimmed);
+    if (singleDollarMath) {
+      flushParagraph();
+      flushList();
+      output.push(`<div class="dil-math dil-math-block">${renderLatexToHtml(singleDollarMath[1], true)}</div>`);
+      continue;
+    }
+    if (trimmed === "\\[" || trimmed.startsWith("\\[")) {
+      flushParagraph();
+      flushList();
+      const rest = trimmed.slice(2).trim();
+      mathBlock = { delim: "\\]", lines: rest ? [rest] : [] };
+      continue;
+    }
+    if (trimmed === "$$") {
+      flushParagraph();
+      flushList();
+      mathBlock = { delim: "$$", lines: [] };
+      continue;
+    }
+
+    const heading = /^(#{1,6})\s+(.+)$/.exec(line);
+    if (heading) {
+      flushParagraph();
+      flushList();
+      const level = heading[1].length;
+      const sizeClass = level <= 1 ? "dil-title-xl" : level === 2 ? "dil-title-lg" : "dil-title-md";
+      output.push(`<h${level} class="dil-title ${sizeClass}">${renderInlineMarkdownWithMath(heading[2])}</h${level}>`);
+      continue;
+    }
+    const item = /^\s*[-*+]\s+(.+)$/.exec(line);
+    if (item) {
+      flushParagraph();
+      list.push(item[1]);
+      continue;
+    }
+    if (!trimmed) {
+      flushParagraph();
+      flushList();
+      continue;
+    }
+    flushList();
+    paragraph.push(line);
+  }
+
+  if (code) {
+    const body = code.lines.join("\n");
+    if (code.lang === "svg" && /<svg[\s>]/i.test(body)) output.push(`<div class="dil-svg-wrap">${sanitizeMarkup(body)}</div>`);
+    else output.push(`<pre class="dil-code-block"><code>${htmlEscape(body)}</code></pre>`);
+  }
+  if (mathBlock) {
+    const expr = mathBlock.lines.join("\n").trim();
+    output.push(`<div class="dil-math dil-math-block">${renderLatexToHtml(expr, true)}</div>`);
+  }
+  flushParagraph();
+  flushList();
+  return output.join("\n");
+}
+
 function BlockView({ block }: { block: Block }) {
   switch (block.type) {
     case "text":
       return <p className="export-text">{block.value}</p>;
     case "markdown":
-      return <pre className="dil-fallback-md">{block.value}</pre>;
+      return <div className="dil-root dil-stage" dangerouslySetInnerHTML={{ __html: renderMarkdownWithMathToHtml(block.value) }} />;
     case "table":
       return (
         <div className="dil-table-wrap">
@@ -56,9 +214,7 @@ function BlockView({ block }: { block: Block }) {
         </div>
       );
     case "formula":
-      return block.display === "block"
-        ? <div className="dil-math dil-math-block"><code>{block.value}</code></div>
-        : <code className="dil-math dil-math-inline">{block.value}</code>;
+      return <MathFormula value={block.value} display={block.display} />;
     case "mathml":
       return <span dangerouslySetInnerHTML={{ __html: sanitizeMarkup(block.markup) }} />;
     case "svg":

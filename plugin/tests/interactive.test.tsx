@@ -9,6 +9,7 @@ import { createHtmlBundle, createMdxBundle } from "../src/core/bundle";
 import { DilRenderer, DIL_RUNTIME_CSS } from "../src/core/dil-runtime";
 import { exportDocumentSelected, packBundleToZipBytes } from "../src/core/export";
 import { parseConversationPayload } from "../src/core/parser";
+import { ConversationPreview } from "../src/runtime/ConversationPreview";
 import type { InteractiveData } from "../src/core/contracts";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -642,5 +643,113 @@ DIL.render(__dil.jsx(()=>{
       expect(mdx).toContain("[colbymchenry/codegraph](https://github.com/colbymchenry/codegraph)");
       expect(mdx).toContain("```json\n{\n  \"type\": \"architecture_decision\"\n}\n```");
     }
+  });
+
+  it("DIL、预览与 HTML/MDX 导出均使用离线 KaTeX 完整渲染嵌套 \\boxed、\\frac、aligned、中文下标与内联公式", async () => {
+    // Offline KaTeX CSS must inline woff2 fonts with no external font URLs
+    expect(DIL_RUNTIME_CSS).toContain("KaTeX_Main");
+    expect(DIL_RUNTIME_CSS).toContain("data:font/woff2;base64,");
+    expect(DIL_RUNTIME_CSS).not.toMatch(/url\(fonts\/KaTeX_/);
+
+    const mathDil: InteractiveData = {
+      kind: "dil",
+      constants: {
+        "0": "\\boxed{I=\\frac{Q}{t}}",
+        "1": "I",
+        "2": "Q_{\\text{热}}=I^2Rt",
+        "3": "\\begin{aligned}\nQ&=1000\\times1.6\\times10^{-19}\\\\\n&=1.6\\times10^{-16}\\ \\mathrm C\n\\end{aligned}"
+      },
+      code: `function __dilSafe(evaluate,failureValue){try{return evaluate()}catch{return failureValue}}
+DIL.render(__dil.jsx(()=>{
+  const __dilConstants = DIL.useConstants();
+  return __dil.jsx(__dil.Fragment,null,
+    __dil.jsx("text",null,"对于恒定电流，可以使用下面的公式："),
+    __dil.jsx("math",{"block":true,"value":__dilConstants["0"]}),
+    __dil.jsx("table",null,
+      __dil.jsx("table-row",null,__dil.jsx("table-cell",{"header":true},"符号"),__dil.jsx("table-cell",{"header":true},"说明")),
+      __dil.jsx("table-row",null,__dil.jsx("table-cell",null,__dil.jsx("math",{"value":__dilConstants["1"]})),__dil.jsx("table-cell",null,"电流"))
+    ),
+    __dil.jsx("math",{"block":true,"value":__dilConstants["2"]}),
+    __dil.jsx("math",{"block":true,"value":__dilConstants["3"]})
+  );
+}));`
+    };
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(<DilRenderer interactive={mathDil} />);
+    });
+
+    const katexNodes = container.querySelectorAll(".katex");
+    expect(katexNodes.length).toBe(4);
+    expect(container.querySelectorAll(".katex-error")).toHaveLength(0);
+    expect(container.querySelectorAll(".dil-math-block .katex-display")).toHaveLength(3);
+    expect(container.querySelector(".dil-math-inline .katex")).not.toBeNull();
+    // Visible KaTeX HTML layer must not render raw LaTeX command or broken "(Q) / (t)" regex fallback
+    const visibleMathText = Array.from(container.querySelectorAll(".katex-html"))
+      .map((el) => el.textContent || "")
+      .join(" ");
+    expect(visibleMathText).not.toContain("\\boxed");
+    expect(visibleMathText).not.toContain("(Q) / (t)");
+    expect(container.querySelector('annotation[encoding="application/x-tex"]')?.textContent).toBe("\\boxed{I=\\frac{Q}{t}}");
+    // KaTeX boxed fraction renders a real box and fraction structure
+    expect(container.querySelector(".dil-math-block .boxpad")).not.toBeNull();
+    expect(container.querySelector(".dil-math-block .mfrac")).not.toBeNull();
+
+    // Also verify ConversationPreview renders non-DIL formula & markdown math blocks with KaTeX
+    const nonDilDoc = createConversationDocument("https://chatgpt.com/c/math", "公式测试", {
+      source: "api-json",
+      messages: [
+        {
+          id: "m-formula",
+          role: "assistant",
+          label: "assistant",
+          order: 0,
+          blocks: [
+            { type: "formula", value: "\\[\\boxed{I=\\frac{Q}{t}}\\]", display: "block" },
+            { type: "markdown", value: "内联 \\(E=mc^2\\) 与块级：\n\n\\[\nU = IR\n\\]\n\n```tex\n\\boxed{raw}\n```" }
+          ]
+        }
+      ]
+    });
+
+    await act(async () => {
+      root.render(<ConversationPreview doc={nonDilDoc} />);
+    });
+    expect(container.querySelectorAll(".katex").length).toBeGreaterThanOrEqual(3);
+    expect(container.querySelectorAll(".katex-error")).toHaveLength(0);
+    expect(container.querySelector("pre code")?.textContent).toContain("\\boxed{raw}");
+
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+
+    // Verify HTML & MDX bundles preserve formulas and bundle offline KaTeX runtime + fonts
+    const dilDoc = createConversationDocument("https://chatgpt.com/share/demo", "电流公式", {
+      source: "api-json",
+      messages: [
+        { id: "a-math", role: "assistant", label: "assistant", order: 0, blocks: [{ type: "markdown", value: "# 电流" }], interactive: mathDil },
+        ...nonDilDoc.messages
+      ]
+    });
+
+    const htmlZip = unzipSync(packBundleToZipBytes(createHtmlBundle(dilDoc, ["a-math"])));
+    expect(strFromU8(htmlZip["index.html"])).toContain("data:font/woff2;base64,");
+    expect(strFromU8(htmlZip["runtime.js"])).toContain("katex");
+
+    const mdxZip = unzipSync(packBundleToZipBytes(createMdxBundle(dilDoc, ["a-math", "m-formula"])));
+    const mdx = strFromU8(mdxZip["conversation.mdx"]);
+    expect(mdx).toContain('<Formula value={"\\\\boxed{I=\\\\frac{Q}{t}}"} display="block" />');
+    expect(mdx).toContain('<Formula value={"I"} display="inline" />');
+    expect(mdx).toContain('<Formula value={"E=mc^2"} display="inline" />');
+    expect(mdx).toContain('<Formula value={"U = IR"} display="block" />');
+    expect(mdx).toContain("```tex\n\\boxed{raw}\n```");
+    const mdxRuntime = strFromU8(mdxZip["runtime/components.js"]);
+    expect(mdxRuntime).toContain("data:font/woff2;base64,");
+    expect(mdxRuntime).toContain("katex");
   });
 });

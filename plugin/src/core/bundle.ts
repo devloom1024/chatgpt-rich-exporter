@@ -277,17 +277,42 @@ function escapeMdxProse(value: string): string {
   return value.replace(/([{}<>])/g, "\\$1");
 }
 
-function escapeMarkdownForMdx(value: string): string {
-  const lines = value.replace(/\r\n/g, "\n").split("\n");
-  let inCode = false;
-  return lines.map((line) => {
-    if (line.trim().startsWith("```")) {
-      inCode = !inCode;
-      return line;
+function escapeMarkdownForMdx(value: string, onFormula?: () => void): string {
+  const normalized = value.replace(/\r\n/g, "\n");
+  const segments = normalized.split(/(```[\s\S]*?```)/g);
+
+  return segments.map((segment, index) => {
+    if (index % 2 === 1) return segment;
+
+    const placeholders: string[] = [];
+    const stash = (mdx: string) => {
+      const token = `\u0000MDX${placeholders.length}\u0000`;
+      placeholders.push(mdx);
+      return token;
+    };
+
+    let working = segment.replace(/`[^`\n]+`/g, (codeSpan) => stash(codeSpan));
+
+    if (onFormula) {
+      working = working.replace(/\\\[([\s\S]+?)\\\]/g, (_match, expr: string) => {
+        onFormula();
+        return stash(`\n\n<Formula value={${JSON.stringify(expr.trim())}} display="block" />\n\n`);
+      });
+      working = working.replace(/\$\$([\s\S]+?)\$\$/g, (_match, expr: string) => {
+        onFormula();
+        return stash(`\n\n<Formula value={${JSON.stringify(expr.trim())}} display="block" />\n\n`);
+      });
+      working = working.replace(/\\\(([\s\S]+?)\\\)/g, (_match, expr: string) => {
+        onFormula();
+        return stash(`<Formula value={${JSON.stringify(expr.trim())}} display="inline" />`);
+      });
     }
-    if (inCode) return line;
-    return line.replace(/([{}<>])/g, "\\$1");
-  }).join("\n");
+
+    working = working.replace(/([{}<>])/g, "\\$1");
+    return working
+      .replace(/\u0000MDX(\d+)\u0000/g, (_m, idx) => placeholders[Number(idx)] || "")
+      .replace(/\n{3,}/g, "\n\n");
+  }).join("");
 }
 
 function toRelPath(path: string): string {
@@ -367,7 +392,7 @@ function renderIdiomaticMdx(
         case "text":
           return escapeMdxProse(block.value);
         case "markdown":
-          return escapeMarkdownForMdx(replaceMarkdownSvgAssets(block.value, assetPaths));
+          return escapeMarkdownForMdx(replaceMarkdownSvgAssets(block.value, assetPaths), () => usedComponents.add("Formula"));
         case "table": {
           const header = block.headers.length ? block.headers : (block.rows[0] || []).map(() => "");
           const rows = block.headers.length ? block.rows : block.rows.slice(1);
