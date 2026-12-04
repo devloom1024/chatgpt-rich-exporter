@@ -2,6 +2,7 @@ import { createContext, useContext, useState } from "react";
 import type { ElementType, ImgHTMLAttributes, ReactNode } from "react";
 import type { InteractiveData } from "../../../plugin/src/core/contracts";
 import { DilRenderer } from "../../../plugin/src/core/dil-runtime";
+import { MathFormula } from "../../../plugin/src/core/math";
 
 export const InteractiveDilContext = createContext<Record<string, InteractiveData>>({});
 export const AssetUrlContext = createContext<Record<string, string>>({});
@@ -164,25 +165,8 @@ export function FileCite({ name, pages }: { name: string; pages?: string }) {
   return <span className="dil-file-cite">📄 {name}{pages ? ` P.${pages}` : ""}</span>;
 }
 
-function formatLatexReadable(latex: string): string {
-  return latex
-    .replace(/\\boxed\{([^{}]+)\}/g, "$1")
-    .replace(/\\mathrm\{([^{}]+)\}/g, "$1")
-    .replace(/\\text\{([^{}]+)\}/g, "$1")
-    .replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, "($1) / ($2)")
-    .replace(/\\Delta\b/g, "Δ")
-    .replace(/\\Omega\b/g, "Ω")
-    .replace(/\\times\b/g, "×")
-    .replace(/\\cdot\b/g, "·")
-    .replace(/\\ /g, " ")
-    .trim();
-}
-
 export function Formula({ value, display }: { value: string; display?: string }) {
-  const readable = formatLatexReadable(value);
-  return display === "block"
-    ? <div className="dil-math dil-math-block" title={value}><code>{readable || value}</code></div>
-    : <code className="dil-math dil-math-inline" title={value}>{readable || value}</code>;
+  return <MathFormula value={value} display={display === "block" ? "block" : "inline"} />;
 }
 
 export function SvgBlock({ src, markup }: { src?: string; markup?: string }) {

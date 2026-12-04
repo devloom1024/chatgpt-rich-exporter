@@ -1,4 +1,6 @@
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { Formula } from "../src/components/MdxComponents";
 import { compileMdx } from "../src/loaders/mdx";
 
 describe("MDX 预览运行时", () => {
@@ -26,6 +28,33 @@ import widget1 from "./assets/widgets/w1.js";
 <ImageGallery layout="bento" images={[{ src: "./assets/images/1.jpg", title: "1" }]} />
 
 <InteractiveWidget id="w1" title="实验" data={widget1} />
+`);
+    expect(component).toBeTypeOf("function");
+  });
+
+  it("使用 KaTeX 正确渲染 MDX 中的块级与内联 Formula 组件", async () => {
+    const blockHtml = renderToStaticMarkup(<Formula value={"\\boxed{I=\\frac{Q}{t}}"} display="block" />);
+    expect(blockHtml).toContain("katex-display");
+    expect(blockHtml).toContain("mfrac");
+    expect(blockHtml).toContain("boxpad");
+    expect(blockHtml).not.toContain("katex-error");
+    expect(blockHtml).not.toContain("(Q) / (t)");
+
+    const inlineHtml = renderToStaticMarkup(<Formula value={"Q_{\\text{热}}"} display="inline" />);
+    expect(inlineHtml).toContain("katex");
+    expect(inlineHtml).not.toContain("katex-display");
+    expect(inlineHtml).not.toContain("katex-error");
+
+    const component = await compileMdx(`
+import { Formula } from "./runtime/components.js";
+
+对于恒定电流，可以使用下面的公式：
+
+<Formula value={"\\\\boxed{I=\\\\frac{Q}{t}}"} display="block" />
+
+| 符号 | 物理量 |
+| --- | --- |
+| <Formula value={"I"} display="inline" /> | 电流 |
 `);
     expect(component).toBeTypeOf("function");
   });

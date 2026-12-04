@@ -1,4 +1,5 @@
 import type { Block } from "../../../plugin/src/core/contracts";
+import { MathFormula } from "../../../plugin/src/core/math";
 import { MarkdownBlock } from "./MdxComponents";
 
 type BlockProps = {
@@ -13,7 +14,7 @@ export function BlockView({ block, assets }: BlockProps) {
     case "markdown":
       return <MarkdownBlock value={block.value} />;
     case "formula":
-      return <code className={`formula ${block.display}`}>{block.value}</code>;
+      return <MathFormula value={block.value} display={block.display} />;
     case "mathml":
       return <span className="mathml" dangerouslySetInnerHTML={{ __html: sanitizeMarkup(block.markup) }} />;
     case "svg":

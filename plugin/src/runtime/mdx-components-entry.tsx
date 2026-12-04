@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import type { ElementType, PropsWithChildren, ReactNode } from "react";
 import type { InteractiveData } from "../core/contracts";
 import { DIL_RUNTIME_CSS, DilRenderer } from "../core/dil-runtime";
+import { MathFormula } from "../core/math";
 
 const STYLE_TAG_ID = "chatgpt-export-mdx-runtime-styles";
 
@@ -12,10 +13,12 @@ const MDX_EXTRA_CSS = `
 .mdx-svg-block { display: block; margin: 12px 0; }
 .mdx-svg-block svg { max-width: 100%; height: auto; }
 body.vscode-dark .dil-root,
+body.vscode-dark .dil-math,
 body.vscode-dark .mdx-widget-wrap,
 body.vscode-dark .mdx-gallery-wrap,
 body.vscode-dark .mdx-grid-wrap,
-.vscode-dark .dil-root {
+.vscode-dark .dil-root,
+.vscode-dark .dil-math {
   --dil-bg: #0e0e0e;
   --dil-card-bg: #181818;
   --dil-surface: #212121;
@@ -87,20 +90,6 @@ function parseAspectRatio(raw?: string): string {
   if (!raw) return "4 / 3";
   const match = /^\s*(\d+(?:\.\d+)?)\s*[:/]\s*(\d+(?:\.\d+)?)\s*$/.exec(raw);
   return match ? `${match[1]} / ${match[2]}` : "4 / 3";
-}
-
-function formatLatexReadable(latex: string): string {
-  return latex
-    .replace(/\\boxed\{([^{}]+)\}/g, "$1")
-    .replace(/\\mathrm\{([^{}]+)\}/g, "$1")
-    .replace(/\\text\{([^{}]+)\}/g, "$1")
-    .replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, "($1) / ($2)")
-    .replace(/\\Delta\b/g, "Δ")
-    .replace(/\\Omega\b/g, "Ω")
-    .replace(/\\times\b/g, "×")
-    .replace(/\\cdot\b/g, "·")
-    .replace(/\\ /g, " ")
-    .trim();
 }
 
 export function Message({ role, label, children }: PropsWithChildren<{ role?: string; label?: string }>) {
@@ -313,10 +302,7 @@ export function ConversationTable({ headers, rows }: { headers: string[]; rows: 
 
 export function Formula({ value, display }: { value: string; display?: string }) {
   useEnsureRuntimeStyles();
-  const readable = formatLatexReadable(value);
-  return display === "block"
-    ? <div className="dil-math dil-math-block" title={value}><code>{readable || value}</code></div>
-    : <code className="dil-math dil-math-inline" title={value}>{readable || value}</code>;
+  return <MathFormula value={value} display={display === "block" ? "block" : "inline"} />;
 }
 
 export function SvgBlock({ src, markup }: { src?: string; markup?: string }) {

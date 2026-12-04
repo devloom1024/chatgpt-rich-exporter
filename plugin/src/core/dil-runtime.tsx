@@ -2,6 +2,8 @@ import React, { Component, createContext, useContext, useMemo, useState } from "
 import type { CSSProperties, ReactElement, ReactNode } from "react";
 import { highlightCode } from "./code-highlight";
 import type { ClientDefinedWidgetData, InteractiveData } from "./contracts";
+import { KATEX_INLINE_CSS } from "./generated-katex-css";
+import { MathFormula } from "./math";
 
 const SvgContext = createContext(false);
 const RadioGroupContext = createContext<{
@@ -287,31 +289,6 @@ function spaceValue(value: unknown): string | undefined {
 function colorValue(value: unknown, map: Record<string, string>): string | undefined {
   if (typeof value !== "string" || !value) return undefined;
   return map[value] || value;
-}
-
-function formatLatexReadable(latex: string): string {
-  return latex
-    .replace(/\\boxed\{([^{}]+)\}/g, "$1")
-    .replace(/\\mathrm\{([^{}]+)\}/g, "$1")
-    .replace(/\\text\{([^{}]+)\}/g, "$1")
-    .replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, "($1) / ($2)")
-    .replace(/\\Delta\b/g, "Δ")
-    .replace(/\\Omega\b/g, "Ω")
-    .replace(/\\mu\b/g, "μ")
-    .replace(/\\pi\b/g, "π")
-    .replace(/\\times\b/g, "×")
-    .replace(/\\cdot\b/g, "·")
-    .replace(/\\pm\b/g, "±")
-    .replace(/\\approx\b/g, "≈")
-    .replace(/\\neq\b/g, "≠")
-    .replace(/\\leq\b/g, "≤")
-    .replace(/\\geq\b/g, "≥")
-    .replace(/\\rightarrow|\\to\b/g, "→")
-    .replace(/\\left|\\right/g, "")
-    .replace(/\\ /g, " ")
-    .replace(/\\,/g, " ")
-    .replace(/\\;/g, " ")
-    .trim();
 }
 
 function DilText({ props, children }: { props: Record<string, unknown>; children: ReactNode }) {
@@ -710,11 +687,16 @@ function renderDilPrimitive(
       );
     }
     case "math": {
-      const raw = typeof props.value === "string" ? props.value : (typeof children === "string" ? children : "");
-      const readable = formatLatexReadable(raw);
-      return props.block
-        ? <div key={key} className="dil-math dil-math-block" title={raw}><code>{readable || raw}</code></div>
-        : <code key={key} className="dil-math dil-math-inline" title={raw}>{readable || raw}</code>;
+      const raw = typeof props.value === "string"
+        ? props.value
+        : typeof props.value === "number"
+          ? String(props.value)
+          : typeof children === "string"
+            ? children
+            : Array.isArray(children)
+              ? children.filter((item) => typeof item === "string" || typeof item === "number").join("")
+              : "";
+      return <MathFormula key={key} value={raw} display={props.block ? "block" : "inline"} />;
     }
     case "icon": {
       const name = String(props.name || "");
@@ -1218,7 +1200,7 @@ function mapJustify(value: unknown): CSSProperties["justifyContent"] {
   return undefined;
 }
 
-export const DIL_RUNTIME_CSS = `
+export const DIL_RUNTIME_CSS = `${KATEX_INLINE_CSS}
 :root {
   color-scheme: light dark;
   --dil-bg: #fcfcfc;
@@ -1398,9 +1380,12 @@ export const DIL_RUNTIME_CSS = `
 .dil-select, .dil-input { width: 100%; padding: 7px 14px; border-radius: 9999px; border: 1px solid var(--dil-border-strong); background: transparent; color: var(--dil-title); font-size: 13.5px; max-width: 100%; outline: none; transition: border-color 0.15s, background 0.15s; }
 .dil-select:focus, .dil-input:focus { border-color: var(--dil-muted); background: var(--dil-surface-3); }
 .dil-input::placeholder { color: var(--dil-subtle); }
-.dil-math-block { margin: 8px 0; padding: 10px 14px; border-radius: 12px; background: var(--dil-surface-3); border: 1px solid var(--dil-border); text-align: center; overflow-x: auto; }
-.dil-math-block code { font-family: ui-serif, Georgia, Cambria, serif; font-size: 16px; color: var(--dil-title); }
-.dil-math-inline { font-family: ui-serif, Georgia, Cambria, serif; background: var(--dil-surface-3); padding: 1px 5px; border-radius: 5px; }
+.dil-math-block { margin: 10px 0; padding: 6px 4px; text-align: center; overflow-x: auto; overflow-y: hidden; color: inherit; }
+.dil-math-block .katex-display { margin: 0; }
+.dil-math-block .katex { font-size: 1.14em; }
+.dil-math-inline { display: inline; color: inherit; }
+.dil-math-inline .katex { font-size: 1.04em; }
+.dil-math-fallback { font-family: ui-serif, Georgia, Cambria, serif; }
 .dil-inline-link { color: inherit; text-decoration: none; display: inline-flex; align-items: baseline; gap: 3px; border-radius: 4px; transition: opacity 0.15s; }
 .dil-inline-link:hover { text-decoration: underline; text-underline-offset: 3px; }
 .dil-link-arrow { font-size: 0.8em; opacity: 0.65; }
