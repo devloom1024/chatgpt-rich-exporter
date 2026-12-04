@@ -10,7 +10,7 @@ export const AssetUrlContext = createContext<Record<string, string>>({});
 function useResolvedAssetUrl(src?: string): string {
   const assetUrls = useContext(AssetUrlContext);
   if (!src) return "";
-  const normalized = src.replace(/^\.\//, "");
+  const normalized = src.replace(/^\.\.?\//, "");
   const mapped = assetUrls[src] || assetUrls[normalized];
   return safeImageUrl(mapped || src);
 }
@@ -21,7 +21,7 @@ export function MarkdownBlock({ value }: { value: string }) {
     const image = /^!\[([^\]]*)\]\(([^)]+)\)$/.exec(line.trim());
     if (image) {
       const raw = image[2];
-      const resolved = safeImageUrl(assetUrls[raw] || assetUrls[raw.replace(/^\.\//, "")] || raw);
+      const resolved = safeImageUrl(assetUrls[raw] || assetUrls[raw.replace(/^\.\.?\//, "")] || raw);
       return <img key={index} src={resolved} alt={image[1]} />;
     }
     const heading = /^(#{1,6})\s+(.+)$/.exec(line);
@@ -65,7 +65,7 @@ export function ImageGallery({
 }) {
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const assetUrls = useContext(AssetUrlContext);
-  const resolveSrc = (src: string) => safeImageUrl(assetUrls[src] || assetUrls[src.replace(/^\.\//, "")] || src);
+  const resolveSrc = (src: string) => safeImageUrl(assetUrls[src] || assetUrls[src.replace(/^\.\.?\//, "")] || src);
   const valid = (images || [])
     .map((img) => ({ ...img, resolvedSrc: resolveSrc(img.src) }))
     .filter((img) => Boolean(img.resolvedSrc));
@@ -145,7 +145,7 @@ export function ImageGrid({
   items: Array<{ src: string; title?: string; caption?: string; aspectRatio?: string }>;
 }) {
   const assetUrls = useContext(AssetUrlContext);
-  const resolveSrc = (src: string) => safeImageUrl(assetUrls[src] || assetUrls[src.replace(/^\.\//, "")] || src);
+  const resolveSrc = (src: string) => safeImageUrl(assetUrls[src] || assetUrls[src.replace(/^\.\.?\//, "")] || src);
   return (
     <div className="dil-grid my-3" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
       {(items || []).map((item, idx) => (
@@ -204,7 +204,10 @@ function sanitizeMarkup(value: string): string {
 
 function safeImageUrl(value: string): string {
   if (!value) return "";
-  if (/^(?:\.\/)?assets\/[a-zA-Z0-9/_.-]+$/.test(value) && !value.includes("..")) return value;
+  if (/^(?:\.\.?\/)?assets\/[a-zA-Z0-9/_.-]+$/.test(value)) {
+    const subPath = value.slice(value.indexOf("assets/"));
+    if (!subPath.includes("..")) return value;
+  }
   try {
     const base = typeof window !== "undefined" ? window.location.href : "https://example.invalid/";
     const url = new URL(value, base);

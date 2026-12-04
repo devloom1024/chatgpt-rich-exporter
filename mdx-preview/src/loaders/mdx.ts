@@ -7,11 +7,11 @@ import { mdxComponents } from "../components/MdxComponents";
 export async function compileMdx(source: string): Promise<ComponentType> {
   const widgetImports = new Map<string, string>();
   let prepared = source.replace(
-    /^import\s+\{[^}]+\}\s+from\s+["']\.\/runtime\/components\.js["'];?\s*\n?/gm,
+    /^import\s+\{[^}]+\}\s+from\s+["']\.\.?\/runtime\/components\.js["'];?\s*\n?/gm,
     ""
   );
   prepared = prepared.replace(
-    /^import\s+([A-Za-z_$][A-Za-z0-9_$]*)\s+from\s+["']\.\/(assets\/widgets\/[^"']+\.js)["'];?\s*\n?/gm,
+    /^import\s+([A-Za-z_$][A-Za-z0-9_$]*)\s+from\s+["']\.\.?\/(assets\/widgets\/[^"']+\.js)["'];?\s*\n?/gm,
     (_full, varName: string, assetPath: string) => {
       widgetImports.set(varName, assetPath);
       return "";

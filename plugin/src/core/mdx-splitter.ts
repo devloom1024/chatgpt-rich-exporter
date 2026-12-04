@@ -1,4 +1,5 @@
 import type { ClientDefinedWidgetData, InteractiveData } from "./contracts";
+import { splitDilTopLevelFragment } from "./segments";
 
 export type SplitTarget = "mdx" | "markdown";
 
@@ -26,6 +27,7 @@ export type SplitDilOptions = {
   target?: SplitTarget;
   widgetStartIndex?: number;
   extractSvgFiles?: boolean;
+  assetPrefix?: string;
 };
 
 type VNode = {
@@ -80,60 +82,15 @@ function flattenChildren(children: unknown[]): VChild[] {
   return out;
 }
 
-function toRelativeAssetUrl(src: string): string {
+function toRelativeAssetUrl(src: string, assetPrefix = "./"): string {
   const trimmed = src.trim();
-  if (trimmed.startsWith("assets/")) return `./${trimmed}`;
+  if (trimmed.startsWith("assets/")) return `${assetPrefix}${trimmed}`;
   return trimmed;
 }
 
 function splitTopLevelFragment(code: string): { preamble: string; expressions: string[] } | null {
-  const marker = "return __dil.jsx(__dil.Fragment,null,";
-  const retIdx = code.indexOf(marker);
-  if (retIdx < 0) return null;
-
-  const bodyMarker = "DIL.render(__dil.jsx(()=>{";
-  const bodyIdx = code.indexOf(bodyMarker);
-  if (bodyIdx < 0 || bodyIdx > retIdx) return null;
-
-  const preamble = code.slice(bodyIdx + bodyMarker.length, retIdx);
-  let i = retIdx + marker.length;
-  let paren = 1;
-  let brace = 0;
-  let bracket = 0;
-  let inStr: string | null = null;
-  let esc = false;
-  let start = i;
-  const expressions: string[] = [];
-
-  for (; i < code.length && paren > 0; i += 1) {
-    const ch = code[i];
-    if (inStr) {
-      if (esc) { esc = false; continue; }
-      if (ch === "\\") { esc = true; continue; }
-      if (ch === inStr) { inStr = null; continue; }
-      continue;
-    }
-    if (ch === "\"" || ch === "'" || ch === "`") { inStr = ch; continue; }
-    if (ch === "(") paren += 1;
-    else if (ch === ")") {
-      paren -= 1;
-      if (paren === 0) {
-        const tail = code.slice(start, i).trim();
-        if (tail) expressions.push(tail);
-        break;
-      }
-    } else if (ch === "{") brace += 1;
-    else if (ch === "}") brace -= 1;
-    else if (ch === "[") bracket += 1;
-    else if (ch === "]") bracket -= 1;
-    else if (ch === "," && paren === 1 && brace === 0 && bracket === 0) {
-      const expr = code.slice(start, i).trim();
-      if (expr) expressions.push(expr);
-      start = i + 1;
-    }
-  }
-
-  return expressions.length ? { preamble, expressions } : null;
+  const split = splitDilTopLevelFragment(code);
+  return split ? { preamble: split.preamble, expressions: split.expressions } : null;
 }
 
 function evaluateDilToVNodes(interactive: InteractiveData): VChild[] | null {
@@ -754,7 +711,10 @@ function buildWidgetCode(preamble: string, expr: string): string {
   return `function __dilSafe(evaluate,failureValue){try{return evaluate()}catch{return failureValue}}\n\nDIL.render(__dil.jsx(()=>{${preamble}\nreturn (${expr});}));`;
 }
 
-function normalizeInteractiveImageUrls(appData: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
+function normalizeInteractiveImageUrls(
+  appData: Record<string, unknown> | undefined,
+  assetPrefix = "./"
+): Record<string, unknown> | undefined {
   if (!appData) return undefined;
   const cloned = JSON.parse(JSON.stringify(appData)) as Record<string, unknown>;
   const opGenui = cloned.opGenui && typeof cloned.opGenui === "object"
@@ -771,8 +731,8 @@ function normalizeInteractiveImageUrls(appData: Record<string, unknown> | undefi
       for (const item of images) {
         if (!item || typeof item !== "object") continue;
         const img = item as Record<string, unknown>;
-        if (typeof img.content_url === "string") img.content_url = toRelativeAssetUrl(img.content_url);
-        if (typeof img.thumbnail_url === "string") img.thumbnail_url = toRelativeAssetUrl(img.thumbnail_url);
+        if (typeof img.content_url === "string") img.content_url = toRelativeAssetUrl(img.content_url, assetPrefix);
+        if (typeof img.thumbnail_url === "string") img.thumbnail_url = toRelativeAssetUrl(img.thumbnail_url, assetPrefix);
       }
     }
   }
@@ -787,6 +747,7 @@ export function splitDilToIdiomaticMdx(
   const target: SplitTarget = options.target || "mdx";
   const widgetStartIndex = options.widgetStartIndex ?? 1;
   const extractSvgFiles = options.extractSvgFiles ?? true;
+  const assetPrefix = options.assetPrefix ?? "./";
 
   if (!interactive.code) return null;
   const split = splitTopLevelFragment(interactive.code);
@@ -839,7 +800,7 @@ export function splitDilToIdiomaticMdx(
       const varName = `widget${globalNum}`;
       const titleNode = findFirstNode(node, (n) => n.tag === "title");
       const title = titleNode ? plainTextOf(titleNode).trim() : (isInteractive ? `交互组件 ${localNum}` : `可视化图表 ${localNum}`);
-      const normalizedAppData = normalizeInteractiveImageUrls(interactive.appData);
+      const normalizedAppData = normalizeInteractiveImageUrls(interactive.appData, assetPrefix);
       const widgetData: InteractiveData = {
         kind: "dil",
         code: buildWidgetCode(split.preamble, expr),
@@ -895,8 +856,13 @@ export function splitDilToIdiomaticMdx(
     if (md) chunks.push(md);
   }
 
+  let markdown = chunks.join("\n\n");
+  if (assetPrefix !== "./") {
+    markdown = markdown.split("./assets/").join(`${assetPrefix}assets/`);
+  }
+
   return {
-    markdown: chunks.join("\n\n"),
+    markdown,
     usedComponents: Array.from(usedComponents),
     svgAssets,
     widgetAssets

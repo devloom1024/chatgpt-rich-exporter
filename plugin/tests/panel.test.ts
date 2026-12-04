@@ -5,6 +5,7 @@ import {
   conversationSelectionKey,
   createPanelSnapshot,
   markDisconnected,
+  normalizeExportSettings,
   orderedSelectedIds,
   recoverConnection,
   reconcileSnapshot,
@@ -136,6 +137,56 @@ describe("选择、预览和通信", () => {
       selectedIds: ["m2"],
       activeTab: "preview",
       notice: "PARTIAL_SELECTION_INVALIDATED"
+    });
+  });
+
+  it("SP-040 会话状态持久化并恢复块级排除记录，且导出设置正确校验默认值", () => {
+    const store = new Map<string, ConversationTabState>();
+    const url = "https://chatgpt.com/c/trim-test";
+
+    saveConversationState(store, url, {
+      selectedIds: ["m1", "m2"],
+      activeTab: "preview",
+      excludedSegments: { m1: [0], m2: [1, 3] }
+    });
+
+    expect(restoreConversationState(store, url, messages)).toEqual({
+      selectedIds: ["m1", "m2"],
+      activeTab: "preview",
+      excludedSegments: { m1: [0], m2: [1, 3] }
+    });
+
+    // When m1 disappears, its stale exclusion is pruned too
+    expect(restoreConversationState(store, url, [messages[1]!])).toEqual({
+      selectedIds: ["m2"],
+      activeTab: "preview",
+      excludedSegments: { m2: [1, 3] },
+      notice: "PARTIAL_SELECTION_INVALIDATED"
+    });
+
+    expect(normalizeExportSettings(null)).toEqual({
+      splitMode: "single",
+      perMessageNaming: "index-title",
+      includeIndex: true,
+      showBlockTrimControls: true,
+      hideExcludedBlocks: false,
+      resetSelectionAfterExport: false
+    });
+
+    expect(normalizeExportSettings({
+      splitMode: "per-message",
+      perMessageNaming: "index-role",
+      includeIndex: false,
+      showBlockTrimControls: false,
+      hideExcludedBlocks: true,
+      resetSelectionAfterExport: true
+    })).toEqual({
+      splitMode: "per-message",
+      perMessageNaming: "index-role",
+      includeIndex: false,
+      showBlockTrimControls: false,
+      hideExcludedBlocks: true,
+      resetSelectionAfterExport: true
     });
   });
 });

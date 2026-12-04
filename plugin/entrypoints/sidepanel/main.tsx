@@ -2,19 +2,31 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Button, Checkbox, Select } from "../../src/components/ui";
 import { localizeDocumentImages, type AssetProgress } from "../../src/core/assets";
-import { createHtmlBundle, createMarkdownBundle, createMdxBundle, renderSingleMarkdownWithSplits } from "../../src/core/bundle";
+import {
+  createHtmlBundle,
+  createMarkdownBundle,
+  createMdxBundle,
+  createPlainMarkdownFilesBundle,
+  renderSingleMarkdownWithSplits,
+  type BundleExportOptions
+} from "../../src/core/bundle";
 import { buildExportFilename, exportDocumentSelected, packBundleToZipBytes } from "../../src/core/export";
 import type { MdxSplitResult, SplitTarget } from "../../src/core/mdx-splitter";
-import type {
-  ConversationDocument,
-  ExportFormat,
-  Message,
-  MessageRole,
-  MessagesErrorResponse,
-  MessagesResponse
+import {
+  DEFAULT_EXPORT_SETTINGS,
+  type ConversationDocument,
+  type ExportFormat,
+  type ExportSettings,
+  type Message,
+  type MessageExclusions,
+  type MessageRole,
+  type MessagesErrorResponse,
+  type MessagesResponse,
+  type PerMessageNaming
 } from "../../src/core/contracts";
 import {
   conversationSelectionKey,
+  normalizeExportSettings,
   orderedSelectedIds,
   reconcileSnapshot,
   restoreConversationState,
@@ -23,6 +35,13 @@ import {
   type ConversationTabState
 } from "../../src/core/panel";
 import { identifyPage } from "../../src/core/page";
+import {
+  applyMessageExclusions,
+  clearMessageExclusions,
+  countExcludedSegments,
+  normalizeExclusions,
+  toggleMessageExclusion
+} from "../../src/core/segments";
 import "../../src/styles.css";
 
 declare const chrome: {
@@ -79,7 +98,7 @@ const errorLabel = (code: string) => ({
   CONTENT_DISCONNECTED: "页面连接已断开，请刷新目标页面或点击重新连接",
   DOWNLOAD_FAILED: "下载失败，请重试",
   NO_SELECTION: "请先选择消息",
-  EMPTY_EXPORT: "选中的消息没有可导出的内容",
+  EMPTY_EXPORT: "选中的消息在排除后没有可导出的内容",
   UNSUPPORTED_FORMAT: "不支持当前导出格式",
   STALE_SELECTION: "当前页面消息已更新，请重新选择"
 }[code] || code);
@@ -192,6 +211,26 @@ function summaryMessages(response: MessagesResponse): Message[] {
 }
 
 const SELECTION_STORAGE_KEY = "chatgpt-export-panel-selections-v1";
+const SETTINGS_STORAGE_KEY = "chatgpt-export-settings-v1";
+
+function loadPersistedSettings(): ExportSettings {
+  try {
+    const raw = typeof localStorage !== "undefined" ? localStorage.getItem(SETTINGS_STORAGE_KEY) : null;
+    if (!raw) return { ...DEFAULT_EXPORT_SETTINGS };
+    return normalizeExportSettings(JSON.parse(raw));
+  } catch {
+    return { ...DEFAULT_EXPORT_SETTINGS };
+  }
+}
+
+function persistSettings(settings: ExportSettings): void {
+  try {
+    if (typeof localStorage === "undefined") return;
+    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+  } catch {
+    // Ignore storage quota or access errors.
+  }
+}
 
 function loadPersistedStates(): Map<string, ConversationTabState> {
   const map = new Map<string, ConversationTabState>();
@@ -206,7 +245,20 @@ function loadPersistedStates(): Map<string, ConversationTabState> {
         ? entry[1].selectedIds.filter((id): id is string => typeof id === "string")
         : [];
       const tab = entry[1].activeTab === "preview" ? "preview" : "messages";
-      map.set(entry[0], { selectedIds: ids, activeTab: tab });
+      const rawExcl = entry[1].excludedSegments;
+      const excludedSegments: MessageExclusions = {};
+      if (rawExcl && typeof rawExcl === "object") {
+        for (const [msgId, indices] of Object.entries(rawExcl)) {
+          if (!Array.isArray(indices)) continue;
+          const clean = indices.filter((n): n is number => Number.isInteger(n) && n >= 0);
+          if (clean.length > 0) excludedSegments[msgId] = clean;
+        }
+      }
+      map.set(entry[0], {
+        selectedIds: ids,
+        activeTab: tab,
+        ...(Object.keys(excludedSegments).length > 0 ? { excludedSegments } : {})
+      });
     }
   } catch {
     // Ignore storage access or parse errors in restricted environments.
@@ -226,6 +278,9 @@ function persistStates(store: Map<string, ConversationTabState>): void {
 function App() {
   const [response, setResponse] = useState<MessagesResponse | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
+  const [excludedSegments, setExcludedSegments] = useState<MessageExclusions>({});
+  const [settings, setSettings] = useState<ExportSettings>(loadPersistedSettings);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [format, setFormat] = useState<ExportFormat>("html-package");
   const [activeTab, setActiveTab] = useState<"messages" | "preview">("messages");
   const [notice, setNotice] = useState("");
@@ -242,18 +297,36 @@ function App() {
   const savedStatesRef = useRef<Map<string, ConversationTabState>>(loadPersistedStates());
   const activeTabStateRef = useRef<"messages" | "preview">("messages");
   const selectedRef = useRef<string[]>([]);
+  const excludedRef = useRef<MessageExclusions>({});
+  const settingsRef = useRef<ExportSettings>(settings);
+  const pendingScrollIdRef = useRef<string | null>(null);
   const sandboxRef = useRef<HTMLIFrameElement | null>(null);
   const sandboxReadyRef = useRef(false);
   const clearProgressTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const messages = useMemo<Message[]>(() => response ? summaryMessages(response) : [], [response]);
 
-  const commitCurrentConversationState = useCallback((nextSelected: string[], nextTab: "messages" | "preview") => {
+  const updateSettings = useCallback((patch: Partial<ExportSettings>) => {
+    setSettings((current) => {
+      const next = { ...current, ...patch };
+      settingsRef.current = next;
+      persistSettings(next);
+      return next;
+    });
+  }, []);
+
+  const commitCurrentConversationState = useCallback((
+    nextSelected: string[],
+    nextTab: "messages" | "preview",
+    nextExcluded: MessageExclusions
+  ) => {
     selectedRef.current = nextSelected;
     activeTabStateRef.current = nextTab;
+    excludedRef.current = nextExcluded;
     if (!lastUrlRef.current) return;
     saveConversationState(savedStatesRef.current, lastUrlRef.current, {
       selectedIds: nextSelected,
-      activeTab: nextTab
+      activeTab: nextTab,
+      excludedSegments: nextExcluded
     });
     persistStates(savedStatesRef.current);
   }, []);
@@ -261,14 +334,28 @@ function App() {
   const updateSelected = useCallback((next: string[] | ((current: string[]) => string[])) => {
     setSelected((current) => {
       const resolved = typeof next === "function" ? next(current) : next;
-      commitCurrentConversationState(resolved, activeTabStateRef.current);
+      commitCurrentConversationState(resolved, activeTabStateRef.current, excludedRef.current);
+      return resolved;
+    });
+  }, [commitCurrentConversationState]);
+
+  const updateExcludedSegments = useCallback((next: MessageExclusions | ((current: MessageExclusions) => MessageExclusions)) => {
+    setExcludedSegments((current) => {
+      const resolved = typeof next === "function" ? next(current) : next;
+      commitCurrentConversationState(selectedRef.current, activeTabStateRef.current, resolved);
       return resolved;
     });
   }, [commitCurrentConversationState]);
 
   const updateActiveTab = useCallback((nextTab: "messages" | "preview") => {
     setActiveTab(nextTab);
-    commitCurrentConversationState(selectedRef.current, nextTab);
+    commitCurrentConversationState(selectedRef.current, nextTab, excludedRef.current);
+  }, [commitCurrentConversationState]);
+
+  const clearSelectionAndExclusions = useCallback(() => {
+    setSelected([]);
+    setExcludedSegments({});
+    commitCurrentConversationState([], activeTabStateRef.current, {});
   }, [commitCurrentConversationState]);
 
   const sandboxUrl = useMemo(() => {
@@ -281,7 +368,8 @@ function App() {
   const splitMdxInSandbox = useCallback((
     doc: ConversationDocument,
     target: SplitTarget = "mdx",
-    extractSvgFiles = true
+    extractSvgFiles = true,
+    assetPrefix = "./"
   ): Promise<Record<string, MdxSplitResult | null> | undefined> => {
     const hasDil = doc.messages.some((m) => m.interactive?.kind === "dil" && Boolean(m.interactive.code));
     if (!hasDil) return Promise.resolve(undefined);
@@ -308,7 +396,7 @@ function App() {
       const sendRequest = () => {
         const win = sandboxRef.current?.contentWindow;
         if (!win) return false;
-        win.postMessage({ type: "SPLIT_MDX", requestId, document: doc, target, extractSvgFiles }, "*");
+        win.postMessage({ type: "SPLIT_MDX", requestId, document: doc, target, extractSvgFiles, assetPrefix }, "*");
         return true;
       };
 
@@ -327,22 +415,58 @@ function App() {
     const win = sandboxRef.current?.contentWindow;
     if (!win) return;
     if (doc && doc.messages.length > 0) {
-      win.postMessage({ type: "RENDER_PREVIEW", document: doc }, "*");
+      win.postMessage({
+        type: "RENDER_PREVIEW",
+        document: doc,
+        exclusions: excludedRef.current,
+        showTrimControls: settingsRef.current.showBlockTrimControls,
+        hideExcluded: settingsRef.current.hideExcludedBlocks
+      }, "*");
+      if (pendingScrollIdRef.current) {
+        const scrollId = pendingScrollIdRef.current;
+        pendingScrollIdRef.current = null;
+        setTimeout(() => {
+          sandboxRef.current?.contentWindow?.postMessage({ type: "SCROLL_TO_MESSAGE", messageId: scrollId }, "*");
+        }, 50);
+      }
     } else {
       win.postMessage({ type: "CLEAR_PREVIEW", message: emptyMessage || "请在消息列表中勾选需要导出的消息" }, "*");
     }
   }, []);
 
+  const scrollPreviewToMessage = useCallback((messageId: string) => {
+    updateActiveTab("preview");
+    pendingScrollIdRef.current = messageId;
+    if (sandboxReadyRef.current && previewDoc?.messages.some((m) => m.id === messageId)) {
+      pendingScrollIdRef.current = null;
+      setTimeout(() => {
+        sandboxRef.current?.contentWindow?.postMessage({ type: "SCROLL_TO_MESSAGE", messageId }, "*");
+      }, 40);
+    }
+  }, [updateActiveTab, previewDoc]);
+
   useEffect(() => {
     const onWindowMessage = (event: MessageEvent) => {
-      if (event.data && typeof event.data === "object" && (event.data as { type?: string }).type === "PREVIEW_SANDBOX_READY") {
+      if (!event.data || typeof event.data !== "object") return;
+      const data = event.data as { type?: string; messageId?: string; segmentIndex?: number };
+      if (data.type === "PREVIEW_SANDBOX_READY") {
         sandboxReadyRef.current = true;
         setSandboxReady(true);
+        return;
+      }
+      if (data.type === "TOGGLE_SEGMENT_EXCLUSION" && typeof data.messageId === "string" && typeof data.segmentIndex === "number") {
+        const { messageId, segmentIndex } = data;
+        updateExcludedSegments((current) => toggleMessageExclusion(current, messageId, segmentIndex));
+        return;
+      }
+      if (data.type === "RESET_MESSAGE_EXCLUSIONS" && typeof data.messageId === "string") {
+        const { messageId } = data;
+        updateExcludedSegments((current) => clearMessageExclusions(current, messageId));
       }
     };
     window.addEventListener("message", onWindowMessage);
     return () => window.removeEventListener("message", onWindowMessage);
-  }, []);
+  }, [updateExcludedSegments]);
 
   useEffect(() => {
     if (!sandboxReady) return;
@@ -359,6 +483,16 @@ function App() {
     }
   }, [sandboxReady, previewDoc, selected.length, pageBlocked, postToSandbox]);
 
+  useEffect(() => {
+    if (!sandboxReady || !previewDoc || !selected.length || pageBlocked) return;
+    sandboxRef.current?.contentWindow?.postMessage({
+      type: "UPDATE_TRIM_STATE",
+      exclusions: excludedSegments,
+      showTrimControls: settings.showBlockTrimControls,
+      hideExcluded: settings.hideExcludedBlocks
+    }, "*");
+  }, [sandboxReady, previewDoc, selected.length, pageBlocked, excludedSegments, settings.showBlockTrimControls, settings.hideExcludedBlocks]);
+
   const applyResponse = useCallback((value: unknown) => {
     setLoading(false);
     if (isErrorResponse(value)) {
@@ -368,6 +502,8 @@ function App() {
         setResponse(null);
         setSelected([]);
         selectedRef.current = [];
+        setExcludedSegments({});
+        excludedRef.current = {};
         setPreviewDoc(null);
         lastUrlRef.current = "";
       }
@@ -390,19 +526,28 @@ function App() {
 
     if (switchedConversation) {
       const restored = restoreConversationState(savedStatesRef.current, next.url, nextMessages);
+      const restoredExcluded = restored.excludedSegments || {};
       selectedRef.current = restored.selectedIds;
       activeTabStateRef.current = restored.activeTab;
+      excludedRef.current = restoredExcluded;
       setSelected(restored.selectedIds);
       setActiveTab(restored.activeTab);
+      setExcludedSegments(restoredExcluded);
       setPreviewDoc(null);
       setNotice(restored.notice === "PARTIAL_SELECTION_INVALIDATED" ? "PARTIAL_SELECTION_INVALIDATED" : "");
       saveConversationState(savedStatesRef.current, next.url, {
         selectedIds: restored.selectedIds,
-        activeTab: restored.activeTab
+        activeTab: restored.activeTab,
+        excludedSegments: restoredExcluded
       });
       persistStates(savedStatesRef.current);
       return;
     }
+
+    const validIds = new Set(nextMessages.map((m) => m.id));
+    const reconciledExcluded = normalizeExclusions(excludedRef.current, validIds);
+    excludedRef.current = reconciledExcluded;
+    setExcludedSegments(reconciledExcluded);
 
     setSelected((currentSelected) => {
       const reconciled = reconcileSnapshot({ messages: nextMessages, selectedIds: currentSelected }, nextMessages);
@@ -410,7 +555,8 @@ function App() {
       setNotice(reconciled.notice === "PARTIAL_SELECTION_INVALIDATED" ? "PARTIAL_SELECTION_INVALIDATED" : "");
       saveConversationState(savedStatesRef.current, next.url, {
         selectedIds: reconciled.selectedIds,
-        activeTab: activeTabStateRef.current
+        activeTab: activeTabStateRef.current,
+        excludedSegments: reconciledExcluded
       });
       persistStates(savedStatesRef.current);
       return reconciled.selectedIds;
@@ -498,6 +644,17 @@ function App() {
 
   const isExporting = Boolean(exportProgress && exportProgress.stage !== "done");
 
+  const finalizeSuccessfulExport = useCallback((label: string, failedCount = 0) => {
+    setExportProgress({ stage: "done", completed: 1, total: 1, failed: failedCount, label });
+    clearProgressTimerRef.current = setTimeout(() => setExportProgress(null), failedCount > 0 ? 4000 : 3000);
+    if (settingsRef.current.resetSelectionAfterExport) {
+      setSelected([]);
+      setExcludedSegments({});
+      setActiveTab("messages");
+      commitCurrentConversationState([], "messages", {});
+    }
+  }, [commitCurrentConversationState]);
+
   const download = async () => {
     if (isExporting) return;
     clearTimeout(clearProgressTimerRef.current);
@@ -508,6 +665,7 @@ function App() {
       return;
     }
 
+    const currentSettings = settingsRef.current;
     setExportProgress({ stage: "fetching", completed: 0, total: 1, failed: 0, label: "正在获取会话数据…" });
 
     try {
@@ -528,20 +686,49 @@ function App() {
       }
 
       const rawDoc = (value as { document: ConversationDocument }).document;
-      const selectedMessages = rawDoc.messages.filter((m) => orderedIds.includes(m.id));
-      const singleId = selectedMessages.length === 1 ? selectedMessages[0].id : undefined;
+      const trimmedDoc = applyMessageExclusions(rawDoc, excludedRef.current);
+      if (trimmedDoc.messages.length === 0) {
+        setNotice("EMPTY_EXPORT");
+        setExportProgress(null);
+        return;
+      }
+
+      const trimmedIds = trimmedDoc.messages.map((m) => m.id);
+      const selectedMessages = trimmedDoc.messages;
+      const singleId = selectedMessages.length === 1 ? selectedMessages[0]!.id : undefined;
 
       if (format === "markdown") {
         setExportProgress({ stage: "packing", completed: 1, total: 1, failed: 0, label: "正在生成 Markdown…" });
         const hasDil = selectedMessages.some((m) => m.interactive?.kind === "dil" && Boolean(m.interactive.code));
+        const preSplit = hasDil ? await splitMdxInSandbox(trimmedDoc, "markdown", false, "./") : undefined;
+        const singleSplitMd = singleId ? preSplit?.[singleId]?.markdown : undefined;
+
+        if (currentSettings.splitMode === "per-message" && selectedMessages.length >= 2) {
+          const bundle = createPlainMarkdownFilesBundle(trimmedDoc, trimmedIds, preSplit, {
+            perMessageNaming: currentSettings.perMessageNaming,
+            includeIndex: currentSettings.includeIndex
+          });
+          const zipBytes = packBundleToZipBytes(bundle);
+          const blob = new Blob([zipBytes as unknown as BlobPart], { type: "application/zip" });
+          await triggerBlobDownload(
+            blob,
+            buildExportFilename({
+              documentTitle: trimmedDoc.title || response?.title,
+              selectedMessages,
+              splitMarkdown: singleSplitMd,
+              format: "markdown",
+              splitMode: "per-message"
+            })
+          );
+          finalizeSuccessfulExport("导出完成");
+          return;
+        }
+
         let mdContent = "";
-        let singleSplitMd: string | undefined;
         if (hasDil) {
-          const preSplit = await splitMdxInSandbox(rawDoc, "markdown", false);
-          singleSplitMd = singleId ? preSplit?.[singleId]?.markdown : undefined;
-          mdContent = renderSingleMarkdownWithSplits(rawDoc, orderedIds, preSplit);
+          mdContent = renderSingleMarkdownWithSplits(trimmedDoc, trimmedIds, preSplit);
         } else {
-          const rendered = exportDocumentSelected(rawDoc, orderedIds, "markdown");
+          const rendered = exportDocumentSelected(trimmedDoc, trimmedIds, "markdown");
           if (!rendered.ok) {
             setNotice(rendered.errorCode);
             setExportProgress(null);
@@ -552,19 +739,19 @@ function App() {
         await triggerBlobDownload(
           new Blob([mdContent], { type: "text/markdown;charset=utf-8" }),
           buildExportFilename({
-            documentTitle: rawDoc.title || response?.title,
+            documentTitle: trimmedDoc.title || response?.title,
             selectedMessages,
             splitMarkdown: singleSplitMd,
-            format: "markdown"
+            format: "markdown",
+            splitMode: currentSettings.splitMode
           })
         );
-        setExportProgress({ stage: "done", completed: 1, total: 1, failed: 0, label: "导出完成" });
-        clearProgressTimerRef.current = setTimeout(() => setExportProgress(null), 3000);
+        finalizeSuccessfulExport("导出完成");
         return;
       }
 
       let failedCount = 0;
-      const localizedDoc = await localizeDocumentImages(rawDoc, {
+      const localizedDoc = await localizeDocumentImages(trimmedDoc, {
         onProgress: (progress: AssetProgress) => {
           failedCount = progress.failed;
           setExportProgress({
@@ -580,17 +767,24 @@ function App() {
       setExportProgress({ stage: "packing", completed: 1, total: 1, failed: failedCount, label: "正在生成与打包资源包…" });
       await new Promise((resolve) => setTimeout(resolve, 20));
 
+      const assetPrefix = currentSettings.splitMode === "per-message" ? "../" : "./";
       const preSplit = format === "mdx-package"
-        ? await splitMdxInSandbox(localizedDoc, "mdx", true)
+        ? await splitMdxInSandbox(localizedDoc, "mdx", true, assetPrefix)
         : format === "markdown-package"
-          ? await splitMdxInSandbox(localizedDoc, "markdown", true)
+          ? await splitMdxInSandbox(localizedDoc, "markdown", true, assetPrefix)
           : undefined;
 
+      const bundleOptions: BundleExportOptions = {
+        splitMode: currentSettings.splitMode,
+        perMessageNaming: currentSettings.perMessageNaming,
+        includeIndex: currentSettings.includeIndex
+      };
+
       const bundle = format === "html-package"
-        ? createHtmlBundle(localizedDoc, orderedIds)
+        ? createHtmlBundle(localizedDoc, trimmedIds, bundleOptions)
         : format === "mdx-package"
-          ? createMdxBundle(localizedDoc, orderedIds, preSplit)
-          : createMarkdownBundle(localizedDoc, orderedIds, preSplit);
+          ? createMdxBundle(localizedDoc, trimmedIds, preSplit, bundleOptions)
+          : createMarkdownBundle(localizedDoc, trimmedIds, preSplit, bundleOptions);
 
       const zipBytes = packBundleToZipBytes(bundle);
       const blob = new Blob([zipBytes as unknown as BlobPart], { type: "application/zip" });
@@ -600,15 +794,15 @@ function App() {
           documentTitle: localizedDoc.title || response?.title,
           selectedMessages,
           splitMarkdown: singleId ? preSplit?.[singleId]?.markdown : undefined,
-          format
+          format,
+          splitMode: currentSettings.splitMode
         })
       );
 
       const doneLabel = failedCount > 0
         ? `导出完成（${failedCount} 张图片下载失败，已保留原链接）`
         : "导出完成";
-      setExportProgress({ stage: "done", completed: 1, total: 1, failed: failedCount, label: doneLabel });
-      clearProgressTimerRef.current = setTimeout(() => setExportProgress(null), 4000);
+      finalizeSuccessfulExport(doneLabel, failedCount);
     } catch {
       setNotice("DOWNLOAD_FAILED");
       setExportProgress(null);
@@ -617,6 +811,10 @@ function App() {
 
   const displayNotice = notice === "PARTIAL_SELECTION_INVALIDATED" ? "部分选择已失效" : errorLabel(notice);
   const totalCount = response?.messageIds.length ?? 0;
+  const selectedExcludedCount = useMemo(
+    () => countExcludedSegments(excludedSegments, selected),
+    [excludedSegments, selected]
+  );
   const progressPercent = exportProgress
     ? exportProgress.stage === "done"
       ? 100
@@ -715,8 +913,8 @@ function App() {
               <Button
                 variant="ghost"
                 size="sm"
-                disabled={!selected.length}
-                onClick={() => updateSelected([])}
+                disabled={!selected.length && Object.keys(excludedSegments).length === 0}
+                onClick={clearSelectionAndExclusions}
               >
                 清空
               </Button>
@@ -730,9 +928,18 @@ function App() {
             {response?.summaries.map((summary, index) => {
               const checked = selected.includes(summary.id);
               const isAssistant = summary.role === "assistant";
+              const msgExcludedCount = excludedSegments[summary.id]?.length ?? 0;
+              const toggleMessage = () =>
+                updateSelected((current) =>
+                  current.includes(summary.id)
+                    ? current.filter((item) => item !== summary.id)
+                    : [...current, summary.id]
+                );
+
               return (
-                <label
+                <div
                   key={summary.id}
+                  onClick={toggleMessage}
                   className={`flex cursor-pointer items-start gap-2.5 rounded-2xl border p-3 transition-all ${
                     checked
                       ? "border-primary/55 bg-selected shadow-xs ring-1 ring-primary/12"
@@ -742,34 +949,60 @@ function App() {
                   <Checkbox
                     className="mt-0.5"
                     checked={checked}
-                    onChange={() =>
-                      updateSelected((current) =>
-                        current.includes(summary.id)
-                          ? current.filter((item) => item !== summary.id)
-                          : [...current, summary.id]
-                      )
-                    }
+                    onClick={(event) => event.stopPropagation()}
+                    onChange={toggleMessage}
+                    aria-label={`选择第 ${index + 1} 条消息`}
                   />
-                  <span className="min-w-0 flex-1">
-                    <span className="flex items-center gap-1.5 text-xs">
-                      <span className="font-mono text-[11px] text-muted-foreground">#{index + 1}</span>
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                          isAssistant
-                            ? "bg-primary text-primary-foreground"
-                            : "bg-muted text-muted-foreground"
-                        }`}
-                      >
-                        {roleDisplay(summary.role)}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-1.5 text-xs">
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <span className="font-mono text-[11px] text-muted-foreground">#{index + 1}</span>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                            isAssistant
+                              ? "bg-primary text-primary-foreground"
+                              : "bg-muted text-muted-foreground"
+                          }`}
+                        >
+                          {roleDisplay(summary.role)}
+                        </span>
                       </span>
-                    </span>
+                      {checked && (
+                        <span className="flex shrink-0 items-center gap-1">
+                          {msgExcludedCount > 0 && (
+                            <button
+                              type="button"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                scrollPreviewToMessage(summary.id);
+                              }}
+                              title="跳转到预览查看已排除的内容块"
+                              className="cursor-pointer rounded-full bg-destructive/10 px-1.5 py-0.5 text-[10px] font-medium text-destructive transition-colors hover:bg-destructive/20"
+                            >
+                              已排除 {msgExcludedCount} 块
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              scrollPreviewToMessage(summary.id);
+                            }}
+                            title="在预览区逐块勾选不导出的内容"
+                            className="cursor-pointer rounded-full px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                          >
+                            裁剪
+                          </button>
+                        </span>
+                      )}
+                    </div>
                     {summary.excerpt && (
-                      <span className="mt-1.5 line-clamp-2 text-xs leading-5 text-muted-foreground">
+                      <div className="mt-1.5 line-clamp-2 text-xs leading-5 text-muted-foreground">
                         {summary.excerpt}
-                      </span>
+                      </div>
                     )}
-                  </span>
-                </label>
+                  </div>
+                </div>
               );
             })}
 
@@ -793,10 +1026,38 @@ function App() {
           className={`${activeTab === "preview" ? "flex" : "hidden"} min-h-0 w-full flex-1 flex-col bg-background lg:flex`}
         >
           <div className="flex w-full shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-3 py-1.5">
-            <span className="truncate text-xs font-medium text-foreground">预览</span>
-            <span className="shrink-0 text-[11px] text-muted-foreground">
-              {previewLoading ? "加载中…" : selected.length > 0 ? `已选 ${selected.length} 条` : "未选择消息"}
-            </span>
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="truncate text-xs font-medium text-foreground">预览</span>
+              {selectedExcludedCount > 0 && (
+                <span className="shrink-0 rounded-full bg-destructive/10 px-2 py-0.5 text-[10.5px] font-medium text-destructive">
+                  已排除 {selectedExcludedCount} 块
+                </span>
+              )}
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {(selectedExcludedCount > 0 || settings.hideExcludedBlocks) && (
+                <button
+                  type="button"
+                  onClick={() => updateSettings({ hideExcludedBlocks: !settings.hideExcludedBlocks })}
+                  className="cursor-pointer rounded-full border border-border bg-secondary px-2 py-0.5 text-[10.5px] font-medium text-foreground transition-colors hover:bg-accent"
+                  title={settings.hideExcludedBlocks ? "显示已排除的灰显块" : "隐藏已排除的内容块以查看最终效果"}
+                >
+                  {settings.hideExcludedBlocks ? "显示已排除" : "隐藏已排除"}
+                </button>
+              )}
+              {selectedExcludedCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => updateExcludedSegments({})}
+                  className="cursor-pointer rounded-full border border-border bg-card px-2 py-0.5 text-[10.5px] font-medium text-foreground transition-colors hover:bg-secondary"
+                >
+                  恢复全部
+                </button>
+              )}
+              <span className="text-[11px] text-muted-foreground">
+                {previewLoading ? "加载中…" : selected.length > 0 ? `已选 ${selected.length} 条` : "未选择消息"}
+              </span>
+            </div>
           </div>
           <iframe
             ref={sandboxRef}
@@ -814,6 +1075,106 @@ function App() {
         </section>
       </main>
 
+      {/* Collapsible Export Settings Drawer */}
+      {settingsOpen && (
+        <section
+          aria-label="导出设置"
+          className="w-full shrink-0 border-t border-border bg-card px-3 py-2.5 text-xs shadow-[0_-4px_16px_rgba(0,0,0,0.06)]"
+        >
+          <div className="mb-2 flex items-center justify-between">
+            <span className="font-semibold text-foreground">导出设置</span>
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(false)}
+              className="cursor-pointer rounded-md px-1.5 py-0.5 text-muted-foreground hover:bg-secondary hover:text-foreground"
+              aria-label="关闭导出设置"
+            >
+              ✕
+            </button>
+          </div>
+
+          <div className="space-y-2.5">
+            {/* Split mode segmented control */}
+            <div className="space-y-1">
+              <div className="text-[11px] text-muted-foreground">文件组织方式</div>
+              <div className="grid grid-cols-2 gap-1 rounded-full bg-muted p-0.5">
+                <button
+                  type="button"
+                  onClick={() => updateSettings({ splitMode: "single" })}
+                  className={`cursor-pointer rounded-full px-2.5 py-1 text-[11.5px] font-medium transition-all ${
+                    settings.splitMode === "single"
+                      ? "bg-tab-active text-foreground shadow-xs ring-1 ring-border"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  合并单文件
+                </button>
+                <button
+                  type="button"
+                  onClick={() => updateSettings({ splitMode: "per-message" })}
+                  className={`cursor-pointer rounded-full px-2.5 py-1 text-[11.5px] font-medium transition-all ${
+                    settings.splitMode === "per-message"
+                      ? "bg-tab-active text-foreground shadow-xs ring-1 ring-border"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  每条消息独立文件
+                </button>
+              </div>
+            </div>
+
+            {settings.splitMode === "per-message" && (
+              <div className="space-y-2 rounded-xl border border-border bg-background/60 p-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="shrink-0 text-[11px] text-muted-foreground">文件命名</span>
+                  <Select
+                    className="h-7 rounded-lg pl-2.5 pr-7 text-xs"
+                    value={settings.perMessageNaming}
+                    onChange={(event) => updateSettings({ perMessageNaming: event.target.value as PerMessageNaming })}
+                    aria-label="分文件命名规则"
+                  >
+                    <option value="index-title">序号 + 标题（01-标题）</option>
+                    <option value="index-role">序号 + 角色（01-ChatGPT）</option>
+                    <option value="title-only">仅标题</option>
+                  </Select>
+                </div>
+                <label className="flex cursor-pointer items-center justify-between gap-2">
+                  <span className="text-[11.5px] text-foreground">生成目录索引页</span>
+                  <Checkbox
+                    checked={settings.includeIndex}
+                    onChange={(event) => updateSettings({ includeIndex: event.target.checked })}
+                  />
+                </label>
+              </div>
+            )}
+
+            <div className="space-y-1.5 pt-0.5">
+              <label className="flex cursor-pointer items-center justify-between gap-2">
+                <span className="text-[11.5px] text-foreground">预览显示块级裁剪控件</span>
+                <Checkbox
+                  checked={settings.showBlockTrimControls}
+                  onChange={(event) => updateSettings({ showBlockTrimControls: event.target.checked })}
+                />
+              </label>
+              <label className="flex cursor-pointer items-center justify-between gap-2">
+                <span className="text-[11.5px] text-foreground">预览中隐藏已排除的内容块</span>
+                <Checkbox
+                  checked={settings.hideExcludedBlocks}
+                  onChange={(event) => updateSettings({ hideExcludedBlocks: event.target.checked })}
+                />
+              </label>
+              <label className="flex cursor-pointer items-center justify-between gap-2">
+                <span className="text-[11.5px] text-foreground">导出完成后自动重置选择</span>
+                <Checkbox
+                  checked={settings.resetSelectionAfterExport}
+                  onChange={(event) => updateSettings({ resetSelectionAfterExport: event.target.checked })}
+                />
+              </label>
+            </div>
+          </div>
+        </section>
+      )}
+
       {/* Fixed bottom export footer with live progress bar */}
       <footer className="w-full shrink-0 border-t border-border bg-card px-3 py-2.5">
         {exportProgress && (
@@ -830,7 +1191,7 @@ function App() {
             </div>
           </div>
         )}
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 items-center gap-1.5">
           <Select
             className="min-w-0 flex-1 rounded-full pl-3.5 pr-9"
             value={format}
@@ -843,6 +1204,32 @@ function App() {
             <option value="markdown-package">Markdown 资源包</option>
             <option value="markdown">Markdown</option>
           </Select>
+          <Button
+            variant={settingsOpen || settings.splitMode === "per-message" ? "secondary" : "outline"}
+            size="md"
+            className="shrink-0 gap-1 rounded-full px-3 text-xs"
+            disabled={isExporting}
+            onClick={() => setSettingsOpen((open) => !open)}
+            aria-expanded={settingsOpen}
+            title="展开/收起导出设置"
+          >
+            <svg
+              className="size-3.5 shrink-0"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M2.5 4h11M2.5 8h11M2.5 12h11" />
+              <circle cx="5.5" cy="4" r="1.4" fill="currentColor" />
+              <circle cx="10.5" cy="8" r="1.4" fill="currentColor" />
+              <circle cx="6.5" cy="12" r="1.4" fill="currentColor" />
+            </svg>
+            <span>{settings.splitMode === "per-message" ? "分文件" : "设置"}</span>
+          </Button>
           <Button
             className="shrink-0 rounded-full px-4"
             disabled={pageBlocked || !selected.length || isExporting}
