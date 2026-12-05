@@ -1,4 +1,4 @@
-import type { PageResult } from "../core/contracts";
+import type { PageResult } from "@core/contracts";
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 

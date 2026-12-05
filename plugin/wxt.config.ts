@@ -2,12 +2,20 @@ import { defineConfig } from "wxt";
 import tailwindcss from "@tailwindcss/vite";
 
 export default defineConfig({
-  vite: () => ({ plugins: [tailwindcss()], resolve: { alias: { "@": new URL("./src", import.meta.url).pathname } } }),
+  vite: () => ({
+    plugins: [tailwindcss()],
+    resolve: {
+      alias: {
+        "@": new URL("./src", import.meta.url).pathname,
+        "@core": new URL("../packages/core/src/core", import.meta.url).pathname,
+        "@runtime": new URL("../packages/core/src/runtime", import.meta.url).pathname
+      }
+    }
+  }),
   hooks: {
     "build:manifestGenerated": (_wxt, manifest) => {
       const pages = new Set<string>(manifest.sandbox?.pages || []);
       pages.add("sandbox.html");
-      pages.add("studio-sandbox/index.html");
       manifest.sandbox = { pages: Array.from(pages) };
     }
   },

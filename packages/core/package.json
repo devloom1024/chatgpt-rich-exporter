@@ -1,0 +1,30 @@
+{
+  "name": "@chatgpt-rich-exporter/core",
+  "version": "0.1.0",
+  "description": "Shared TypeScript core models, parsers, DIL interactive runtime, and export generators for ChatGPT Rich Exporter.",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:runtime": "node scripts/build-html-runtime.mjs",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "fflate": "^0.8.3",
+    "katex": "^0.19.1",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/jsdom": "^21.1.7",
+    "@types/katex": "^0.16.8",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "jsdom": "^26.0.0",
+    "typescript": "^5.7.3",
+    "vite": "^7.3.8",
+    "vitest": "^3.2.7"
+  }
+}

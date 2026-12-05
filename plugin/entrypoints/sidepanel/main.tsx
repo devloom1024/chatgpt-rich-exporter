@@ -1,24 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
-  Archive,
   ArrowLeft,
   ArrowRight,
   ChevronDown,
   ChevronRight,
   Download,
-  ExternalLink,
-  FolderPlus,
   Layers,
   Link2,
   RefreshCw,
   Scissors,
   Settings2,
-  Trash2,
   X
 } from "lucide-react";
 import { Button, Checkbox, Select } from "../../src/components/ui";
-import { localizeDocumentImages, type AssetProgress } from "../../src/core/assets";
+import { localizeDocumentImages, type AssetProgress } from "@core/assets";
 import {
   createHtmlBundle,
   createMarkdownBundle,
@@ -26,9 +22,9 @@ import {
   createPlainMarkdownFilesBundle,
   renderSingleMarkdownWithSplits,
   type BundleExportOptions
-} from "../../src/core/bundle";
-import { buildExportFilename, exportDocumentSelected, packBundleToZipBytes } from "../../src/core/export";
-import type { MdxSplitResult, SplitTarget } from "../../src/core/mdx-splitter";
+} from "@core/bundle";
+import { buildExportFilename, exportDocumentSelected, packBundleToZipBytes } from "@core/export";
+import type { MdxSplitResult, SplitTarget } from "@core/mdx-splitter";
 import {
   DEFAULT_EXPORT_SETTINGS,
   type ConversationDocument,
@@ -41,15 +37,9 @@ import {
   type MessagesResponse,
   type PerMessageNaming,
   type SourceConversation
-} from "../../src/core/contracts";
-import { createSourceConversation } from "../../src/core/textbook";
-import { createSourcesOnlyBundle, packBundleBytes } from "../../src/core/textbook-export";
-import {
-  clearAllSourcesInDb,
-  deleteSourceFromDb,
-  listSourcesFromDb,
-  saveSourcesToDb
-} from "../../src/extension/studio-db";
+} from "@core/contracts";
+import { createSourceConversation } from "@core/textbook";
+import { createSourcesOnlyBundle, packBundleBytes } from "@core/textbook-export";
 import {
   conversationSelectionKey,
   normalizeExportSettings,
@@ -59,15 +49,15 @@ import {
   saveConversationState,
   selectAssistantOnly,
   type ConversationTabState
-} from "../../src/core/panel";
-import { identifyPage } from "../../src/core/page";
+} from "@core/panel";
+import { identifyPage } from "@core/page";
 import {
   applyMessageExclusions,
   clearMessageExclusions,
   countExcludedSegments,
   normalizeExclusions,
   toggleMessageExclusion
-} from "../../src/core/segments";
+} from "@core/segments";
 import "../../src/styles.css";
 
 declare const chrome: {
@@ -226,17 +216,6 @@ async function activeTabMessage(message: unknown): Promise<{ tabId?: number; val
   return { tabId: id, value: { ok: false, errorCode: "CONTENT_DISCONNECTED", message: attempt.error || errorLabel("CONTENT_DISCONNECTED") } };
 }
 
-function openStudioTab(): void {
-  const url = typeof chrome !== "undefined" && chrome.runtime?.getURL
-    ? chrome.runtime.getURL("studio.html")
-    : "./studio.html";
-  if (typeof chrome !== "undefined" && chrome.tabs?.create) {
-    chrome.tabs.create({ url });
-  } else if (typeof window !== "undefined") {
-    window.open(url, "_blank", "noopener,noreferrer");
-  }
-}
-
 function triggerBlobDownload(blob: Blob, filename: string): Promise<void> {
   return new Promise<void>((resolve, reject) => {
     let url = "";
@@ -330,8 +309,8 @@ function persistStates(store: Map<string, ConversationTabState>): void {
 }
 
 function App() {
-  // Top-level mode: "current" (single active conversation) vs "library" (Global Source Library)
-  const [panelMode, setPanelMode] = useState<"current" | "library">("current");
+  // Top-level mode: "current" (single active conversation) vs "batch" (multi-tab / URL collector)
+  const [panelMode, setPanelMode] = useState<"current" | "batch">("current");
   const [currentSubView, setCurrentSubView] = useState<"messages" | "preview">("messages");
 
   // Current conversation state
@@ -349,10 +328,9 @@ function App() {
   const [loading, setLoading] = useState(true);
   const [sandboxReady, setSandboxReady] = useState(false);
 
-  // Global Source Library state (shared with Studio via IndexedDB)
-  const [savedSources, setSavedSources] = useState<SourceConversation[]>([]);
-  const [libraryNotice, setLibraryNotice] = useState("");
-  const [tabsPanelOpen, setTabsPanelOpen] = useState(false);
+  // Batch collector state
+  const [batchNotice, setBatchNotice] = useState("");
+  const [tabsPanelOpen, setTabsPanelOpen] = useState(true);
   const [urlsPanelOpen, setUrlsPanelOpen] = useState(false);
   const [openChatTabs, setOpenChatTabs] = useState<Array<{ id: number; url: string; title: string }>>([]);
   const [selectedTabIds, setSelectedTabIds] = useState<number[]>([]);
@@ -373,22 +351,9 @@ function App() {
   const clearProgressTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const messages = useMemo<Message[]>(() => response ? summaryMessages(response) : [], [response]);
 
-  const reloadSources = useCallback(async () => {
-    try {
-      const list = await listSourcesFromDb();
-      setSavedSources(list);
-    } catch {
-      // Ignore IndexedDB errors.
-    }
-  }, []);
-
-  useEffect(() => {
-    void reloadSources();
-  }, [reloadSources]);
-
-  const flashLibraryNotice = useCallback((msg: string) => {
-    setLibraryNotice(msg);
-    setTimeout(() => setLibraryNotice((cur) => (cur === msg ? "" : cur)), 4000);
+  const flashBatchNotice = useCallback((msg: string) => {
+    setBatchNotice(msg);
+    setTimeout(() => setBatchNotice((cur) => (cur === msg ? "" : cur)), 4000);
   }, []);
 
   const updateSettings = useCallback((patch: Partial<ExportSettings>) => {
@@ -650,7 +615,7 @@ function App() {
 
   const refresh = () => {
     loadMessages("REFRESH_MESSAGES");
-    void reloadSources();
+    if (panelMode === "batch") void refreshOpenChatTabs();
   };
 
   useEffect(() => {
@@ -722,11 +687,10 @@ function App() {
   }, []);
 
   useEffect(() => {
-    if (panelMode === "library") {
-      void reloadSources();
-      if (tabsPanelOpen) void refreshOpenChatTabs();
+    if (panelMode === "batch" && tabsPanelOpen) {
+      void refreshOpenChatTabs();
     }
-  }, [panelMode, tabsPanelOpen, reloadSources, refreshOpenChatTabs]);
+  }, [panelMode, tabsPanelOpen, refreshOpenChatTabs]);
 
   const isExporting = Boolean(exportProgress && exportProgress.stage !== "done");
 
@@ -741,67 +705,17 @@ function App() {
     }
   }, [commitCurrentConversationState]);
 
-  // Primary Multi-Session Flow: Save current conversation into shared Global Source Library
-  const saveCurrentToSourceLibrary = async () => {
-    if (isExporting) return;
-    clearTimeout(clearProgressTimerRef.current);
-    setNotice("");
-    const orderedIds = orderedSelectedIds({ messages, selectedIds: selected });
-    if (!orderedIds.length) {
-      setNotice("NO_SELECTION");
-      return;
-    }
-
-    setExportProgress({ stage: "fetching", completed: 0, total: 1, failed: 0, label: "正在采集会话存入素材库…" });
-    try {
-      const { value: fullValue } = await activeTabMessage({
-        type: "EXPORT_PREVIEW",
-        selectedIds: orderedIds,
-        format: "full-document"
-      });
-      if (isErrorResponse(fullValue)) {
-        setNotice(fullValue.errorCode);
-        setExportProgress(null);
-        return;
-      }
-      if (!fullValue || typeof fullValue !== "object" || !("document" in fullValue)) {
-        setNotice("PARSE_FAILED");
-        setExportProgress(null);
-        return;
-      }
-
-      const fullDoc = (fullValue as { document: ConversationDocument }).document;
-      let failedCount = 0;
-      const localized = await localizeDocumentImages(fullDoc, {
-        messageIds: orderedIds,
-        onProgress: (progress: AssetProgress) => {
-          failedCount = progress.failed;
-          setExportProgress({
-            stage: "downloading",
-            completed: progress.completed,
-            total: progress.total,
-            failed: progress.failed,
-            label: `正在本地化图片 (${progress.completed}/${progress.total})…`
-          });
-        }
-      });
-
-      const sourceItem = createSourceConversation(localized, {
-        selectedMessageIds: orderedIds,
-        initialExclusions: excludedRef.current
-      });
-      await saveSourcesToDb([sourceItem]);
-      await reloadSources();
-      const label = `已存入素材库（保留 ${orderedIds.length} 条勾选与原图）`;
-      flashLibraryNotice(label);
-      finalizeSuccessfulExport(label, failedCount);
-    } catch {
-      setNotice("PARSE_FAILED");
-      setExportProgress(null);
-    }
+  const exportCollectedSourcesZip = async (collected: SourceConversation[], successMsg: string, failedCount = 0) => {
+    setExportProgress({ stage: "packing", completed: 1, total: 1, failed: failedCount, label: "正在打包素材源包…" });
+    const zipBytes = packBundleBytes(createSourcesOnlyBundle(collected, "ChatGPT-批量采集"));
+    const blob = new Blob([zipBytes as unknown as BlobPart], { type: "application/zip" });
+    await triggerBlobDownload(blob, buildExportFilename({ documentTitle: "ChatGPT-批量采集", format: "source-package" }));
+    flashBatchNotice(successMsg);
+    setExportProgress({ stage: "done", completed: 1, total: 1, failed: failedCount, label: successMsg });
+    clearProgressTimerRef.current = setTimeout(() => setExportProgress(null), 3500);
   };
 
-  const collectSelectedTabsToLibrary = async () => {
+  const collectSelectedTabs = async () => {
     if (isExporting || !selectedTabIds.length) return;
     clearTimeout(clearProgressTimerRef.current);
     const targets = openChatTabs.filter((t) => selectedTabIds.includes(t.id));
@@ -836,15 +750,10 @@ function App() {
       }
 
       if (collected.length > 0) {
-        await saveSourcesToDb(collected);
-        await reloadSources();
-        const msg = `已批量采集 ${collected.length} 个会话存入素材库`;
-        flashLibraryNotice(msg);
-        setExportProgress({ stage: "done", completed: 1, total: 1, failed: failedImages, label: msg });
-        clearProgressTimerRef.current = setTimeout(() => setExportProgress(null), 3000);
+        await exportCollectedSourcesZip(collected, `已批量采集并导出 ${collected.length} 个会话源包`, failedImages);
       } else {
         setExportProgress(null);
-        flashLibraryNotice("未读取到有效会话，请确认目标标签页已加载完成");
+        flashBatchNotice("未读取到有效会话，请确认目标标签页已加载完成");
       }
     } catch {
       setExportProgress(null);
@@ -852,14 +761,14 @@ function App() {
     }
   };
 
-  const collectUrlsToLibrary = async () => {
+  const collectUrls = async () => {
     if (isExporting) return;
     const urls = batchUrlsText
       .split(/\r?\n/)
       .map((line) => line.trim())
       .filter((line) => /^https?:\/\/chatgpt\.com\//i.test(line));
     if (!urls.length) {
-      flashLibraryNotice("请每行粘贴一个有效的 https://chatgpt.com/ 会话链接");
+      flashBatchNotice("请每行粘贴一个有效的 https://chatgpt.com/ 会话链接");
       return;
     }
 
@@ -893,49 +802,19 @@ function App() {
       }
 
       if (collected.length > 0) {
-        await saveSourcesToDb(collected);
-        await reloadSources();
         setBatchUrlsText("");
         const msg = failedUrls > 0
-          ? `已抓取 ${collected.length} 个会话入库（${failedUrls} 个失败）`
-          : `已抓取 ${collected.length} 个会话存入素材库`;
-        flashLibraryNotice(msg);
-        setExportProgress({ stage: "done", completed: 1, total: 1, failed: failedUrls, label: msg });
-        clearProgressTimerRef.current = setTimeout(() => setExportProgress(null), 3500);
+          ? `已抓取并导出 ${collected.length} 个会话源包（${failedUrls} 个失败）`
+          : `已抓取并导出 ${collected.length} 个会话源包`;
+        await exportCollectedSourcesZip(collected, msg, failedUrls);
       } else {
         setExportProgress(null);
-        flashLibraryNotice("未能拉取链接内容，请确保当前标签页已登录 chatgpt.com");
+        flashBatchNotice("未能拉取链接内容，请确保当前标签页已登录 chatgpt.com");
       }
     } catch {
       setExportProgress(null);
       setNotice("PARSE_FAILED");
     }
-  };
-
-  const exportLibrarySourcesZip = async () => {
-    if (isExporting || !savedSources.length) return;
-    setExportProgress({ stage: "packing", completed: 1, total: 1, failed: 0, label: "正在打包素材库源包…" });
-    try {
-      const zipBytes = packBundleBytes(createSourcesOnlyBundle(savedSources, "ChatGPT-素材库"));
-      const blob = new Blob([zipBytes as unknown as BlobPart], { type: "application/zip" });
-      await triggerBlobDownload(blob, buildExportFilename({ documentTitle: "ChatGPT-素材库", format: "source-package" }));
-      setExportProgress({ stage: "done", completed: 1, total: 1, failed: 0, label: "素材源包导出完成" });
-      clearProgressTimerRef.current = setTimeout(() => setExportProgress(null), 3000);
-    } catch {
-      setNotice("DOWNLOAD_FAILED");
-      setExportProgress(null);
-    }
-  };
-
-  const removeSource = async (id: string) => {
-    await deleteSourceFromDb(id).catch(() => undefined);
-    await reloadSources();
-  };
-
-  const clearLibrary = async () => {
-    await clearAllSourcesInDb().catch(() => undefined);
-    await reloadSources();
-    flashLibraryNotice("已清空素材库");
   };
 
   // Single-session direct download
@@ -1164,12 +1043,12 @@ function App() {
         <div className="flex min-w-0 items-center justify-between gap-2">
           <div className="min-w-0 flex-1">
             <h1 className="truncate text-sm font-semibold leading-5 text-foreground">
-              {panelMode === "current" ? (response?.title || "ChatGPT 对话采集") : "全局素材库"}
+              {panelMode === "current" ? (response?.title || "ChatGPT 对话采集") : "批量采集"}
             </h1>
             <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
               {panelMode === "current"
                 ? (response ? `${totalCount} 条消息 · ${sourceLabel(response.source)}` : "打开任意 chatgpt.com 会话即可采集")
-                : `已沉淀 ${savedSources.length} 个原始会话 · 与 Studio 共享`}
+                : "批量采集多个标签页或链接，导出源包供独立 Studio 使用"}
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
@@ -1183,21 +1062,6 @@ function App() {
               aria-label="刷新当前对话"
             >
               <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} />
-            </Button>
-            <Button
-              variant="default"
-              size="sm"
-              className="h-7 gap-1 rounded-full px-3 text-xs"
-              onClick={openStudioTab}
-              title="打开全屏 Studio 教材工作台"
-            >
-              <span>Studio</span>
-              {savedSources.length > 0 && (
-                <span className="rounded-full bg-primary-foreground/20 px-1.5 py-0 text-[10px]">
-                  {savedSources.length}
-                </span>
-              )}
-              <ExternalLink className="size-3" />
             </Button>
           </div>
         </div>
@@ -1220,15 +1084,15 @@ function App() {
           <button
             type="button"
             role="tab"
-            aria-selected={panelMode === "library"}
-            onClick={() => setPanelMode("library")}
+            aria-selected={panelMode === "batch"}
+            onClick={() => setPanelMode("batch")}
             className={`cursor-pointer truncate rounded-full px-2.5 py-1.5 text-xs font-medium transition-all ${
-              panelMode === "library"
+              panelMode === "batch"
                 ? "bg-tab-active text-foreground shadow-xs ring-1 ring-border"
                 : "text-muted-foreground hover:text-foreground"
             }`}
           >
-            素材库{savedSources.length > 0 ? ` (${savedSources.length})` : ""}
+            批量采集
           </button>
         </div>
       </header>
@@ -1433,54 +1297,14 @@ function App() {
           />
         </section>
 
-        {/* MODE 2: Global Source Library & Collapsible Batch Collectors */}
-        {panelMode === "library" && (
-          <section aria-label="全局素材库" className="flex min-h-0 w-full flex-1 flex-col overflow-y-auto bg-background p-3 space-y-3">
-            {libraryNotice && (
+        {/* MODE 2: Batch Collectors */}
+        {panelMode === "batch" && (
+          <section aria-label="批量采集" className="flex min-h-0 w-full flex-1 flex-col overflow-y-auto bg-background p-3 space-y-3">
+            {batchNotice && (
               <div className="rounded-xl border border-border bg-secondary/70 px-3 py-2 text-xs text-foreground">
-                {libraryNotice}
+                {batchNotice}
               </div>
             )}
-
-            {/* Saved Sources List */}
-            <div className="rounded-2xl border border-border bg-card p-3 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-foreground">已采集会话 ({savedSources.length})</span>
-                <span className="text-[10.5px] text-muted-foreground">存入素材库后可在 Studio 自由编排教材</span>
-              </div>
-              {savedSources.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-border py-7 text-center text-xs text-muted-foreground">
-                  <p>素材库暂无会话</p>
-                  <p className="mt-1 text-[11px]">在「当前会话」勾选消息点「+ 存入素材库」，或展开下方批量采集工具</p>
-                </div>
-              ) : (
-                <div className="space-y-1.5">
-                  {savedSources.map((src) => (
-                    <div
-                      key={src.id}
-                      className="flex items-center justify-between gap-2 rounded-xl border border-border/70 bg-background px-2.5 py-2 text-xs"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate font-medium text-foreground">{src.document.title || src.id}</div>
-                        <div className="mt-0.5 text-[10.5px] text-muted-foreground">
-                          共 {src.document.messages.length} 条原文
-                          {src.selectedMessageIds?.length ? ` · 已勾选 ${src.selectedMessageIds.length} 条` : ""}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => { void removeSource(src.id); }}
-                        title="移出素材库"
-                        aria-label={`移除 ${src.document.title || src.id}`}
-                        className="cursor-pointer rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                      >
-                        <Trash2 className="size-3.5" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
 
             {/* Collapsible Batch Tool 1: Scan Open ChatGPT Tabs */}
             <div className="rounded-2xl border border-border bg-card">
@@ -1529,13 +1353,13 @@ function App() {
                         ))}
                       </div>
                       <Button
-                        variant="secondary"
+                        variant="default"
                         size="sm"
                         className="w-full rounded-full"
                         disabled={isExporting || !selectedTabIds.length}
-                        onClick={() => { void collectSelectedTabsToLibrary(); }}
+                        onClick={() => { void collectSelectedTabs(); }}
                       >
-                        采集所选 {selectedTabIds.length} 个标签页存入素材库
+                        采集所选 {selectedTabIds.length} 个标签页并导出源包
                       </Button>
                     </>
                   )}
@@ -1567,13 +1391,13 @@ function App() {
                     className="w-full resize-none rounded-xl border border-input bg-background p-2 font-mono text-[11px] text-foreground outline-none focus:ring-2 focus:ring-ring"
                   />
                   <Button
-                    variant="secondary"
+                    variant="default"
                     size="sm"
                     className="w-full rounded-full"
                     disabled={isExporting || !batchUrlsText.trim()}
-                    onClick={() => { void collectUrlsToLibrary(); }}
+                    onClick={() => { void collectUrls(); }}
                   >
-                    抓取链接并存入素材库
+                    抓取链接并导出源包
                   </Button>
                 </div>
               )}
@@ -1657,92 +1481,46 @@ function App() {
         )}
 
         {panelMode === "current" ? (
-          <div className="space-y-2">
-            {/* Row 1: Primary multi-session action (spacious, full width) */}
+          <div className="flex min-w-0 items-center gap-1.5">
+            <Select
+              className="min-w-0 flex-1 rounded-full pl-3 pr-8 text-xs"
+              value={format}
+              disabled={isExporting}
+              onChange={(e) => setFormat(e.target.value as ExportFormat)}
+              aria-label="单页导出格式"
+            >
+              <option value="html-package">HTML 资源包</option>
+              <option value="markdown-package">Markdown 资源包</option>
+              <option value="mdx-package">MDX 资源包</option>
+              <option value="markdown">Markdown</option>
+              <option value="source-package">原始素材包 (-source.zip)</option>
+            </Select>
+            <Button
+              variant={settingsOpen || settings.splitMode === "per-message" ? "secondary" : "outline"}
+              size="md"
+              className="shrink-0 rounded-full px-2.5 text-xs"
+              disabled={isExporting}
+              onClick={() => setSettingsOpen((v) => !v)}
+              title="单页导出设置"
+              aria-label="单页导出设置"
+            >
+              <Settings2 className="size-3.5" />
+            </Button>
             <Button
               variant="default"
-              className="w-full gap-1.5 rounded-full"
+              size="md"
+              className="shrink-0 gap-1 rounded-full px-4 text-xs"
               disabled={pageBlocked || !selected.length || isExporting}
-              onClick={() => { void saveCurrentToSourceLibrary(); }}
+              onClick={download}
             >
-              <FolderPlus className="size-3.5" />
-              <span>{isExporting ? "处理中…" : `存入素材库${selected.length > 0 ? `（已选 ${selected.length} 条）` : ""}`}</span>
+              <Download className="size-3.5" />
+              <span>{isExporting ? "处理中…" : "导出"}</span>
             </Button>
-
-            {/* Row 2: Quick single-page direct export */}
-            <div className="flex min-w-0 items-center gap-1.5">
-              <Select
-                className="min-w-0 flex-1 rounded-full pl-3 pr-8 text-xs"
-                value={format}
-                disabled={isExporting}
-                onChange={(e) => setFormat(e.target.value as ExportFormat)}
-                aria-label="单页导出格式"
-              >
-                <option value="html-package">HTML 资源包</option>
-                <option value="markdown-package">Markdown 资源包</option>
-                <option value="mdx-package">MDX 资源包</option>
-                <option value="markdown">Markdown</option>
-                <option value="source-package">原始素材包 (-source.zip)</option>
-              </Select>
-              <Button
-                variant={settingsOpen || settings.splitMode === "per-message" ? "secondary" : "outline"}
-                size="md"
-                className="shrink-0 rounded-full px-2.5 text-xs"
-                disabled={isExporting}
-                onClick={() => setSettingsOpen((v) => !v)}
-                title="单页导出设置"
-                aria-label="单页导出设置"
-              >
-                <Settings2 className="size-3.5" />
-              </Button>
-              <Button
-                variant="outline"
-                size="md"
-                className="shrink-0 gap-1 rounded-full px-3.5 text-xs"
-                disabled={pageBlocked || !selected.length || isExporting}
-                onClick={download}
-              >
-                <Download className="size-3.5" />
-                <span>导出</span>
-              </Button>
-            </div>
           </div>
         ) : (
-          <div className="space-y-2">
-            <Button
-              variant="default"
-              className="w-full gap-1.5 rounded-full"
-              disabled={isExporting}
-              onClick={openStudioTab}
-            >
-              <span>在 Studio 工作台编排与导出</span>
-              <ArrowRight className="size-3.5" />
-            </Button>
-            <div className="flex items-center gap-1.5">
-              <Button
-                variant="outline"
-                size="sm"
-                className="flex-1 gap-1.5 rounded-full"
-                disabled={isExporting || savedSources.length === 0}
-                onClick={() => { void exportLibrarySourcesZip(); }}
-              >
-                <Archive className="size-3.5" />
-                <span>导出素材源包 (-source.zip)</span>
-              </Button>
-              {savedSources.length > 0 && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="gap-1 rounded-full text-destructive hover:text-destructive"
-                  disabled={isExporting}
-                  onClick={() => { void clearLibrary(); }}
-                >
-                  <Trash2 className="size-3.5" />
-                  <span>清空</span>
-                </Button>
-              )}
-            </div>
-          </div>
+          <p className="text-center text-[11px] text-muted-foreground">
+            多会话编排与教材管理已独立至 Studio 桌面/服务端应用
+          </p>
         )}
       </footer>
     </div>

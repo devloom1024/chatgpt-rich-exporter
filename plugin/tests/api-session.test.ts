@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { strFromU8, unzipSync } from "fflate";
-import { parseConversationPayload, parsePage } from "../src/core/parser";
+import { parseConversationPayload, parsePage } from "@core/parser";
 import { clearCachedAccessToken, type FetchLike } from "../src/extension/chatgpt-api";
 import { clearPageCache, handlePageRequestAsync, readPageAsync } from "../src/extension/page-session";
-import { documentFrom } from "./fixtures";
+import { documentFrom } from "../../packages/core/tests/fixtures";
 
 const backendPayload = {
   title: "重新组织课程大纲",

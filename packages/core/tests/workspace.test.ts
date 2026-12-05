@@ -4,11 +4,6 @@ import { createHtmlBundle, createMarkdownBundle, createMdxBundle } from "../src/
 import type { ConversationDocument } from "../src/core/contracts";
 import { buildExportFilename } from "../src/core/export";
 import {
-  loadStagingWorkspace,
-  persistStagingWorkspace,
-  resetStagingWorkspace
-} from "../src/extension/studio-db";
-import {
   createSourceBundle,
   packWorkspaceToSourceZipBytes,
   parseAnyZipToWorkspace,
@@ -282,26 +277,5 @@ describe("WorkspaceDocument 与原始数据包 (source-package)", () => {
     const readmeMd = mdxBundle.files.find((f) => f.path === "README.md")?.content as string;
     expect(readmeMd).toContain("### 第一章：基础");
     expect(readmeMd).toContain("### 第二章：进阶");
-  });
-
-  it("插件合集暂存篮支持跨会话持久化累加与清空", async () => {
-    const convA = makeConversation("conv-stage-a", "暂存 A", "https://chatgpt.com/c/stage-a");
-    const convB = makeConversation("conv-stage-b", "暂存 B", "https://chatgpt.com/c/stage-b");
-
-    let staging = await resetStagingWorkspace();
-    staging = mergeWorkspaceDocuments(staging, createWorkspaceFromConversation(convA, { selectedIds: ["msg-2"] }));
-    await persistStagingWorkspace(staging);
-
-    const reloaded = await loadStagingWorkspace();
-    expect(Object.keys(reloaded.conversations)).toEqual(["conv-stage-a"]);
-
-    const merged = mergeWorkspaceDocuments(reloaded, createWorkspaceFromConversation(convB, { selectedIds: ["msg-2"] }));
-    await persistStagingWorkspace(merged);
-
-    const reloaded2 = await loadStagingWorkspace();
-    expect(Object.keys(reloaded2.conversations)).toEqual(["conv-stage-a", "conv-stage-b"]);
-
-    const cleared = await resetStagingWorkspace();
-    expect(Object.keys(cleared.conversations)).toHaveLength(0);
   });
 });
