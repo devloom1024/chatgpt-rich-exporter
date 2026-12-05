@@ -11,20 +11,25 @@ import (
 	"syscall"
 	"time"
 
+	studio "github.com/devloom1024/chatgpt-rich-exporter/studio"
 	"github.com/devloom1024/chatgpt-rich-exporter/studio/internal/config"
 	"github.com/devloom1024/chatgpt-rich-exporter/studio/internal/server"
 )
 
 func main() {
 	cfg := config.DefaultLocalConfig()
+	if envMode := strings.TrimSpace(os.Getenv("STUDIO_MODE")); strings.EqualFold(envMode, "remote") {
+		cfg.Mode = config.ModeRemote
+	}
 
 	var (
 		host      = flag.String("host", cfg.Host, "listen host (127.0.0.1 for local, 0.0.0.0 for remote)")
-		port      = flag.Int("port", cfg.Port, "listen port (0 = auto-select in 18475-18479)")
+		port      = flag.Int("port", cfg.Port, "listen port (0 = auto-select in 18475-18479 for local mode)")
 		dataDir   = flag.String("data", cfg.DataDir, "data directory for SQLite DB and asset blobs")
 		mode      = flag.String("mode", string(cfg.Mode), "run mode: local or remote")
-		staticDir = flag.String("static", "", "optional directory containing built studio frontend dist")
-		token     = flag.String("token", "", "comma-separated static API bearer tokens (remote mode)")
+		staticDir = flag.String("static", "", "optional external directory containing studio frontend dist (defaults to embedded UI)")
+		token     = flag.String("token", "", "comma-separated static API bearer tokens (or STUDIO_AUTH_TOKEN env)")
+		origins   = flag.String("allowed-origins", "", "comma-separated extra allowed CORS origins (or STUDIO_ALLOWED_ORIGINS env)")
 	)
 	flag.Parse()
 
@@ -43,10 +48,19 @@ func main() {
 			}
 		}
 	}
+	if strings.TrimSpace(*origins) != "" {
+		for _, part := range strings.Split(*origins, ",") {
+			if o := strings.TrimSpace(part); o != "" {
+				cfg.AllowedOrigins = append(cfg.AllowedOrigins, o)
+			}
+		}
+	}
 
 	var staticFS fs.FS
 	if strings.TrimSpace(*staticDir) != "" {
 		staticFS = os.DirFS(*staticDir)
+	} else {
+		staticFS = studio.FrontendFS()
 	}
 
 	srv, err := server.New(server.Options{
@@ -70,7 +84,7 @@ func main() {
 		}
 	}
 
-	log.Printf("ChatGPT Export Studio (%s) listening on %s (data: %s)", cfg.Mode, srv.BaseURL(), cfg.DataDir)
+	log.Printf("ChatGPT Export Studio Server (%s) listening on %s (data: %s, webui: %v)", cfg.Mode, srv.BaseURL(), cfg.DataDir, staticFS != nil)
 
 	go func() {
 		if err := srv.Serve(); err != nil {

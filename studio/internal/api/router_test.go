@@ -342,3 +342,44 @@ func TestPairingSourcesAssetsFTSAndZipExport(t *testing.T) {
 		t.Fatalf("unexpected binary image content in zip")
 	}
 }
+
+func TestRemoteModeAuthAndIsolation(t *testing.T) {
+	h, _, _ := newTestHandler(t, config.ModeRemote)
+
+	// 1. Local session bootstrap & local pairing must be disabled in remote mode
+	rec := doReq(t, h, http.MethodGet, "/api/session/local", nil, nil)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for /api/session/local in remote mode, got %d", rec.Code)
+	}
+	rec = doReq(t, h, http.MethodPost, "/api/pair/request", []byte(`{"clientName":"Ext"}`), nil)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for /api/pair/request in remote mode, got %d", rec.Code)
+	}
+
+	// 2. Upload asset with configured static token
+	imgBytes := []byte("remote-image-bytes")
+	sum := sha256.Sum256(imgBytes)
+	imgHash := hex.EncodeToString(sum[:])
+
+	auth := map[string]string{
+		"Authorization": "Bearer remote-secret-token",
+		"Content-Type":  "image/png",
+	}
+	rec = doReq(t, h, http.MethodPut, "/api/assets/"+imgHash, imgBytes, auth)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("remote put asset failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 3. Asset download without token must be rejected in remote mode
+	rec = doReq(t, h, http.MethodGet, "/api/assets/"+imgHash, nil, nil)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for unauthenticated remote asset GET, got %d", rec.Code)
+	}
+
+	// 4. Asset download with query token succeeds for <img> tags
+	rec = doReq(t, h, http.MethodGet, "/api/assets/"+imgHash+"?token=remote-secret-token", nil, nil)
+	if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), imgBytes) {
+		t.Fatalf("remote asset GET with query token failed: %d", rec.Code)
+	}
+}
+

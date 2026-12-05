@@ -6,12 +6,15 @@ import {
   ChevronDown,
   ChevronRight,
   Download,
+  ExternalLink,
   Layers,
   Link2,
+  Plus,
   RefreshCw,
   Scissors,
   Send,
   Settings2,
+  Trash2,
   X
 } from "lucide-react";
 import { Button, Checkbox, Select } from "../../src/components/ui";
@@ -88,6 +91,9 @@ declare const chrome: {
     };
   };
   downloads: { download(options: { url: string; filename: string; saveAs: boolean }, callback?: (id?: number) => void): void };
+  permissions?: {
+    request(permissions: { origins: string[] }): Promise<boolean>;
+  };
   scripting?: {
     executeScript(
       injection: { target: { tabId: number }; files: string[] },
@@ -241,6 +247,43 @@ function sendBackgroundMessage<T = unknown>(message: unknown): Promise<T | null>
   });
 }
 
+async function requestOriginPermission(rawUrl: string): Promise<{ ok: boolean; originPattern?: string; error?: string }> {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    return { ok: false, error: "请输入有效的 Studio 地址（如 https://studio.example.com）" };
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    return { ok: false, error: "仅支持 http:// 或 https:// 协议" };
+  }
+  const isLoopback = parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost";
+  if (parsed.protocol === "http:" && !isLoopback) {
+    return { ok: false, error: "远程 Studio 建议使用 https:// 加密连接（仅本地支持 http://）" };
+  }
+  const originPattern = `${parsed.origin}/*`;
+  if (isLoopback) return { ok: true, originPattern };
+  if (typeof chrome === "undefined" || !chrome.permissions?.request) {
+    return { ok: true, originPattern };
+  }
+  try {
+    const granted = await chrome.permissions.request({ origins: [originPattern] });
+    return granted
+      ? { ok: true, originPattern }
+      : { ok: false, error: `未授予访问 ${parsed.origin} 的网络权限` };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "权限申请失败" };
+  }
+}
+
+function openExternalUrl(url: string): void {
+  if (typeof chrome !== "undefined" && chrome.tabs?.create) {
+    chrome.tabs.create({ url });
+  } else if (typeof window !== "undefined") {
+    window.open(url, "_blank", "noopener,noreferrer");
+  }
+}
+
 function triggerBlobDownload(blob: Blob, filename: string): Promise<void> {
   return new Promise<void>((resolve, reject) => {
     let url = "";
@@ -353,11 +396,16 @@ function App() {
   const [loading, setLoading] = useState(true);
   const [sandboxReady, setSandboxReady] = useState(false);
 
-  // Studio connection & pairing state (proxied via Background SW)
+  // Studio connection, pairing & multi-profile state (proxied via Background SW)
   const [studioState, setStudioState] = useState<StudioConnectionState | null>(null);
   const [studioChecking, setStudioChecking] = useState(false);
   const [activePair, setActivePair] = useState<PairStartResult | null>(null);
   const [studioBanner, setStudioBanner] = useState("");
+  const [studioPanelOpen, setStudioPanelOpen] = useState(false);
+  const [addingRemote, setAddingRemote] = useState(false);
+  const [remoteName, setRemoteName] = useState("");
+  const [remoteUrl, setRemoteUrl] = useState("");
+  const [remoteToken, setRemoteToken] = useState("");
 
   // Batch collector state
   const [batchNotice, setBatchNotice] = useState("");
@@ -698,9 +746,69 @@ function App() {
     });
     if (res?.ok && res.pair) {
       setActivePair(res.pair);
+      setStudioPanelOpen(false);
     } else {
       setStudioBanner(res?.error || "发起配对失败，请确认本地 Studio 已启动");
     }
+  };
+
+  const selectStudioProfile = async (profileId: string) => {
+    setStudioChecking(true);
+    setStudioBanner("");
+    try {
+      const res = await sendBackgroundMessage<{ ok?: boolean; state?: StudioConnectionState }>({
+        type: "STUDIO_SELECT_PROFILE",
+        profileId
+      });
+      if (res?.ok && res.state) setStudioState(res.state);
+    } finally {
+      setStudioChecking(false);
+    }
+  };
+
+  const saveRemoteProfile = async () => {
+    setStudioBanner("");
+    const perm = await requestOriginPermission(remoteUrl);
+    if (!perm.ok) {
+      setStudioBanner(perm.error || "无效的远程 Studio 配置");
+      return;
+    }
+    setStudioChecking(true);
+    try {
+      const res = await sendBackgroundMessage<{ ok?: boolean; state?: StudioConnectionState; error?: string }>({
+        type: "STUDIO_SAVE_PROFILE",
+        profile: {
+          name: remoteName.trim() || "远程 Studio",
+          kind: "remote",
+          url: remoteUrl.trim(),
+          token: remoteToken.trim() || undefined
+        }
+      });
+      if (res?.ok && res.state) {
+        setStudioState(res.state);
+        setAddingRemote(false);
+        setRemoteName("");
+        setRemoteUrl("");
+        setRemoteToken("");
+        if (res.state.status === "connected") {
+          setStudioBanner(`已连接到远程 Studio：${res.state.activeProfile.name}`);
+        } else if (res.state.error) {
+          setStudioBanner(res.state.error);
+        }
+      } else {
+        setStudioBanner(res?.error || "保存远程配置失败");
+      }
+    } finally {
+      setStudioChecking(false);
+    }
+  };
+
+  const deleteStudioProfile = async (profileId: string) => {
+    const res = await sendBackgroundMessage<{ ok?: boolean; state?: StudioConnectionState }>({
+      type: "STUDIO_DELETE_PROFILE",
+      profileId
+    });
+    if (res?.ok && res.state) setStudioState(res.state);
   };
 
   const refresh = () => {
@@ -1240,24 +1348,18 @@ function App() {
           <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
-              onClick={() => {
-                if (studioState?.status === "needs-pair") {
-                  void startLocalPairing();
-                } else {
-                  void refreshStudioStatus();
-                }
-              }}
+              onClick={() => setStudioPanelOpen((v) => !v)}
               title={
                 studioState?.status === "connected"
-                  ? `已连接 ${studioState.activeProfile.name} (${studioState.activeProfile.url})`
+                  ? `已连接 ${studioState.activeProfile.name} (${studioState.activeProfile.url})，点击管理连接`
                   : studioState?.status === "needs-pair"
-                    ? "检测到本地 Studio，点击发起配对"
-                    : "点击探测本地 Studio"
+                    ? "检测到本地 Studio，点击发起配对或管理连接"
+                    : "点击配置本地 / 远程 Studio 连接"
               }
               className={`inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium transition-colors ${
                 studioState?.status === "connected"
                   ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-                  : studioState?.status === "needs-pair"
+                  : studioState?.status === "needs-pair" || studioState?.status === "unauthorized"
                     ? "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300"
                     : "border-border bg-secondary text-muted-foreground hover:text-foreground"
               }`}
@@ -1266,7 +1368,7 @@ function App() {
                 className={`size-1.5 rounded-full ${
                   studioState?.status === "connected"
                     ? "bg-emerald-500"
-                    : studioState?.status === "needs-pair"
+                    : studioState?.status === "needs-pair" || studioState?.status === "unauthorized"
                       ? "bg-amber-500"
                       : "bg-muted-foreground/50"
                 }`}
@@ -1275,10 +1377,12 @@ function App() {
                 {studioChecking
                   ? "探测中…"
                   : studioState?.status === "connected"
-                    ? "Studio 已连接"
+                    ? (studioState.activeProfile.kind === "remote" ? "远程 Studio" : "本地 Studio")
                     : studioState?.status === "needs-pair"
                       ? "配对 Studio"
-                      : "Studio 离线"}
+                      : studioState?.status === "unauthorized"
+                        ? "Token 无效"
+                        : "Studio 离线"}
               </span>
             </button>
             <Button
@@ -1325,6 +1429,137 @@ function App() {
           </button>
         </div>
       </header>
+
+      {/* Studio Connection & Multi-Profile Drawer */}
+      {studioPanelOpen && (
+        <section aria-label="Studio 连接配置" className="w-full shrink-0 border-b border-border bg-card px-3 py-2.5 text-xs space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-semibold text-foreground">Studio 连接管理</span>
+            <div className="flex items-center gap-1.5">
+              <Button variant="ghost" size="sm" className="h-6 px-2 text-[11px]" onClick={() => { void refreshStudioStatus(); }}>
+                重新探测
+              </Button>
+              <button
+                type="button"
+                onClick={() => setStudioPanelOpen(false)}
+                className="cursor-pointer rounded p-0.5 text-muted-foreground hover:text-foreground"
+                aria-label="关闭连接配置"
+              >
+                <X className="size-3.5" />
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            {(studioState?.profiles || []).map((prof) => {
+              const isActive = studioState?.activeProfile.id === prof.id;
+              return (
+                <div
+                  key={prof.id}
+                  className={`flex items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 ${
+                    isActive ? "border-primary/50 bg-selected" : "border-border bg-background"
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => { void selectStudioProfile(prof.id); }}
+                    className="min-w-0 flex-1 cursor-pointer text-left"
+                  >
+                    <div className="truncate font-medium text-foreground">
+                      {prof.name}
+                      <span className="ml-1.5 rounded bg-muted px-1 py-0.5 text-[10px] font-normal text-muted-foreground">
+                        {prof.kind === "local" ? "本地" : "远程"}
+                      </span>
+                    </div>
+                    <div className="truncate font-mono text-[10px] text-muted-foreground">{prof.url}</div>
+                  </button>
+                  <div className="flex shrink-0 items-center gap-1">
+                    {isActive && studioState?.status === "connected" && (
+                      <button
+                        type="button"
+                        onClick={() => openExternalUrl(prof.url)}
+                        title="在浏览器标签页打开 Studio"
+                        className="cursor-pointer rounded p-1 text-muted-foreground hover:bg-secondary hover:text-foreground"
+                      >
+                        <ExternalLink className="size-3" />
+                      </button>
+                    )}
+                    {prof.kind === "remote" && (
+                      <button
+                        type="button"
+                        onClick={() => { void deleteStudioProfile(prof.id); }}
+                        title="删除远程配置"
+                        className="cursor-pointer rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                      >
+                        <Trash2 className="size-3" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {studioState?.status === "needs-pair" && studioState.activeProfile.kind === "local" && (
+            <Button variant="default" size="sm" className="w-full rounded-full text-xs" onClick={() => { void startLocalPairing(); }}>
+              一键配对本地 Studio ({studioState.activeProfile.url})
+            </Button>
+          )}
+
+          {addingRemote ? (
+            <div className="space-y-1.5 rounded-xl border border-border bg-background p-2.5">
+              <div className="text-[11px] font-medium text-foreground">添加远程 Studio（按需动态申请单域名权限）</div>
+              <input
+                type="text"
+                value={remoteName}
+                onChange={(e) => setRemoteName(e.target.value)}
+                placeholder="名称（如：我的 NAS Studio）"
+                className="w-full rounded-lg border border-input bg-card px-2 py-1 text-xs outline-none focus:ring-1 focus:ring-ring"
+              />
+              <input
+                type="url"
+                value={remoteUrl}
+                onChange={(e) => setRemoteUrl(e.target.value)}
+                placeholder="https://studio.example.com"
+                className="w-full rounded-lg border border-input bg-card px-2 py-1 font-mono text-xs outline-none focus:ring-1 focus:ring-ring"
+              />
+              <input
+                type="password"
+                value={remoteToken}
+                onChange={(e) => setRemoteToken(e.target.value)}
+                placeholder="Bearer API Token (cgs_...)"
+                className="w-full rounded-lg border border-input bg-card px-2 py-1 font-mono text-xs outline-none focus:ring-1 focus:ring-ring"
+              />
+              <div className="flex items-center justify-end gap-1.5 pt-0.5">
+                <Button variant="ghost" size="sm" className="h-6 px-2 text-[11px]" onClick={() => setAddingRemote(false)}>
+                  取消
+                </Button>
+                <Button
+                  variant="default"
+                  size="sm"
+                  className="h-6 px-3 text-[11px]"
+                  disabled={!remoteUrl.trim() || studioChecking}
+                  onClick={() => { void saveRemoteProfile(); }}
+                >
+                  授权并保存
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setAddingRemote(true)}
+                className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-medium text-primary hover:underline"
+              >
+                <Plus className="size-3" />
+                <span>添加远程 Studio</span>
+              </button>
+              <span className="text-[10.5px] text-muted-foreground">离线时仍可单页导出</span>
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Active local pairing confirmation bar */}
       {activePair && (

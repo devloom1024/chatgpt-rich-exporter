@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   verify-and-package:
-    name: Typecheck, Test & Build Extension ZIP
+    name: Typecheck, Test (TS + Go) & Build Artifacts
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -26,24 +26,36 @@ jobs:
           node-version: 22
           cache: npm
 
-      - name: Install dependencies
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: studio/go.mod
+          cache-dependency-path: studio/go.sum
+
+      - name: Install npm dependencies
         run: npm ci
 
-      - name: Typecheck
+      - name: Typecheck (core + plugin + studio frontend)
         run: npm run typecheck
 
-      - name: Run unit tests
+      - name: Run TypeScript unit tests
         run: npm test
 
-      - name: Build plugin and studio
-        run: npm run build
+      - name: Run Go backend tests
+        run: npm run test:go
+
+      - name: Build plugin, studio frontend, and Go studio server
+        run: |
+          npm run build
+          (cd studio && CGO_ENABLED=0 go build -tags embed_webui -o bin/chatgpt-export-studio-server ./cmd/server)
 
       - name: Package Chrome MV3 extension & studio ZIPs
         run: |
           mkdir -p artifacts
           SHORT_SHA="${GITHUB_SHA::7}"
           (cd plugin/.output/chrome-mv3 && zip -r "../../../artifacts/chatgpt-rich-exporter-chrome-mv3-${SHORT_SHA}.zip" .)
-          (cd studio/dist && zip -r "../../artifacts/chatgpt-rich-exporter-studio-${SHORT_SHA}.zip" .)
+          (cd studio/frontend/dist && zip -r "../../../artifacts/chatgpt-rich-exporter-studio-web-${SHORT_SHA}.zip" .)
+          cp studio/bin/chatgpt-export-studio-server "artifacts/chatgpt-export-studio-server-linux-amd64-${SHORT_SHA}"
           ls -lh artifacts/
 
       - name: Upload Chrome MV3 extension ZIP artifact
@@ -53,9 +65,11 @@ jobs:
           path: artifacts/chatgpt-rich-exporter-chrome-mv3-*.zip
           retention-days: 30
 
-      - name: Upload studio ZIP artifact
+      - name: Upload studio artifacts
         uses: actions/upload-artifact@v4
         with:
           name: chatgpt-rich-exporter-studio-${{ github.sha }}
-          path: artifacts/chatgpt-rich-exporter-studio-*.zip
+          path: |
+            artifacts/chatgpt-rich-exporter-studio-web-*.zip
+            artifacts/chatgpt-export-studio-server-*
           retention-days: 14
