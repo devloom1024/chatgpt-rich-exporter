@@ -16,6 +16,7 @@ import {
 import { buildExportFilename, packBundleToZipBytes } from "@core/export";
 import { packWorkspaceToSourceZipBytes } from "@core/source-bundle";
 import { materializeWorkspaceDocument } from "@core/workspace";
+import { isEmbeddedExtensionStudio } from "../storage/workspace-db";
 import { buildAssetUrlMapFromAssets } from "./bundle";
 
 export type StudioExportOutput = {
@@ -108,6 +109,17 @@ export function generateStudioExport(
 }
 
 export function triggerStudioDownload(output: StudioExportOutput): void {
+  if (isEmbeddedExtensionStudio()) {
+    void output.blob.arrayBuffer().then((buffer) => {
+      window.parent.postMessage({
+        type: "STUDIO_DOWNLOAD",
+        filename: output.filename,
+        mime: output.mime,
+        bytes: new Uint8Array(buffer)
+      }, "*");
+    });
+    return;
+  }
   const url = URL.createObjectURL(output.blob);
   const anchor = document.createElement("a");
   anchor.href = url;

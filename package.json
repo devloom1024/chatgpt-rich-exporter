@@ -14,7 +14,7 @@
     "typecheck": "npm run typecheck:plugin && npm run typecheck:studio",
     "typecheck:plugin": "npm --workspace plugin run typecheck",
     "typecheck:studio": "npm --workspace studio run typecheck",
-    "build": "npm run build:plugin && npm run build:studio",
+    "build": "npm run build:studio && npm run build:plugin",
     "build:plugin": "npm --workspace plugin run build",
     "build:studio": "npm --workspace studio run build",
     "dev:plugin": "npm --workspace plugin run dev",

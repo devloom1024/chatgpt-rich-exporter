@@ -17,6 +17,45 @@ export type SavedWorkspaceSummary = {
 
 // In-memory fallback for environments without IndexedDB (e.g. unit tests)
 const memoryFallback = new Map<string, WorkspaceDocument>();
+let cachedEmbeddedLastActiveId: string | null = null;
+
+export function isEmbeddedExtensionStudio(): boolean {
+  if (typeof window === "undefined") return false;
+  if (!window.parent || window.parent === window) return false;
+  try {
+    return new URLSearchParams(window.location.search).get("embedded") === "1";
+  } catch {
+    return false;
+  }
+}
+
+function callParentDb<T>(action: string, payload?: unknown): Promise<T> {
+  const requestId = `db-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  return new Promise<T>((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      window.removeEventListener("message", onMessage);
+      reject(new Error(`Studio DB bridge timeout: ${action}`));
+    }, 8000);
+
+    const onMessage = (event: MessageEvent) => {
+      const data = event.data as {
+        type?: string;
+        requestId?: string;
+        ok?: boolean;
+        result?: T;
+        error?: string;
+      } | undefined;
+      if (!data || data.type !== "STUDIO_DB_RESPONSE" || data.requestId !== requestId) return;
+      clearTimeout(timeout);
+      window.removeEventListener("message", onMessage);
+      if (data.ok) resolve(data.result as T);
+      else reject(new Error(data.error || `Studio DB bridge error: ${action}`));
+    };
+
+    window.addEventListener("message", onMessage);
+    window.parent.postMessage({ type: "STUDIO_DB_REQUEST", requestId, action, payload }, "*");
+  });
+}
 
 function hasIndexedDb(): boolean {
   return typeof indexedDB !== "undefined";
@@ -49,6 +88,10 @@ function summarize(ws: WorkspaceDocument): SavedWorkspaceSummary {
 }
 
 export async function saveWorkspaceToDb(workspace: WorkspaceDocument): Promise<void> {
+  if (isEmbeddedExtensionStudio()) {
+    await callParentDb<void>("save", workspace);
+    return;
+  }
   if (!hasIndexedDb()) {
     memoryFallback.set(workspace.id, workspace);
     return;
@@ -67,6 +110,9 @@ export async function saveWorkspaceToDb(workspace: WorkspaceDocument): Promise<v
 }
 
 export async function loadWorkspaceFromDb(id: string): Promise<WorkspaceDocument | undefined> {
+  if (isEmbeddedExtensionStudio()) {
+    return callParentDb<WorkspaceDocument | undefined>("load", id);
+  }
   if (!hasIndexedDb()) {
     return memoryFallback.get(id);
   }
@@ -84,6 +130,11 @@ export async function loadWorkspaceFromDb(id: string): Promise<WorkspaceDocument
 }
 
 export async function listSavedWorkspaces(): Promise<SavedWorkspaceSummary[]> {
+  if (isEmbeddedExtensionStudio()) {
+    const res = await callParentDb<{ list: SavedWorkspaceSummary[]; lastActiveId: string | null }>("list");
+    cachedEmbeddedLastActiveId = res.lastActiveId;
+    return res.list;
+  }
   if (!hasIndexedDb()) {
     return Array.from(memoryFallback.values())
       .map(summarize)
@@ -104,6 +155,10 @@ export async function listSavedWorkspaces(): Promise<SavedWorkspaceSummary[]> {
 }
 
 export async function deleteWorkspaceFromDb(id: string): Promise<void> {
+  if (isEmbeddedExtensionStudio()) {
+    await callParentDb<void>("delete", id);
+    return;
+  }
   if (!hasIndexedDb()) {
     memoryFallback.delete(id);
     return;
@@ -122,6 +177,9 @@ export async function deleteWorkspaceFromDb(id: string): Promise<void> {
 }
 
 export function getLastActiveWorkspaceId(): string | null {
+  if (isEmbeddedExtensionStudio()) {
+    return cachedEmbeddedLastActiveId;
+  }
   try {
     return typeof localStorage !== "undefined" ? localStorage.getItem(LAST_ACTIVE_KEY) : null;
   } catch {
@@ -130,6 +188,11 @@ export function getLastActiveWorkspaceId(): string | null {
 }
 
 export function setLastActiveWorkspaceId(id: string | null): void {
+  if (isEmbeddedExtensionStudio()) {
+    cachedEmbeddedLastActiveId = id;
+    void callParentDb<void>("setLastActive", id).catch(() => undefined);
+    return;
+  }
   try {
     if (typeof localStorage === "undefined") return;
     if (id) localStorage.setItem(LAST_ACTIVE_KEY, id);

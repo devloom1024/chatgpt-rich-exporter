@@ -12,7 +12,18 @@ import {
 } from "../../src/core/bundle";
 import { buildExportFilename, exportDocumentSelected, packBundleToZipBytes } from "../../src/core/export";
 import { packWorkspaceToSourceZipBytes } from "../../src/core/source-bundle";
-import { createWorkspaceFromConversation } from "../../src/core/workspace";
+import {
+  countWorkspaceStats,
+  createEmptyWorkspace,
+  createWorkspaceFromConversation,
+  mergeWorkspaceDocuments
+} from "../../src/core/workspace";
+import {
+  loadStagingWorkspace,
+  persistStagingWorkspace,
+  resetStagingWorkspace,
+  setLastActiveWorkspaceId
+} from "../../src/extension/studio-db";
 import type { MdxSplitResult, SplitTarget } from "../../src/core/mdx-splitter";
 import {
   DEFAULT_EXPORT_SETTINGS,
@@ -24,7 +35,8 @@ import {
   type MessageRole,
   type MessagesErrorResponse,
   type MessagesResponse,
-  type PerMessageNaming
+  type PerMessageNaming,
+  type WorkspaceDocument
 } from "../../src/core/contracts";
 import {
   conversationSelectionKey,
@@ -48,7 +60,11 @@ import "../../src/styles.css";
 
 declare const chrome: {
   tabs: {
-    query(query: { active: boolean; currentWindow: boolean }, callback: (tabs: Array<{ id?: number; url?: string }>) => void): void;
+    query(
+      query: { active?: boolean; currentWindow?: boolean },
+      callback: (tabs: Array<{ id?: number; url?: string; title?: string }>) => void
+    ): void;
+    create?(createProperties: { url: string }, callback?: (tab: { id?: number }) => void): void;
     sendMessage(tabId: number, message: unknown, callback: (response: unknown) => void): void;
     onActivated?: { addListener(listener: (activeInfo: { tabId: number }) => void): void; removeListener(listener: (activeInfo: { tabId: number }) => void): void };
     onUpdated?: { addListener(listener: (tabId: number, changeInfo: { status?: string; url?: string }) => void): void; removeListener(listener: (tabId: number, changeInfo: { status?: string; url?: string }) => void): void };
@@ -105,9 +121,46 @@ const errorLabel = (code: string) => ({
   STALE_SELECTION: "当前页面消息已更新，请重新选择"
 }[code] || code);
 
-function queryActiveTab(): Promise<{ id?: number; url?: string } | undefined> {
+function queryActiveTab(): Promise<{ id?: number; url?: string; title?: string } | undefined> {
   if (typeof chrome === "undefined" || !chrome.tabs) return Promise.resolve(undefined);
   return new Promise((resolve) => chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => resolve(tabs[0])));
+}
+
+function queryWindowTabs(): Promise<Array<{ id: number; url: string; title: string }>> {
+  if (typeof chrome === "undefined" || !chrome.tabs) return Promise.resolve([]);
+  return new Promise((resolve) => {
+    chrome.tabs.query({ currentWindow: true }, (tabs) => {
+      const supported = tabs
+        .filter((t): t is { id: number; url: string; title?: string } => typeof t.id === "number" && typeof t.url === "string")
+        .filter((t) => {
+          const info = identifyPage(t.url);
+          return info.supported && (info.pageType === "conversation" || info.pageType === "share");
+        })
+        .map((t) => ({ id: t.id, url: t.url, title: t.title || t.url }));
+      resolve(supported);
+    });
+  });
+}
+
+async function sendMessageToTab(tabId: number, message: unknown): Promise<{ ok: boolean; value: unknown; error?: string }> {
+  const first = await sendTabMessageOnce(tabId, message);
+  if (first.ok) return first;
+  const injected = await ensureContentScriptInjected(tabId);
+  if (injected) {
+    return sendTabMessageOnce(tabId, message);
+  }
+  return first;
+}
+
+function openStudioTab(): void {
+  const url = typeof chrome !== "undefined" && chrome.runtime?.getURL
+    ? chrome.runtime.getURL("studio.html")
+    : "./studio.html";
+  if (typeof chrome !== "undefined" && chrome.tabs?.create) {
+    chrome.tabs.create({ url });
+  } else if (typeof window !== "undefined") {
+    window.open(url, "_blank", "noopener,noreferrer");
+  }
 }
 
 function sendTabMessageOnce(tabId: number, message: unknown): Promise<{ ok: boolean; value: unknown; error?: string }> {
@@ -284,7 +337,7 @@ function App() {
   const [settings, setSettings] = useState<ExportSettings>(loadPersistedSettings);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [format, setFormat] = useState<ExportFormat>("html-package");
-  const [activeTab, setActiveTab] = useState<"messages" | "preview">("messages");
+  const [activeTab, setActiveTab] = useState<"messages" | "preview" | "collection">("messages");
   const [notice, setNotice] = useState("");
   const [previewDoc, setPreviewDoc] = useState<ConversationDocument | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
@@ -292,6 +345,14 @@ function App() {
   const [pageBlocked, setPageBlocked] = useState(false);
   const [loading, setLoading] = useState(true);
   const [sandboxReady, setSandboxReady] = useState(false);
+
+  // Multi-session staging basket (persisted in IndexedDB shared with Studio)
+  const [stagingWorkspace, setStagingWorkspace] = useState<WorkspaceDocument>(() => createEmptyWorkspace("多会话教程合集"));
+  const [openChatTabs, setOpenChatTabs] = useState<Array<{ id: number; url: string; title: string }>>([]);
+  const [selectedTabIds, setSelectedTabIds] = useState<number[]>([]);
+  const [batchUrlsText, setBatchUrlsText] = useState("");
+  const [batchAssistantOnly, setBatchAssistantOnly] = useState(true);
+  const [stagingNotice, setStagingNotice] = useState("");
 
   const activeTabIdRef = useRef<number | undefined>(undefined);
   const lastUrlRef = useRef<string>("");
@@ -349,10 +410,35 @@ function App() {
     });
   }, [commitCurrentConversationState]);
 
-  const updateActiveTab = useCallback((nextTab: "messages" | "preview") => {
+  const updateActiveTab = useCallback((nextTab: "messages" | "preview" | "collection") => {
     setActiveTab(nextTab);
-    commitCurrentConversationState(selectedRef.current, nextTab, excludedRef.current);
+    if (nextTab === "messages" || nextTab === "preview") {
+      commitCurrentConversationState(selectedRef.current, nextTab, excludedRef.current);
+    }
   }, [commitCurrentConversationState]);
+
+  const stagingStats = useMemo(() => countWorkspaceStats(stagingWorkspace), [stagingWorkspace]);
+
+  const flashStagingNotice = useCallback((msg: string) => {
+    setStagingNotice(msg);
+    setTimeout(() => setStagingNotice((cur) => (cur === msg ? "" : cur)), 4000);
+  }, []);
+
+  useEffect(() => {
+    void loadStagingWorkspace().then((loaded) => setStagingWorkspace(loaded)).catch(() => undefined);
+  }, []);
+
+  const refreshOpenChatTabs = useCallback(async () => {
+    const tabs = await queryWindowTabs();
+    setOpenChatTabs(tabs);
+    setSelectedTabIds(tabs.map((t) => t.id));
+  }, []);
+
+  useEffect(() => {
+    if (activeTab === "collection") {
+      void refreshOpenChatTabs();
+    }
+  }, [activeTab, refreshOpenChatTabs]);
 
   const clearSelectionAndExclusions = useCallback(() => {
     setSelected([]);
@@ -871,6 +957,245 @@ function App() {
     }
   };
 
+  const addCurrentSelectionToCollection = async () => {
+    if (isExporting) return;
+    clearTimeout(clearProgressTimerRef.current);
+    setNotice("");
+    const orderedIds = orderedSelectedIds({ messages, selectedIds: selected });
+    if (!orderedIds.length) {
+      setNotice("NO_SELECTION");
+      return;
+    }
+
+    setExportProgress({ stage: "fetching", completed: 0, total: 1, failed: 0, label: "正在采集当前会话加入合集…" });
+    try {
+      const { value: fullValue } = await activeTabMessage({
+        type: "EXPORT_PREVIEW",
+        selectedIds: orderedIds,
+        format: "full-document"
+      });
+      if (isErrorResponse(fullValue)) {
+        setNotice(fullValue.errorCode);
+        setExportProgress(null);
+        return;
+      }
+      if (!fullValue || typeof fullValue !== "object" || !("document" in fullValue)) {
+        setNotice("PARSE_FAILED");
+        setExportProgress(null);
+        return;
+      }
+
+      const fullDoc = (fullValue as { document: ConversationDocument }).document;
+      let failedCount = 0;
+      const localized = await localizeDocumentImages(fullDoc, {
+        messageIds: orderedIds,
+        onProgress: (progress: AssetProgress) => {
+          failedCount = progress.failed;
+          setExportProgress({
+            stage: "downloading",
+            completed: progress.completed,
+            total: progress.total,
+            failed: progress.failed,
+            label: `正在本地化图片 (${progress.completed}/${progress.total})…`
+          });
+        }
+      });
+
+      const incoming = createWorkspaceFromConversation(localized, {
+        selectedIds: orderedIds,
+        exclusions: excludedRef.current,
+        exportSettings: settingsRef.current
+      });
+      const current = await loadStagingWorkspace();
+      const merged = mergeWorkspaceDocuments(current, incoming);
+      await persistStagingWorkspace(merged);
+      setStagingWorkspace(merged);
+      const nextStats = countWorkspaceStats(merged);
+      const label = `已加入合集（共 ${nextStats.conversations} 会话 · ${nextStats.includedItems} 条）`;
+      flashStagingNotice(label);
+      finalizeSuccessfulExport(label, failedCount);
+    } catch {
+      setNotice("PARSE_FAILED");
+      setExportProgress(null);
+    }
+  };
+
+  const collectSelectedTabsToCollection = async () => {
+    if (isExporting || !selectedTabIds.length) return;
+    clearTimeout(clearProgressTimerRef.current);
+    setNotice("");
+    const targets = openChatTabs.filter((t) => selectedTabIds.includes(t.id));
+    if (!targets.length) return;
+
+    let current = await loadStagingWorkspace();
+    let successCount = 0;
+    let totalFailedImages = 0;
+
+    try {
+      for (let i = 0; i < targets.length; i += 1) {
+        const tab = targets[i]!;
+        setExportProgress({
+          stage: "downloading",
+          completed: i,
+          total: targets.length,
+          failed: totalFailedImages,
+          label: `正在采集标签页 (${i + 1}/${targets.length})：${tab.title.slice(0, 22)}…`
+        });
+        const res = await sendMessageToTab(tab.id, { type: "EXPORT_PREVIEW", format: "full-document" });
+        if (!res.ok || !res.value || typeof res.value !== "object" || !("document" in res.value)) {
+          continue;
+        }
+        const doc = (res.value as { document: ConversationDocument }).document;
+        const pickedIds = batchAssistantOnly
+          ? doc.messages.filter((m) => m.role === "assistant").map((m) => m.id)
+          : doc.messages.map((m) => m.id);
+        if (!pickedIds.length) continue;
+
+        const localized = await localizeDocumentImages(doc, {
+          messageIds: pickedIds,
+          onProgress: (p) => { totalFailedImages += p.failed; }
+        });
+        const incoming = createWorkspaceFromConversation(localized, { selectedIds: pickedIds });
+        current = mergeWorkspaceDocuments(current, incoming);
+        successCount += 1;
+      }
+
+      if (successCount > 0) {
+        await persistStagingWorkspace(current);
+        setStagingWorkspace(current);
+        const st = countWorkspaceStats(current);
+        const msg = `已批量采集 ${successCount} 个标签页（共 ${st.conversations} 会话 · ${st.includedItems} 条）`;
+        flashStagingNotice(msg);
+        setExportProgress({ stage: "done", completed: 1, total: 1, failed: 0, label: msg });
+        clearProgressTimerRef.current = setTimeout(() => setExportProgress(null), 3000);
+      } else {
+        setExportProgress(null);
+        flashStagingNotice("未能从所选标签页读取到消息，请确认页面已加载完成");
+      }
+    } catch {
+      setExportProgress(null);
+      setNotice("PARSE_FAILED");
+    }
+  };
+
+  const collectUrlsToCollection = async () => {
+    if (isExporting) return;
+    const urls = batchUrlsText
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => /^https?:\/\/chatgpt\.com\//i.test(line));
+    if (!urls.length) {
+      flashStagingNotice("请每行粘贴一个有效的 https://chatgpt.com/ 会话链接");
+      return;
+    }
+
+    clearTimeout(clearProgressTimerRef.current);
+    setNotice("");
+    let current = await loadStagingWorkspace();
+    let successCount = 0;
+    let failedUrls = 0;
+
+    try {
+      for (let i = 0; i < urls.length; i += 1) {
+        const targetUrl = urls[i]!;
+        setExportProgress({
+          stage: "downloading",
+          completed: i,
+          total: urls.length,
+          failed: failedUrls,
+          label: `正在拉取链接 (${i + 1}/${urls.length})…`
+        });
+        const { value } = await activeTabMessage({ type: "FETCH_CONVERSATION_BY_URL", url: targetUrl });
+        if (!value || typeof value !== "object" || !("document" in value)) {
+          failedUrls += 1;
+          continue;
+        }
+        const doc = (value as { document: ConversationDocument }).document;
+        const pickedIds = batchAssistantOnly
+          ? doc.messages.filter((m) => m.role === "assistant").map((m) => m.id)
+          : doc.messages.map((m) => m.id);
+        if (!pickedIds.length) continue;
+
+        const localized = await localizeDocumentImages(doc, { messageIds: pickedIds });
+        const incoming = createWorkspaceFromConversation(localized, { selectedIds: pickedIds });
+        current = mergeWorkspaceDocuments(current, incoming);
+        successCount += 1;
+      }
+
+      if (successCount > 0) {
+        await persistStagingWorkspace(current);
+        setStagingWorkspace(current);
+        setBatchUrlsText("");
+        const st = countWorkspaceStats(current);
+        const msg = failedUrls > 0
+          ? `已抓取 ${successCount} 个链接（${failedUrls} 个失败），共 ${st.conversations} 会话`
+          : `已抓取 ${successCount} 个会话（共 ${st.conversations} 会话 · ${st.includedItems} 条）`;
+        flashStagingNotice(msg);
+        setExportProgress({ stage: "done", completed: 1, total: 1, failed: failedUrls, label: msg });
+        clearProgressTimerRef.current = setTimeout(() => setExportProgress(null), 3500);
+      } else {
+        setExportProgress(null);
+        flashStagingNotice("未能拉取链接内容，请确保当前标签页已登录 chatgpt.com");
+      }
+    } catch {
+      setExportProgress(null);
+      setNotice("PARSE_FAILED");
+    }
+  };
+
+  const exportStagingCollection = async () => {
+    if (isExporting || stagingStats.includedItems === 0) return;
+    setExportProgress({ stage: "packing", completed: 1, total: 1, failed: 0, label: "正在打包多会话原始数据包…" });
+    try {
+      const zipBytes = packWorkspaceToSourceZipBytes(stagingWorkspace);
+      const blob = new Blob([zipBytes as unknown as BlobPart], { type: "application/zip" });
+      await triggerBlobDownload(
+        blob,
+        buildExportFilename({
+          documentTitle: stagingWorkspace.title || "多会话教程合集",
+          format: "source-package"
+        })
+      );
+      setExportProgress({ stage: "done", completed: 1, total: 1, failed: 0, label: "多会话原始包导出完成" });
+      clearProgressTimerRef.current = setTimeout(() => setExportProgress(null), 3000);
+    } catch {
+      setNotice("DOWNLOAD_FAILED");
+      setExportProgress(null);
+    }
+  };
+
+  const openCollectionInStudio = async () => {
+    if (stagingStats.conversations > 0 || stagingStats.totalItems > 0) {
+      await persistStagingWorkspace(stagingWorkspace);
+      setLastActiveWorkspaceId(stagingWorkspace.id);
+    }
+    openStudioTab();
+  };
+
+  const removeConversationFromStaging = async (convId: string) => {
+    const { [convId]: _removed, ...restConvs } = stagingWorkspace.conversations;
+    const nextChapters = stagingWorkspace.chapters
+      .map((ch) => ({
+        ...ch,
+        items: ch.items.filter((item) => item.kind !== "message" || item.conversationId !== convId)
+      }))
+      .filter((ch) => ch.items.length > 0);
+    const next: WorkspaceDocument = {
+      ...stagingWorkspace,
+      updatedAt: new Date().toISOString(),
+      conversations: restConvs,
+      chapters: nextChapters
+    };
+    setStagingWorkspace(next);
+    await persistStagingWorkspace(next);
+  };
+
+  const clearStagingCollection = async () => {
+    const fresh = await resetStagingWorkspace();
+    setStagingWorkspace(fresh);
+    flashStagingNotice("已清空合集暂存篮");
+  };
+
   const displayNotice = notice === "PARTIAL_SELECTION_INVALIDATED" ? "部分选择已失效" : errorLabel(notice);
   const totalCount = response?.messageIds.length ?? 0;
   const selectedExcludedCount = useMemo(
@@ -900,38 +1225,62 @@ function App() {
               {response ? `${totalCount} 条消息 · ${sourceLabel(response.source)}` : "支持普通会话、项目会话与共享链接"}
             </p>
           </div>
-          <Button variant="outline" size="sm" className="shrink-0 rounded-full" disabled={loading} onClick={refresh} title="刷新当前对话">
-            {loading ? "刷新中…" : "刷新"}
-          </Button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <Button
+              variant="secondary"
+              size="sm"
+              className="shrink-0 rounded-full"
+              onClick={() => { void openCollectionInStudio(); }}
+              title="在独立全屏 Studio 工作台整理多会话与编辑"
+            >
+              Studio
+            </Button>
+            <Button variant="outline" size="sm" className="shrink-0 rounded-full" disabled={loading} onClick={refresh} title="刷新当前对话">
+              {loading ? "刷新中…" : "刷新"}
+            </Button>
+          </div>
         </div>
 
-        {/* Segmented tabs for narrow side panel (hidden on wide split view) */}
-        <div className="mt-2.5 grid w-full grid-cols-2 gap-1 rounded-full bg-muted p-1 lg:hidden" role="tablist">
+        {/* Segmented tabs (Messages / Preview / Multi-session Collection) */}
+        <div className="mt-2.5 grid w-full grid-cols-3 gap-1 rounded-full bg-muted p-1" role="tablist">
           <button
             type="button"
             role="tab"
             aria-selected={activeTab === "messages"}
             onClick={() => updateActiveTab("messages")}
-            className={`cursor-pointer truncate rounded-full px-2.5 py-1.5 text-xs font-medium transition-all ${
+            className={`cursor-pointer truncate rounded-full px-2 py-1.5 text-xs font-medium transition-all ${
               activeTab === "messages"
                 ? "bg-tab-active text-foreground shadow-xs ring-1 ring-border"
                 : "text-muted-foreground hover:text-foreground"
             }`}
           >
-            消息列表{totalCount > 0 ? ` (${totalCount})` : ""}
+            消息{totalCount > 0 ? ` (${totalCount})` : ""}
           </button>
           <button
             type="button"
             role="tab"
             aria-selected={activeTab === "preview"}
             onClick={() => updateActiveTab("preview")}
-            className={`cursor-pointer truncate rounded-full px-2.5 py-1.5 text-xs font-medium transition-all ${
+            className={`cursor-pointer truncate rounded-full px-2 py-1.5 text-xs font-medium transition-all ${
               activeTab === "preview"
                 ? "bg-tab-active text-foreground shadow-xs ring-1 ring-border"
                 : "text-muted-foreground hover:text-foreground"
             }`}
           >
             预览{selected.length > 0 ? ` (${selected.length})` : ""}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "collection"}
+            onClick={() => updateActiveTab("collection")}
+            className={`cursor-pointer truncate rounded-full px-2 py-1.5 text-xs font-medium transition-all ${
+              activeTab === "collection"
+                ? "bg-tab-active text-foreground shadow-xs ring-1 ring-border"
+                : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            合集{stagingStats.conversations > 0 ? ` (${stagingStats.conversations})` : ""}
           </button>
         </div>
       </header>
@@ -951,7 +1300,7 @@ function App() {
         {/* Message selection pane */}
         <section
           aria-label="消息选择"
-          className={`${activeTab === "messages" ? "flex" : "hidden"} min-h-0 w-full flex-1 flex-col lg:flex lg:max-w-sm lg:border-r lg:border-border`}
+          className={`${activeTab === "messages" ? "flex" : "hidden"} min-h-0 w-full flex-1 flex-col ${activeTab === "collection" ? "" : "lg:flex lg:max-w-sm lg:border-r lg:border-border"}`}
         >
           <div className="flex w-full shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-3 py-1.5">
             <div className="flex items-center gap-1">
@@ -1085,7 +1434,7 @@ function App() {
         {/* MV3 sandbox preview pane (kept mounted to preserve warm iframe) */}
         <section
           aria-label="预览"
-          className={`${activeTab === "preview" ? "flex" : "hidden"} min-h-0 w-full flex-1 flex-col bg-background lg:flex`}
+          className={`${activeTab === "preview" ? "flex" : "hidden"} min-h-0 w-full flex-1 flex-col bg-background ${activeTab === "collection" ? "" : "lg:flex"}`}
         >
           <div className="flex w-full shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-3 py-1.5">
             <div className="flex min-w-0 items-center gap-2">
@@ -1135,6 +1484,175 @@ function App() {
             className="min-h-0 w-full flex-1 border-0 bg-background"
           />
         </section>
+
+        {/* Multi-session Collection / Staging Basket pane */}
+        {activeTab === "collection" && (
+          <section aria-label="多会话合集" className="flex min-h-0 w-full flex-1 flex-col overflow-y-auto bg-background p-3 space-y-3">
+            {stagingNotice && (
+              <div className="rounded-xl border border-border bg-secondary/60 px-3 py-2 text-xs text-foreground">
+                {stagingNotice}
+              </div>
+            )}
+
+            {/* Collection title & summary card */}
+            <div className="rounded-2xl border border-border bg-card p-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-foreground">当前合集</span>
+                <span className="text-[11px] text-muted-foreground">
+                  {stagingStats.conversations} 个会话 · {stagingStats.includedItems} 条消息
+                </span>
+              </div>
+              <input
+                type="text"
+                value={stagingWorkspace.title}
+                onChange={(e) => {
+                  const next = { ...stagingWorkspace, title: e.target.value, updatedAt: new Date().toISOString() };
+                  setStagingWorkspace(next);
+                  void persistStagingWorkspace(next);
+                }}
+                placeholder="输入教程合集标题…"
+                aria-label="合集标题"
+                className="h-8 w-full rounded-xl border border-input bg-background px-3 text-xs text-foreground outline-none focus:ring-2 focus:ring-ring"
+              />
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  size="sm"
+                  className="flex-1 rounded-full"
+                  disabled={isExporting}
+                  onClick={() => { void openCollectionInStudio(); }}
+                >
+                  在 Studio 编辑 ({stagingStats.includedItems})
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="rounded-full"
+                  disabled={isExporting || stagingStats.includedItems === 0}
+                  onClick={() => { void exportStagingCollection(); }}
+                >
+                  导出源包
+                </Button>
+                {stagingStats.conversations > 0 && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="rounded-full text-destructive hover:text-destructive"
+                    disabled={isExporting}
+                    onClick={() => { void clearStagingCollection(); }}
+                  >
+                    清空
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            {/* Collected conversations list */}
+            {Object.keys(stagingWorkspace.conversations).length > 0 && (
+              <div className="rounded-2xl border border-border bg-card p-3 space-y-2">
+                <div className="text-xs font-semibold text-foreground">已暂存会话</div>
+                <div className="space-y-1.5">
+                  {Object.values(stagingWorkspace.conversations).map((conv) => {
+                    const count = stagingWorkspace.chapters.reduce(
+                      (acc, ch) => acc + ch.items.filter((i) => i.kind === "message" && i.conversationId === conv.id && i.included !== false).length,
+                      0
+                    );
+                    return (
+                      <div key={conv.id} className="flex items-center justify-between gap-2 rounded-xl border border-border/70 bg-background px-2.5 py-2 text-xs">
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate font-medium text-foreground">{conv.title || conv.id}</div>
+                          <div className="text-[10.5px] text-muted-foreground">已选 {count} / {conv.messages.length} 条</div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => { void removeConversationFromStaging(conv.id); }}
+                          className="cursor-pointer rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                        >
+                          移除
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Scan open ChatGPT tabs */}
+            <div className="rounded-2xl border border-border bg-card p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-foreground">批量采集已打开标签页</span>
+                <button
+                  type="button"
+                  onClick={() => { void refreshOpenChatTabs(); }}
+                  className="cursor-pointer text-[11px] text-muted-foreground hover:text-foreground"
+                >
+                  重新扫描
+                </button>
+              </div>
+              <label className="flex cursor-pointer items-center justify-between gap-2 text-[11.5px] text-muted-foreground">
+                <span>批量采集时仅保留 ChatGPT 助手回复</span>
+                <Checkbox
+                  checked={batchAssistantOnly}
+                  onChange={(e) => setBatchAssistantOnly(e.target.checked)}
+                />
+              </label>
+              {openChatTabs.length === 0 ? (
+                <p className="text-[11px] text-muted-foreground">当前窗口未检测到其他 ChatGPT 会话标签页</p>
+              ) : (
+                <>
+                  <div className="max-h-36 space-y-1 overflow-y-auto">
+                    {openChatTabs.map((tab) => {
+                      const checked = selectedTabIds.includes(tab.id);
+                      return (
+                        <label key={tab.id} className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-xs hover:bg-muted/60">
+                          <Checkbox
+                            checked={checked}
+                            onChange={() => setSelectedTabIds((cur) =>
+                              cur.includes(tab.id) ? cur.filter((id) => id !== tab.id) : [...cur, tab.id]
+                            )}
+                          />
+                          <span className="truncate text-foreground">{tab.title}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    className="w-full rounded-full"
+                    disabled={isExporting || !selectedTabIds.length}
+                    onClick={() => { void collectSelectedTabsToCollection(); }}
+                  >
+                    采集选中的 {selectedTabIds.length} 个标签页加入合集
+                  </Button>
+                </>
+              )}
+            </div>
+
+            {/* Batch URL fetch */}
+            <div className="rounded-2xl border border-border bg-card p-3 space-y-2">
+              <div className="text-xs font-semibold text-foreground">粘贴多个会话链接批量抓取</div>
+              <p className="text-[11px] text-muted-foreground">
+                每行一条 `https://chatgpt.com/c/...` 或 `/share/...` 链接，将复用当前登录态串行拉取并加入合集。
+              </p>
+              <textarea
+                value={batchUrlsText}
+                onChange={(e) => setBatchUrlsText(e.target.value)}
+                rows={3}
+                placeholder={"https://chatgpt.com/c/xxxx\nhttps://chatgpt.com/c/yyyy"}
+                className="w-full resize-none rounded-xl border border-input bg-background p-2 font-mono text-[11px] text-foreground outline-none focus:ring-2 focus:ring-ring"
+              />
+              <Button
+                variant="outline"
+                size="sm"
+                className="w-full rounded-full"
+                disabled={isExporting || !batchUrlsText.trim()}
+                onClick={() => { void collectUrlsToCollection(); }}
+              >
+                批量抓取链接加入合集
+              </Button>
+            </div>
+          </section>
+        )}
       </main>
 
       {/* Collapsible Export Settings Drawer */}
@@ -1292,6 +1810,16 @@ function App() {
               <circle cx="6.5" cy="12" r="1.4" fill="currentColor" />
             </svg>
             <span>{settings.splitMode === "per-message" ? "分文件" : "设置"}</span>
+          </Button>
+          <Button
+            variant="secondary"
+            size="md"
+            className="shrink-0 rounded-full px-3 text-xs"
+            disabled={pageBlocked || !selected.length || isExporting}
+            onClick={() => { void addCurrentSelectionToCollection(); }}
+            title="将当前已选消息加入多会话合集，可继续切换其他会话累加"
+          >
+            + 合集
           </Button>
           <Button
             className="shrink-0 rounded-full px-4"

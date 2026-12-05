@@ -3,6 +3,14 @@ import tailwindcss from "@tailwindcss/vite";
 
 export default defineConfig({
   vite: () => ({ plugins: [tailwindcss()], resolve: { alias: { "@": new URL("./src", import.meta.url).pathname } } }),
+  hooks: {
+    "build:manifestGenerated": (_wxt, manifest) => {
+      const pages = new Set<string>(manifest.sandbox?.pages || []);
+      pages.add("sandbox.html");
+      pages.add("studio-sandbox/index.html");
+      manifest.sandbox = { pages: Array.from(pages) };
+    }
+  },
   manifest: {
     name: "ChatGPT Rich Exporter",
     description: "Export selected ChatGPT messages with interactive widgets, charts, SVGs, and offline images to HTML, MDX, and Obsidian Markdown.",
