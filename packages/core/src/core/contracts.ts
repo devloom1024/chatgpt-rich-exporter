@@ -51,6 +51,7 @@ export type ExportAsset = {
   mime: string;
   sourceUrl?: string;
   localPath?: string;
+  assetHash?: string;
   content?: string | Uint8Array;
   status: "embedded" | "downloaded" | "external" | "failed";
 };

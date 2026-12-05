@@ -9,12 +9,12 @@
     "baseUrl": ".",
     "paths": {
       "@/*": ["./src/*"],
-      "@core/*": ["../packages/core/src/core/*"],
-      "@runtime/*": ["../packages/core/src/runtime/*"]
+      "@core/*": ["../../packages/core/src/core/*"],
+      "@runtime/*": ["../../packages/core/src/runtime/*"]
     },
     "skipLibCheck": true,
     "lib": ["ES2022", "DOM"],
     "allowImportingTsExtensions": true
   },
-  "include": ["src", "vite.config.ts", "tests", "../packages/core/src/core", "../packages/core/src/runtime"]
+  "include": ["src", "vite.config.ts", "tests", "../../packages/core/src/core", "../../packages/core/src/runtime"]
 }

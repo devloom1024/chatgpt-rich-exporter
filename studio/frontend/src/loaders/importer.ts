@@ -44,12 +44,25 @@ function bytesToDataUrl(mime: string, content: Uint8Array | string): string {
   return `data:${mime};base64,${btoa(binary)}`;
 }
 
+import { getStudioApiBaseUrl, getStudioAuthToken, getStudioBackendMode } from "../storage/studio-db";
+
 export function buildAssetUrlMap(assets: ExportAsset[]): Record<string, string> {
   const map: Record<string, string> = {};
+  const apiBase = getStudioApiBaseUrl();
+  const isRemote = getStudioBackendMode() === "remote";
+  const token = isRemote ? getStudioAuthToken() : null;
+
   for (const asset of assets) {
-    if (!asset.localPath || asset.content == null) continue;
+    if (!asset.localPath) continue;
     const norm = asset.localPath.replace(/^\.\.?\//, "");
-    const url = bytesToDataUrl(asset.mime || mimeForPath(norm), asset.content);
+    let url: string | null = null;
+    if (asset.content != null) {
+      url = bytesToDataUrl(asset.mime || mimeForPath(norm), asset.content);
+    } else if (asset.assetHash) {
+      const qs = token ? `?token=${encodeURIComponent(token)}` : "";
+      url = `${apiBase}/api/assets/${asset.assetHash}${qs}`;
+    }
+    if (!url) continue;
     map[norm] = url;
     map[`./${norm}`] = url;
     map[`../${norm}`] = url;

@@ -56,15 +56,22 @@ import { LessonCanvas } from "./components/LessonCanvas";
 import { QuickInitModal } from "./components/QuickInitModal";
 import { RightDrawer } from "./components/RightDrawer";
 import { Button, FileInput, Input } from "./components/ui";
-import { exportSourcesPack, exportTextbook, triggerStudioDownload } from "./loaders/exporter";
+import { exportSourcesPackAsync, exportTextbookAsync, triggerStudioDownload } from "./loaders/exporter";
 import { buildAssetUrlMap, importStudioFile } from "./loaders/importer";
 import {
+  approvePairRequest,
   deleteBookFromDb,
   deleteSourceFromDb,
+  getStudioBackendMode,
+  listPendingPairRequests,
   loadStudioSnapshot,
+  rejectPairRequest,
   saveBookToDb,
   saveSourcesToDb,
-  setLastActiveBookId
+  setLastActiveBookId,
+  setStudioAuthToken,
+  StudioUnauthorizedError,
+  type PendingPairRequest
 } from "./storage/studio-db";
 
 function firstLessonId(book: TextbookDocument): string | null {
@@ -96,10 +103,13 @@ export function App() {
   const [quickInitInitialIds, setQuickInitInitialIds] = useState<string[] | undefined>(undefined);
   const [exportModalOpen, setExportModalOpen] = useState(false);
 
-  // Feedback
+  // Feedback & Backend Pairing / Remote Auth
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState("");
   const [statusBanner, setStatusBanner] = useState<{ message: string; actionLabel?: string; onAction?: () => void } | null>(null);
+  const [pendingPairs, setPendingPairs] = useState<PendingPairRequest[]>([]);
+  const [needsRemoteToken, setNeedsRemoteToken] = useState(false);
+  const [tokenInput, setTokenInput] = useState("");
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -124,16 +134,14 @@ export function App() {
     setStatusBanner({ message, actionLabel, onAction });
   }, []);
 
-  // Load persisted Global Sources + Books from IndexedDB
-  useEffect(() => {
-    let alive = true;
-    void (async () => {
-      try {
-        const snap = await loadStudioSnapshot();
-        if (!alive) return;
-        const srcRecord = Object.fromEntries(snap.sources.map((s) => [s.id, s]));
-        setSourcesMap(srcRecord);
-        setBooks(snap.books);
+  const loadSnapshotFromBackend = useCallback(async (initial = false) => {
+    try {
+      const snap = await loadStudioSnapshot();
+      setNeedsRemoteToken(false);
+      const srcRecord = Object.fromEntries(snap.sources.map((s) => [s.id, s]));
+      setSourcesMap(srcRecord);
+      setBooks(snap.books);
+      if (initial) {
         const target = (snap.lastActiveBookId ? snap.books.find((b) => b.id === snap.lastActiveBookId) : undefined)
           || snap.books[0];
         if (target) {
@@ -141,14 +149,51 @@ export function App() {
           setActiveLessonId(firstLessonId(target));
           setSaveState("saved");
         }
-      } catch {
-        // IndexedDB may be disabled in restricted contexts.
-      } finally {
-        if (alive) setDbReady(true);
       }
-    })();
-    return () => { alive = false; };
+    } catch (err) {
+      if (err instanceof StudioUnauthorizedError) {
+        setNeedsRemoteToken(true);
+      }
+    } finally {
+      if (initial) setDbReady(true);
+    }
   }, []);
+
+  // Load persisted Global Sources + Books from Go SQLite backend
+  useEffect(() => {
+    void loadSnapshotFromBackend(true);
+  }, [loadSnapshotFromBackend]);
+
+  // Refresh sources when window regains focus (e.g. after Chrome extension pushes new sessions)
+  useEffect(() => {
+    const onFocus = () => {
+      if (getStudioBackendMode() !== "memory" && !needsRemoteToken) {
+        void loadSnapshotFromBackend(false);
+      }
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [loadSnapshotFromBackend, needsRemoteToken]);
+
+  // Poll pending Chrome extension pairing requests in local / desktop mode
+  useEffect(() => {
+    let alive = true;
+    const poll = async () => {
+      const mode = getStudioBackendMode();
+      if (mode !== "local" && mode !== "desktop") return;
+      try {
+        const list = await listPendingPairRequests();
+        if (alive) setPendingPairs(list);
+      } catch {
+        // Ignore transient poll errors.
+      }
+    };
+    const timer = setInterval(() => { void poll(); }, 2500);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [dbReady]);
 
   // Keep activeLessonId valid whenever book changes
   useEffect(() => {
@@ -202,8 +247,10 @@ export function App() {
       }
 
       if (addedSources.length > 0) {
-        setSourcesMap(nextSourcesMap);
-        await saveSourcesToDb(addedSources).catch(() => undefined);
+        const saved = await saveSourcesToDb(addedSources).catch(() => addedSources);
+        const updatedMap = { ...nextSourcesMap };
+        for (const s of saved) updatedMap[s.id] = s;
+        setSourcesMap(updatedMap);
       }
 
       if (importedBook) {
@@ -311,26 +358,53 @@ export function App() {
 
   const handleExport = (format: ExportFormat, settings: ExportSettings) => {
     setError("");
-    try {
-      const nextBook = { ...book, exportSettings: settings };
-      setBook(nextBook);
-      const output = exportTextbook(nextBook, sourcesMap, format, settings);
-      triggerStudioDownload(output);
-      flashBanner(`导出成功：${output.filename}`);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "导出失败");
-    }
+    const nextBook = { ...book, exportSettings: settings };
+    setBook(nextBook);
+    void (async () => {
+      try {
+        const output = await exportTextbookAsync(nextBook, sourcesMap, format, settings);
+        await triggerStudioDownload(output);
+        flashBanner(`导出成功：${output.filename}`);
+      } catch (reason) {
+        setError(reason instanceof Error ? reason.message : "导出失败");
+      }
+    })();
   };
 
   const handleExportSourcesPack = () => {
     if (!sourcesList.length) return;
+    void (async () => {
+      try {
+        const output = await exportSourcesPackAsync(sourcesList, "ChatGPT-素材库备份");
+        await triggerStudioDownload(output);
+        flashBanner(`已导出素材库备份：${output.filename}`);
+      } catch (reason) {
+        setError(reason instanceof Error ? reason.message : "备份导出失败");
+      }
+    })();
+  };
+
+  const handleApprovePair = async (id: string) => {
     try {
-      const output = exportSourcesPack(sourcesList, "ChatGPT-素材库备份");
-      triggerStudioDownload(output);
-      flashBanner(`已导出素材库备份：${output.filename}`);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "备份导出失败");
+      await approvePairRequest(id);
+      setPendingPairs((prev) => prev.filter((p) => p.id !== id));
+      flashBanner("已批准 Chrome 扩展配对连接");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "配对批准失败");
     }
+  };
+
+  const handleRejectPair = async (id: string) => {
+    await rejectPairRequest(id).catch(() => undefined);
+    setPendingPairs((prev) => prev.filter((p) => p.id !== id));
+  };
+
+  const handleSubmitRemoteToken = async () => {
+    const trimmed = tokenInput.trim();
+    if (!trimmed) return;
+    setStudioAuthToken(trimmed);
+    setTokenInput("");
+    await loadSnapshotFromBackend(true);
   };
 
   return (
@@ -497,6 +571,48 @@ export function App() {
             </Button>
           </div>
         </header>
+
+        {/* Remote Studio Bearer Token authentication bar */}
+        {needsRemoteToken && (
+          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border bg-secondary px-4 py-2 text-xs">
+            <span className="font-medium text-foreground">远程 Studio 需要 API Token 认证：</span>
+            <div className="flex items-center gap-2">
+              <Input
+                type="password"
+                value={tokenInput}
+                onChange={(e) => setTokenInput(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter") void handleSubmitRemoteToken(); }}
+                placeholder="输入 Bearer Token (cgs_...)"
+                className="h-7 w-64 text-xs"
+              />
+              <Button size="sm" variant="default" className="h-7 px-3 text-xs" onClick={() => { void handleSubmitRemoteToken(); }}>
+                连接
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {/* Pending Chrome Extension pairing requests (local / desktop mode) */}
+        {pendingPairs.map((pair) => (
+          <div
+            key={pair.id}
+            role="status"
+            className="flex shrink-0 items-center justify-between gap-3 border-b border-primary/30 bg-primary/10 px-4 py-2 text-xs text-foreground"
+          >
+            <span>
+              <strong>{pair.clientName}</strong> 请求连接到本地 Studio · 确认码：
+              <code className="ml-1 rounded bg-background px-1.5 py-0.5 font-mono font-semibold">{pair.code}</code>
+            </span>
+            <div className="flex items-center gap-1.5">
+              <Button size="sm" variant="default" className="h-6 px-2.5 text-[11px]" onClick={() => { void handleApprovePair(pair.id); }}>
+                允许配对
+              </Button>
+              <Button size="sm" variant="outline" className="h-6 px-2.5 text-[11px]" onClick={() => { void handleRejectPair(pair.id); }}>
+                拒绝
+              </Button>
+            </div>
+          </div>
+        ))}
 
         {/* Lightweight toast/action banner */}
         {(error || statusBanner) && (

@@ -1,0 +1,412 @@
+import type { ExportAsset, SourceConversation, TextbookDocument } from "@core/contracts";
+
+const LAST_BOOK_KEY = "chatgpt-studio-last-book-id-v2";
+const REMOTE_TOKEN_KEY = "chatgpt-studio-remote-token-v1";
+
+export type StudioBackendMode = "local" | "desktop" | "remote" | "memory";
+
+export type StudioHealthInfo = {
+  app: string;
+  version: string;
+  instanceId: string;
+  mode: StudioBackendMode;
+  port: number;
+  requiresAuth: boolean;
+};
+
+export type PendingPairRequest = {
+  id: string;
+  clientName: string;
+  origin?: string;
+  code: string;
+  status: string;
+  createdAt: string;
+  expiresAt: string;
+};
+
+export type BackendZipRequest = {
+  filename?: string;
+  files: Array<{ path: string; content: string; encoding?: "utf8" | "base64" }>;
+  assetRefs?: Array<{ path: string; assetHash: string }>;
+};
+
+declare global {
+  interface Window {
+    __STUDIO_API_BASE__?: string;
+    __STUDIO_LOCAL_TOKEN__?: string;
+    __STUDIO_NATIVE_SAVE__?: (filename: string, bytes: Uint8Array) => Promise<boolean>;
+  }
+}
+
+const memorySources = new Map<string, SourceConversation>();
+const memoryBooks = new Map<string, TextbookDocument>();
+let memoryLastBookId: string | null = null;
+
+let detectedMode: StudioBackendMode | null = null;
+let cachedHealth: StudioHealthInfo | null = null;
+let cachedToken: string | null = null;
+let initPromise: Promise<StudioBackendMode> | null = null;
+
+export function getStudioApiBaseUrl(): string {
+  if (typeof window !== "undefined" && typeof window.__STUDIO_API_BASE__ === "string") {
+    return window.__STUDIO_API_BASE__.replace(/\/+$/, "");
+  }
+  return "";
+}
+
+export function getStudioBackendMode(): StudioBackendMode {
+  return detectedMode || "memory";
+}
+
+export function getStudioHealth(): StudioHealthInfo | null {
+  return cachedHealth;
+}
+
+export function getStudioAuthToken(): string | null {
+  if (cachedToken) return cachedToken;
+  if (typeof window !== "undefined" && typeof window.__STUDIO_LOCAL_TOKEN__ === "string" && window.__STUDIO_LOCAL_TOKEN__) {
+    cachedToken = window.__STUDIO_LOCAL_TOKEN__;
+    return cachedToken;
+  }
+  try {
+    if (typeof localStorage !== "undefined") {
+      const saved = localStorage.getItem(REMOTE_TOKEN_KEY);
+      if (saved) {
+        cachedToken = saved;
+        return saved;
+      }
+    }
+  } catch {
+    // Ignore storage errors.
+  }
+  return null;
+}
+
+export function setStudioAuthToken(token: string | null): void {
+  cachedToken = token;
+  try {
+    if (typeof localStorage !== "undefined") {
+      if (token) localStorage.setItem(REMOTE_TOKEN_KEY, token);
+      else localStorage.removeItem(REMOTE_TOKEN_KEY);
+    }
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+export function resetStudioBackendCache(): void {
+  detectedMode = null;
+  cachedHealth = null;
+  cachedToken = null;
+  initPromise = null;
+}
+
+function canUseHttpBackend(): boolean {
+  if (typeof window === "undefined" || typeof fetch === "undefined") return false;
+  if (typeof window.__STUDIO_API_BASE__ === "string" && window.__STUDIO_API_BASE__) return true;
+  const proto = window.location?.protocol || "";
+  return proto === "http:" || proto === "https:" || proto === "wails:";
+}
+
+async function detectAndBootstrapBackend(): Promise<StudioBackendMode> {
+  if (detectedMode) return detectedMode;
+  if (initPromise) return initPromise;
+
+  initPromise = (async () => {
+    if (!canUseHttpBackend()) {
+      detectedMode = "memory";
+      return detectedMode;
+    }
+    try {
+      const base = getStudioApiBaseUrl();
+      const res = await fetch(`${base}/api/health`, { method: "GET" });
+      if (!res.ok) {
+        detectedMode = "memory";
+        return detectedMode;
+      }
+      const health = (await res.json()) as StudioHealthInfo;
+      if (health?.app !== "chatgpt-export-studio") {
+        detectedMode = "memory";
+        return detectedMode;
+      }
+      cachedHealth = health;
+      detectedMode = health.mode || "local";
+
+      // Bootstrap per-process local session token when running locally/desktop
+      if (detectedMode !== "remote" && !getStudioAuthToken()) {
+        const sessRes = await fetch(`${base}/api/session/local`, { method: "GET" });
+        if (sessRes.ok) {
+          const sess = (await sessRes.json()) as { token?: string };
+          if (sess.token) cachedToken = sess.token;
+        }
+      }
+      return detectedMode;
+    } catch {
+      detectedMode = "memory";
+      return detectedMode;
+    } finally {
+      initPromise = null;
+    }
+  })();
+
+  return initPromise;
+}
+
+export class StudioUnauthorizedError extends Error {
+  constructor(message = "需要提供有效的 Studio API Token") {
+    super(message);
+    this.name = "StudioUnauthorizedError";
+  }
+}
+
+async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  const base = getStudioApiBaseUrl();
+  const headers = new Headers(init.headers || {});
+  const token = getStudioAuthToken();
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  const res = await fetch(`${base}${path}`, { ...init, headers });
+  if (res.status === 401) {
+    throw new StudioUnauthorizedError();
+  }
+  return res;
+}
+
+export async function sha256Hex(bytes: Uint8Array): Promise<string> {
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  const digest = await crypto.subtle.digest("SHA-256", copy);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+function assetBytes(asset: ExportAsset): Uint8Array | null {
+  if (asset.content == null) return null;
+  if (typeof asset.content === "string") return new TextEncoder().encode(asset.content);
+  return asset.content;
+}
+
+/**
+ * Uploads any in-memory binary assets using two-phase SHA-256 deduplication,
+ * then returns sanitized SourceConversation clones with binary `content` stripped
+ * and `assetHash` populated so SQLite stays lightweight.
+ */
+async function uploadAssetsAndStripBinaries(sources: SourceConversation[]): Promise<SourceConversation[]> {
+  const assetEntries: Array<{ hash: string; bytes: Uint8Array; asset: ExportAsset }> = [];
+  const byHash = new Map<string, { bytes: Uint8Array; asset: ExportAsset }>();
+  const assetHashLookup = new WeakMap<ExportAsset, string>();
+
+  for (const src of sources) {
+    for (const asset of src.document.assets || []) {
+      const bytes = assetBytes(asset);
+      if (!bytes || bytes.byteLength === 0) continue;
+      const hash = asset.assetHash || (await sha256Hex(bytes));
+      assetHashLookup.set(asset, hash);
+      if (!byHash.has(hash)) {
+        byHash.set(hash, { bytes, asset });
+        assetEntries.push({ hash, bytes, asset });
+      }
+    }
+  }
+
+  if (assetEntries.length > 0) {
+    const checkRes = await apiFetch("/api/sources/check-assets", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ hashes: assetEntries.map((e) => e.hash) })
+    });
+    if (!checkRes.ok) throw new Error(`check-assets failed: ${checkRes.status}`);
+    const checkData = (await checkRes.json()) as { missing?: string[] };
+    const missing = new Set(checkData.missing || []);
+
+    for (const entry of assetEntries) {
+      if (!missing.has(entry.hash)) continue;
+      const bodyCopy = new Uint8Array(entry.bytes.byteLength);
+      bodyCopy.set(entry.bytes);
+      const putRes = await apiFetch(`/api/assets/${entry.hash}`, {
+        method: "PUT",
+        headers: {
+          "Content-Type": entry.asset.mime || "application/octet-stream",
+          "X-Asset-Mime": entry.asset.mime || "application/octet-stream",
+          "X-Asset-Kind": entry.asset.kind || "image",
+          ...(entry.asset.sourceUrl ? { "X-Asset-Source-Url": entry.asset.sourceUrl } : {})
+        },
+        body: bodyCopy
+      });
+      if (!putRes.ok) throw new Error(`upload asset ${entry.hash} failed: ${putRes.status}`);
+    }
+  }
+
+  return sources.map((src) => ({
+    ...src,
+    document: {
+      ...src.document,
+      assets: (src.document.assets || []).map((asset) => {
+        const hash = assetHashLookup.get(asset) || asset.assetHash;
+        if (!hash) return asset;
+        const { content: _stripped, ...rest } = asset;
+        return {
+          ...rest,
+          assetHash: hash
+        };
+      })
+    }
+  }));
+}
+
+export async function loadStudioSnapshot(): Promise<{
+  sources: SourceConversation[];
+  books: TextbookDocument[];
+  lastActiveBookId: string | null;
+}> {
+  const mode = await detectAndBootstrapBackend();
+  if (mode === "memory") {
+    return {
+      sources: Array.from(memorySources.values()).sort((a, b) => b.importedAt.localeCompare(a.importedAt)),
+      books: Array.from(memoryBooks.values()).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+      lastActiveBookId: getLastActiveBookId()
+    };
+  }
+
+  const res = await apiFetch("/api/snapshot", { method: "GET" });
+  if (!res.ok) throw new Error(`loadSnapshot failed: ${res.status}`);
+  const data = (await res.json()) as {
+    sources?: SourceConversation[];
+    books?: TextbookDocument[];
+    lastActiveBookId?: string | null;
+  };
+  return {
+    sources: data.sources || [],
+    books: data.books || [],
+    lastActiveBookId: data.lastActiveBookId ?? null
+  };
+}
+
+export async function searchSourcesInDb(query: string): Promise<SourceConversation[]> {
+  const mode = await detectAndBootstrapBackend();
+  if (mode === "memory") {
+    const q = query.trim().toLowerCase();
+    const list = Array.from(memorySources.values());
+    if (!q) return list;
+    return list.filter((s) => (s.document.title || "").toLowerCase().includes(q));
+  }
+  const res = await apiFetch(`/api/sources?q=${encodeURIComponent(query)}`, { method: "GET" });
+  if (!res.ok) throw new Error(`searchSources failed: ${res.status}`);
+  const data = (await res.json()) as { sources?: SourceConversation[] };
+  return data.sources || [];
+}
+
+export async function saveSourcesToDb(sources: SourceConversation[]): Promise<SourceConversation[]> {
+  if (!sources.length) return [];
+  const mode = await detectAndBootstrapBackend();
+  if (mode === "memory") {
+    for (const s of sources) memorySources.set(s.id, s);
+    return sources;
+  }
+
+  const sanitized = await uploadAssetsAndStripBinaries(sources);
+  const res = await apiFetch("/api/sources", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sources: sanitized })
+  });
+  if (!res.ok) throw new Error(`saveSources failed: ${res.status}`);
+  return sanitized;
+}
+
+export async function deleteSourceFromDb(id: string): Promise<void> {
+  const mode = await detectAndBootstrapBackend();
+  if (mode === "memory") {
+    memorySources.delete(id);
+    return;
+  }
+  const res = await apiFetch(`/api/sources/${encodeURIComponent(id)}`, { method: "DELETE" });
+  if (!res.ok) throw new Error(`deleteSource failed: ${res.status}`);
+}
+
+export async function saveBookToDb(book: TextbookDocument): Promise<void> {
+  const mode = await detectAndBootstrapBackend();
+  if (mode === "memory") {
+    memoryBooks.set(book.id, book);
+    return;
+  }
+  const res = await apiFetch(`/api/books/${encodeURIComponent(book.id)}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(book)
+  });
+  if (!res.ok) throw new Error(`saveBook failed: ${res.status}`);
+}
+
+export async function deleteBookFromDb(id: string): Promise<void> {
+  const mode = await detectAndBootstrapBackend();
+  if (mode === "memory") {
+    memoryBooks.delete(id);
+    return;
+  }
+  const res = await apiFetch(`/api/books/${encodeURIComponent(id)}`, { method: "DELETE" });
+  if (!res.ok) throw new Error(`deleteBook failed: ${res.status}`);
+}
+
+export function getLastActiveBookId(): string | null {
+  try {
+    if (typeof localStorage !== "undefined") {
+      return localStorage.getItem(LAST_BOOK_KEY) || memoryLastBookId;
+    }
+  } catch {
+    // Ignore storage errors.
+  }
+  return memoryLastBookId;
+}
+
+export function setLastActiveBookId(id: string | null): void {
+  memoryLastBookId = id;
+  try {
+    if (typeof localStorage !== "undefined") {
+      if (id) localStorage.setItem(LAST_BOOK_KEY, id);
+      else localStorage.removeItem(LAST_BOOK_KEY);
+    }
+  } catch {
+    // Ignore storage errors.
+  }
+  if (detectedMode && detectedMode !== "memory") {
+    void apiFetch("/api/state/last-active-book", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ bookId: id })
+    }).catch(() => undefined);
+  }
+}
+
+export async function listPendingPairRequests(): Promise<PendingPairRequest[]> {
+  const mode = await detectAndBootstrapBackend();
+  if (mode === "memory" || mode === "remote") return [];
+  const res = await apiFetch("/api/pair/pending", { method: "GET" });
+  if (!res.ok) return [];
+  const data = (await res.json()) as { requests?: PendingPairRequest[] };
+  return data.requests || [];
+}
+
+export async function approvePairRequest(id: string): Promise<void> {
+  const res = await apiFetch(`/api/pair/approve/${encodeURIComponent(id)}`, { method: "POST" });
+  if (!res.ok) throw new Error(`approve pair failed: ${res.status}`);
+}
+
+export async function rejectPairRequest(id: string): Promise<void> {
+  const res = await apiFetch(`/api/pair/reject/${encodeURIComponent(id)}`, { method: "POST" });
+  if (!res.ok) throw new Error(`reject pair failed: ${res.status}`);
+}
+
+export async function packZipOnBackend(req: BackendZipRequest): Promise<Blob> {
+  const mode = await detectAndBootstrapBackend();
+  if (mode === "memory") {
+    throw new Error("Backend ZIP packing unavailable without HTTP server");
+  }
+  const res = await apiFetch("/api/export/zip", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(req)
+  });
+  if (!res.ok) throw new Error(`backend export zip failed: ${res.status}`);
+  return res.blob();
+}
