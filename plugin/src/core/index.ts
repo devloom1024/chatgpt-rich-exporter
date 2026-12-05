@@ -4,4 +4,6 @@ export * from "./document";
 export * from "./export";
 export * from "./segments";
 export * from "./source-bundle";
+export * from "./textbook";
+export * from "./textbook-export";
 export * from "./workspace";

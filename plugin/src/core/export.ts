@@ -217,7 +217,10 @@ export function buildExportFilename(options: {
     case "markdown-package":
       return `${base}-markdown.zip`;
     case "markdown":
-      if (options.splitMode === "per-message" && (options.selectedMessages?.length ?? 0) >= 2) {
+      if (
+        (options.splitMode === "per-message" || options.splitMode === "per-lesson" || options.splitMode === "per-chapter")
+        && (options.selectedMessages?.length ?? 0) >= 2
+      ) {
         return `${base}-markdown-files.zip`;
       }
       return `${base}.md`;
