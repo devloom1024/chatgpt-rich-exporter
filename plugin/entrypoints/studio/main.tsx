@@ -1,13 +1,13 @@
 import { useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
-import type { WorkspaceDocument } from "../../src/core/contracts";
+import type { SourceConversation, TextbookDocument } from "../../src/core/contracts";
 import {
-  deleteWorkspaceFromDb,
-  getLastActiveWorkspaceId,
-  listSavedWorkspaces,
-  loadWorkspaceFromDb,
-  saveWorkspaceToDb,
-  setLastActiveWorkspaceId
+  deleteBookFromDb,
+  deleteSourceFromDb,
+  loadStudioSnapshot,
+  saveBookToDb,
+  saveSourcesToDb,
+  setLastActiveBookId
 } from "../../src/extension/studio-db";
 
 declare const chrome: {
@@ -20,7 +20,7 @@ declare const chrome: {
 type StudioDbRequest = {
   type: "STUDIO_DB_REQUEST";
   requestId: string;
-  action: "list" | "load" | "save" | "delete" | "setLastActive";
+  action: "loadSnapshot" | "saveSources" | "deleteSource" | "saveBook" | "deleteBook" | "setLastActiveBook";
   payload?: unknown;
 };
 
@@ -68,25 +68,27 @@ function StudioHostApp() {
         try {
           let result: unknown;
           switch (data.action) {
-            case "list":
-              result = {
-                list: await listSavedWorkspaces(),
-                lastActiveId: getLastActiveWorkspaceId()
-              };
+            case "loadSnapshot":
+              result = await loadStudioSnapshot();
               break;
-            case "load":
-              result = await loadWorkspaceFromDb(String(data.payload || ""));
-              break;
-            case "save":
-              await saveWorkspaceToDb(data.payload as WorkspaceDocument);
+            case "saveSources":
+              await saveSourcesToDb(data.payload as SourceConversation[]);
               result = true;
               break;
-            case "delete":
-              await deleteWorkspaceFromDb(String(data.payload || ""));
+            case "deleteSource":
+              await deleteSourceFromDb(String(data.payload || ""));
               result = true;
               break;
-            case "setLastActive":
-              setLastActiveWorkspaceId(typeof data.payload === "string" ? data.payload : null);
+            case "saveBook":
+              await saveBookToDb(data.payload as TextbookDocument);
+              result = true;
+              break;
+            case "deleteBook":
+              await deleteBookFromDb(String(data.payload || ""));
+              result = true;
+              break;
+            case "setLastActiveBook":
+              setLastActiveBookId(typeof data.payload === "string" ? data.payload : null);
               result = true;
               break;
           }
@@ -106,13 +108,7 @@ function StudioHostApp() {
     return () => window.removeEventListener("message", onMessage);
   }, []);
 
-  return (
-    <iframe
-      ref={iframeRef}
-      src={iframeUrl}
-      title="ChatGPT Export Studio"
-    />
-  );
+  return <iframe ref={iframeRef} src={iframeUrl} title="ChatGPT Export Studio" />;
 }
 
 createRoot(document.getElementById("root")!).render(<StudioHostApp />);

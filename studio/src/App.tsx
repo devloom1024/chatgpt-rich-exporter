@@ -1,817 +1,696 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ComponentType } from "react";
 import {
   DEFAULT_EXPORT_SETTINGS,
   type Block,
   type ExportFormat,
   type ExportSettings,
-  type InteractiveData,
-  type PerMessageNaming,
-  type WorkspaceDocument,
-  type WorkspaceItem
+  type LessonInitStrategy,
+  type SourceConversation,
+  type TextbookDocument
 } from "@core/contracts";
 import { DIL_RUNTIME_CSS } from "@core/dil-runtime";
 import { KATEX_INLINE_CSS } from "@core/generated-katex-css";
-import { countExcludedSegments } from "@core/segments";
 import {
-  addChapterToWorkspace,
-  addCustomNoteToChapter,
-  addMessageFromSourceToChapter,
-  countWorkspaceStats,
-  createEmptyWorkspace,
-  deleteChapterFromWorkspace,
-  getWorkspaceExclusions,
-  materializeWorkspaceDocument,
-  mergeWorkspaceDocuments,
-  moveItemInWorkspace,
-  removeItemFromWorkspace,
-  renameChapterInWorkspace,
-  reorderChaptersInWorkspace,
-  toggleItemIncludedInWorkspace,
-  updateWorkspaceItem
-} from "@core/workspace";
-import { ConversationPreview, EXPORT_PAGE_CSS } from "@runtime/ConversationPreview";
-import { ItemEditorPanel } from "./components/ItemEditorPanel";
-import { AssetUrlContext, InteractiveDilContext } from "./components/MdxComponents";
-import { OutlineSidebar } from "./components/OutlineSidebar";
-import { Badge, Button, FileInput, Input, Select, Textarea } from "./components/ui";
+  addChapterToBook,
+  addLessonToChapter,
+  addMarkdownBlockToLesson,
+  addMessageRefBlockToLesson,
+  appendChaptersToTextbook,
+  collectAssetsForSources,
+  countTextbookStats,
+  createEmptyTextbook,
+  deleteChapterFromBook,
+  deleteLessonFromBook,
+  findLessonInBook,
+  mergeLessonIntoPrevious,
+  mergeSourceIntoRecord,
+  moveLessonInBook,
+  removeBlockFromLesson,
+  renameChapterInBook,
+  renameLessonInBook,
+  reorderBlockInLesson,
+  reorderChaptersInBook,
+  toggleBlockSegmentExclusionInBook,
+  toggleChapterCollapsedInBook,
+  toggleLessonIncludedInBook,
+  updateLessonBlockInBook
+} from "@core/textbook";
+import { extractMessageTitle } from "@core/bundle";
+import { EXPORT_PAGE_CSS } from "@runtime/ConversationPreview";
+import { BookOutlineSidebar } from "./components/BookOutlineSidebar";
+import { ExportModal } from "./components/ExportModal";
+import { LessonCanvas } from "./components/LessonCanvas";
+import { QuickInitModal } from "./components/QuickInitModal";
+import { RightDrawer } from "./components/RightDrawer";
+import { Button, FileInput, Input } from "./components/ui";
+import { exportSourcesPack, exportTextbook, triggerStudioDownload } from "./loaders/exporter";
+import { buildAssetUrlMap, importStudioFile } from "./loaders/importer";
 import {
-  buildAssetUrlMapFromAssets,
-  hydrateDocumentWithAssetUrls,
-  loadPreviewFile
-} from "./loaders/bundle";
-import {
-  buildMdxPreviewFromWorkspace,
-  generateStudioExport,
-  triggerStudioDownload
-} from "./loaders/exporter";
-import { compileMdx } from "./loaders/mdx";
-import {
-  deleteWorkspaceFromDb,
-  getLastActiveWorkspaceId,
-  listSavedWorkspaces,
-  loadWorkspaceFromDb,
-  saveWorkspaceToDb,
-  setLastActiveWorkspaceId,
-  type SavedWorkspaceSummary
-} from "./storage/workspace-db";
+  deleteBookFromDb,
+  deleteSourceFromDb,
+  loadStudioSnapshot,
+  saveBookToDb,
+  saveSourcesToDb,
+  setLastActiveBookId
+} from "./storage/studio-db";
 
-type ViewMode = "studio" | "split" | "source";
-
-const sampleMdx = `# ChatGPT Export Studio 已就绪
-
-点击右上角 **导入文件** 或直接将导出的文件拖入窗口即可开始整理多会话教程：
-
-| 支持的文件 | 说明 |
-| --- | --- |
-| **原始数据包（\`*-source.zip\`）** | 无损保存完整会话、交互组件与高清原图，支持多次拖入**合并多个会话** |
-| **MDX / HTML 资源包（\`.zip\`）** | 兼容导入历史导出包，可直接合并并重新导出为其他格式 |
-| **JSON / MDX（\`.json\` / \`.mdx\`）** | 导入结构化会话数据或直接实时编辑 MDX 源码 |`;
-
-function findWorkspaceItem(workspace: WorkspaceDocument, itemId: string | null): WorkspaceItem | undefined {
-  if (!itemId) return undefined;
-  for (const ch of workspace.chapters) {
-    const found = ch.items.find((item) => item.id === itemId);
-    if (found) return found;
+function firstLessonId(book: TextbookDocument): string | null {
+  for (const ch of book.chapters) {
+    if (ch.lessons.length > 0) return ch.lessons[0]!.id;
   }
-  return undefined;
+  return null;
 }
 
 export function App() {
-  const [workspace, setWorkspace] = useState<WorkspaceDocument>(() => createEmptyWorkspace("未命名教程工程"));
-  const [dbInitialized, setDbInitialized] = useState(false);
-  const [savedProjects, setSavedProjects] = useState<SavedWorkspaceSummary[]>([]);
+  const [sourcesMap, setSourcesMap] = useState<Record<string, SourceConversation>>({});
+  const [books, setBooks] = useState<TextbookDocument[]>([]);
+  const [book, setBook] = useState<TextbookDocument>(() => createEmptyTextbook("未命名教材"));
+  const [dbReady, setDbReady] = useState(false);
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved">("idle");
-  const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
-  const [editingItemId, setEditingItemId] = useState<string | null>(null);
 
-  const [standaloneMdxMode, setStandaloneMdxMode] = useState(false);
-  const [interactiveMap, setInteractiveMap] = useState<Record<string, InteractiveData>>({});
-  const [assetUrlMap, setAssetUrlMap] = useState<Record<string, string>>({});
-  const [source, setSource] = useState(sampleMdx);
-  const [mdxComponent, setMdxComponent] = useState<ComponentType | null>(null);
-  const [viewMode, setViewMode] = useState<ViewMode>("studio");
-  const [exportFormat, setExportFormat] = useState<ExportFormat>("html-package");
-  const [exportSettings, setExportSettings] = useState<ExportSettings>({ ...DEFAULT_EXPORT_SETTINGS });
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [error, setError] = useState("");
-  const [statusMessage, setStatusMessage] = useState("");
+  // Layout state
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [rightDrawerOpen, setRightDrawerOpen] = useState(true);
+  const [rightDrawerTab, setRightDrawerTab] = useState<"sources" | "editor">("sources");
+  const [canvasMode, setCanvasMode] = useState<"lesson" | "book">("lesson");
+  const [activeLessonId, setActiveLessonId] = useState<string | null>(null);
+  const [editingBlockRef, setEditingBlockRef] = useState<{ lessonId: string; blockId: string } | null>(null);
+  const [hideExcludedBlocks, setHideExcludedBlocks] = useState(false);
+
+  // Popovers & Modals
+  const [bookMenuOpen, setBookMenuOpen] = useState(false);
+  const [quickInitOpen, setQuickInitOpen] = useState(false);
+  const [quickInitInitialIds, setQuickInitInitialIds] = useState<string[] | undefined>(undefined);
+  const [exportModalOpen, setExportModalOpen] = useState(false);
+
+  // Feedback
   const [dragging, setDragging] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [error, setError] = useState("");
+  const [statusBanner, setStatusBanner] = useState<{ message: string; actionLabel?: string; onAction?: () => void } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const previewScrollRef = useRef<HTMLDivElement | null>(null);
 
-  const stats = useMemo(() => countWorkspaceStats(workspace), [workspace]);
-  const hasWorkspaceContent = stats.conversations > 0 || stats.totalItems > 0;
-
-  const editingItem = useMemo(
-    () => findWorkspaceItem(workspace, editingItemId),
-    [workspace, editingItemId]
+  const sourcesList = useMemo(
+    () => Object.values(sourcesMap).sort((a, b) => b.importedAt.localeCompare(a.importedAt)),
+    [sourcesMap]
   );
 
-  // Load saved projects from IndexedDB on initial mount
+  const allAssets = useMemo(() => collectAssetsForSources(sourcesMap), [sourcesMap]);
+  const assetUrlMap = useMemo(() => buildAssetUrlMap(allAssets), [allAssets]);
+  const stats = useMemo(() => countTextbookStats(book), [book]);
+
+  const activePair = useMemo(() => findLessonInBook(book, activeLessonId), [book, activeLessonId]);
+  const activeEditingBlock = useMemo(() => {
+    if (!editingBlockRef) return undefined;
+    const found = findLessonInBook(book, editingBlockRef.lessonId);
+    const blk = found?.lesson.blocks.find((b) => b.id === editingBlockRef.blockId);
+    return blk ? { lessonId: editingBlockRef.lessonId, block: blk } : undefined;
+  }, [book, editingBlockRef]);
+
+  const flashBanner = useCallback((message: string, actionLabel?: string, onAction?: () => void) => {
+    setStatusBanner({ message, actionLabel, onAction });
+  }, []);
+
+  // Load persisted Global Sources + Books from IndexedDB
   useEffect(() => {
-    let active = true;
+    let alive = true;
     void (async () => {
       try {
-        const list = await listSavedWorkspaces();
-        if (!active) return;
-        setSavedProjects(list);
-        const lastId = getLastActiveWorkspaceId();
-        const targetId = (lastId && list.some((p) => p.id === lastId) ? lastId : list[0]?.id) || null;
-        if (targetId) {
-          const loaded = await loadWorkspaceFromDb(targetId);
-          if (active && loaded) {
-            setWorkspace(loaded);
-            if (loaded.exportSettings) setExportSettings(loaded.exportSettings);
-            setSaveState("saved");
-          }
+        const snap = await loadStudioSnapshot();
+        if (!alive) return;
+        const srcRecord = Object.fromEntries(snap.sources.map((s) => [s.id, s]));
+        setSourcesMap(srcRecord);
+        setBooks(snap.books);
+        const target = (snap.lastActiveBookId ? snap.books.find((b) => b.id === snap.lastActiveBookId) : undefined)
+          || snap.books[0];
+        if (target) {
+          setBook(target);
+          setActiveLessonId(firstLessonId(target));
+          setSaveState("saved");
         }
       } catch {
-        // IndexedDB may be disabled in restricted browsing contexts.
+        // IndexedDB may be disabled in restricted contexts.
       } finally {
-        if (active) setDbInitialized(true);
+        if (alive) setDbReady(true);
       }
     })();
-    return () => { active = false; };
+    return () => { alive = false; };
   }, []);
 
-  // Debounced auto-save to IndexedDB whenever workspace changes
+  // Keep activeLessonId valid whenever book changes
   useEffect(() => {
-    if (!dbInitialized) return;
-    if (!hasWorkspaceContent && !savedProjects.some((p) => p.id === workspace.id)) return;
+    if (activeLessonId && findLessonInBook(book, activeLessonId)) return;
+    setActiveLessonId(firstLessonId(book));
+  }, [book, activeLessonId]);
+
+  // Debounced auto-save current book to IndexedDB
+  useEffect(() => {
+    if (!dbReady) return;
+    const existsInDb = books.some((b) => b.id === book.id);
+    if (book.chapters.length === 0 && !existsInDb) return;
     setSaveState("saving");
     const timer = setTimeout(() => {
-      const toSave: WorkspaceDocument = {
-        ...workspace,
-        exportSettings
-      };
-      void saveWorkspaceToDb(toSave)
+      void saveBookToDb(book)
         .then(() => {
-          setLastActiveWorkspaceId(toSave.id);
-          return listSavedWorkspaces();
-        })
-        .then((list) => {
-          setSavedProjects(list);
+          setLastActiveBookId(book.id);
+          setBooks((prev) => {
+            const others = prev.filter((b) => b.id !== book.id);
+            return [book, ...others].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+          });
           setSaveState("saved");
         })
-        .catch(() => {
-          setSaveState("idle");
-        });
-    }, 350);
+        .catch(() => setSaveState("idle"));
+    }, 300);
     return () => clearTimeout(timer);
-  }, [workspace, exportSettings, dbInitialized, hasWorkspaceContent]);
+  }, [book, dbReady]);
 
-  const workspaceAssetUrlMap = useMemo(
-    () => buildAssetUrlMapFromAssets(workspace.assets),
-    [workspace.assets]
-  );
-
-  const previewDocument = useMemo(() => {
-    if (!hasWorkspaceContent) return null;
-    const materialized = materializeWorkspaceDocument(workspace, { applyExclusions: false });
-    return hydrateDocumentWithAssetUrls(materialized, workspaceAssetUrlMap);
-  }, [workspace, hasWorkspaceContent, workspaceAssetUrlMap]);
-
-  const workspaceExclusions = useMemo(() => getWorkspaceExclusions(workspace), [workspace]);
-  const totalExcludedCount = useMemo(
-    () => countExcludedSegments(workspaceExclusions),
-    [workspaceExclusions]
-  );
-
-  useEffect(() => {
-    if (standaloneMdxMode) return;
-    if (!hasWorkspaceContent) {
-      setSource(sampleMdx);
-      setInteractiveMap({});
-      setAssetUrlMap({});
-      return;
-    }
-    try {
-      const built = buildMdxPreviewFromWorkspace(workspace);
-      setSource(built.mdx);
-      setInteractiveMap(built.interactiveMap);
-      setAssetUrlMap(built.assetUrlMap);
-    } catch {
-      // Keep previous MDX preview if synthesis fails.
-    }
-  }, [workspace, hasWorkspaceContent, standaloneMdxMode]);
-
-  useEffect(() => {
-    if (viewMode !== "split" && viewMode !== "source") return;
-    void compileMdx(source).then((component) => {
-      setMdxComponent(() => component);
-      setError("");
-    }).catch((reason: unknown) => {
-      setMdxComponent(null);
-      setError(reason instanceof Error ? reason.message : "MDX 编译失败");
-    });
-  }, [source, viewMode]);
-
-  const lineCount = useMemo(() => source.split("\n").length, [source]);
-  const MdxComponent = mdxComponent;
-
-  const flashStatus = useCallback((msg: string) => {
-    setStatusMessage(msg);
-    setTimeout(() => {
-      setStatusMessage((cur) => (cur === msg ? "" : cur));
-    }, 3500);
-  }, []);
-
-  const handleFiles = useCallback(async (fileList: FileList | File[], mode: "merge" | "replace" = "merge") => {
+  // Universal file drop / import (Pure sources -> Global Source Library ONLY; Textbook pack -> Sources + Open Book)
+  const handleFiles = useCallback(async (fileList: FileList | File[]) => {
     const files = Array.from(fileList);
     if (!files.length) return;
     setError("");
 
     try {
-      let nextWorkspace = mode === "replace" ? createEmptyWorkspace("未命名教程工程") : workspace;
-      let loadedAnyWorkspace = false;
-      let loadedCount = 0;
+      let nextSourcesMap = { ...sourcesMap };
+      const addedSources: SourceConversation[] = [];
+      let importedBook: TextbookDocument | null = null;
 
       for (const file of files) {
-        const loaded = await loadPreviewFile(file);
-        if (loaded.workspace) {
-          nextWorkspace = mergeWorkspaceDocuments(nextWorkspace, loaded.workspace);
-          loadedAnyWorkspace = true;
-          loadedCount += 1;
-        } else if (loaded.mdx) {
-          setStandaloneMdxMode(true);
-          setSource(loaded.mdx);
-          setInteractiveMap(loaded.interactiveMap || {});
-          setAssetUrlMap(loaded.assetUrlMap || {});
-          setViewMode("split");
-          flashStatus(`已加载 MDX 文件：${file.name}`);
-          return;
+        const result = await importStudioFile(file);
+        for (const src of result.sources) {
+          const merged = mergeSourceIntoRecord(nextSourcesMap, src);
+          nextSourcesMap = merged.sources;
+          const resolved = nextSourcesMap[merged.resolvedId];
+          if (resolved) addedSources.push(resolved);
+        }
+        if (result.kind === "textbook") {
+          importedBook = result.book;
         }
       }
 
-      if (loadedAnyWorkspace) {
-        setStandaloneMdxMode(false);
-        setWorkspace(nextWorkspace);
-        if (nextWorkspace.exportSettings) {
-          setExportSettings(nextWorkspace.exportSettings);
-        }
-        setViewMode("studio");
-        const nextStats = countWorkspaceStats(nextWorkspace);
-        flashStatus(
-          mode === "replace"
-            ? `已打开工程：${nextStats.conversations} 个会话 · ${nextStats.includedItems} 条消息`
-            : `已合并 ${loadedCount} 个文件：当前共 ${nextStats.conversations} 个会话 · ${nextStats.includedItems} 条消息`
+      if (addedSources.length > 0) {
+        setSourcesMap(nextSourcesMap);
+        await saveSourcesToDb(addedSources).catch(() => undefined);
+      }
+
+      if (importedBook) {
+        setBook(importedBook);
+        setActiveLessonId(firstLessonId(importedBook));
+        setLastActiveBookId(importedBook.id);
+        await saveBookToDb(importedBook).catch(() => undefined);
+        setBooks((prev) => [importedBook!, ...prev.filter((b) => b.id !== importedBook!.id)]);
+        flashBanner(`已导入教材工程《${importedBook.title}》（同时同步 ${addedSources.length} 个会话至素材库）`);
+      } else if (addedSources.length > 0) {
+        const addedIds = addedSources.map((s) => s.id);
+        setRightDrawerOpen(true);
+        setRightDrawerTab("sources");
+        flashBanner(
+          `已将 ${addedSources.length} 个会话存入全局素材库（未修改当前教材目录）`,
+          "⚡ 立即转为章节",
+          () => {
+            setQuickInitInitialIds(addedIds);
+            setQuickInitOpen(true);
+            setStatusBanner(null);
+          }
         );
       }
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "文件加载失败，请确认文件为导出的 .zip / .json / .mdx");
+      setError(reason instanceof Error ? reason.message : "导入失败，请确认文件为导出的 .zip 或 .json");
     }
-  }, [workspace, flashStatus]);
+  }, [sourcesMap, flashBanner]);
 
-  const handleSelectProject = useCallback(async (id: string) => {
-    const loaded = await loadWorkspaceFromDb(id);
-    if (!loaded) return;
-    setStandaloneMdxMode(false);
-    setWorkspace(loaded);
-    setSelectedItemId(null);
-    setEditingItemId(null);
-    setLastActiveWorkspaceId(loaded.id);
-    if (loaded.exportSettings) setExportSettings(loaded.exportSettings);
-    flashStatus(`已切换工程：${loaded.title}`);
-  }, [flashStatus]);
-
-  const handleCreateProject = useCallback(() => {
-    const fresh = createEmptyWorkspace("未命名教程工程");
-    setStandaloneMdxMode(false);
-    setWorkspace(fresh);
-    setSelectedItemId(null);
-    setEditingItemId(null);
+  const handleCreateNewBook = () => {
+    const fresh = createEmptyTextbook(`新教材 ${books.length + 1}`);
+    setBook(fresh);
+    setActiveLessonId(null);
+    setEditingBlockRef(null);
     setSaveState("idle");
-    setLastActiveWorkspaceId(null);
-    flashStatus("已新建空白工程，可拖入多个会话源包开始整理");
-  }, [flashStatus]);
+    setBookMenuOpen(false);
+    setRightDrawerOpen(true);
+    setRightDrawerTab("sources");
+    flashBanner("已创建空白教材，可手动新建章节或从右侧素材库快速生成");
+  };
 
-  const handleDeleteProject = useCallback(async (id: string) => {
-    await deleteWorkspaceFromDb(id);
-    const list = await listSavedWorkspaces();
-    setSavedProjects(list);
-    if (list.length > 0) {
-      const next = await loadWorkspaceFromDb(list[0]!.id);
-      if (next) {
-        setWorkspace(next);
-        setLastActiveWorkspaceId(next.id);
-        setSelectedItemId(null);
-        setEditingItemId(null);
-        flashStatus("已删除工程并切换到最近工程");
-        return;
+  const handleSelectBook = (target: TextbookDocument) => {
+    setBook(target);
+    setActiveLessonId(firstLessonId(target));
+    setEditingBlockRef(null);
+    setLastActiveBookId(target.id);
+    setBookMenuOpen(false);
+  };
+
+  const handleDeleteBook = async (id: string) => {
+    await deleteBookFromDb(id).catch(() => undefined);
+    const remaining = books.filter((b) => b.id !== id);
+    setBooks(remaining);
+    if (book.id === id) {
+      if (remaining.length > 0) {
+        handleSelectBook(remaining[0]!);
+      } else {
+        const fresh = createEmptyTextbook("未命名教材");
+        setBook(fresh);
+        setActiveLessonId(null);
+        setEditingBlockRef(null);
+        setLastActiveBookId(null);
       }
     }
-    handleCreateProject();
-  }, [handleCreateProject, flashStatus]);
+    setBookMenuOpen(false);
+  };
 
-  const scrollToItem = useCallback((itemId: string) => {
-    setSelectedItemId(itemId);
-    setViewMode("studio");
-    setTimeout(() => {
-      const container = previewScrollRef.current;
-      if (!container) return;
-      const escaped = typeof CSS !== "undefined" && typeof CSS.escape === "function"
-        ? CSS.escape(itemId)
-        : itemId.replace(/["\\]/g, "\\$&");
-      const target = container.querySelector(`[data-message-id="${escaped}"]`);
-      if (target && "scrollIntoView" in target) {
-        target.scrollIntoView({ behavior: "smooth", block: "start" });
-      }
-    }, 30);
-  }, []);
-
-  const onToggleSegment = useCallback((itemId: string, segmentIndex: number) => {
-    setWorkspace((prev) => updateWorkspaceItem(prev, itemId, (item) => {
-      if (item.kind !== "message") return item;
-      const current = item.excludedSegments || [];
-      const next = current.includes(segmentIndex)
-        ? current.filter((idx) => idx !== segmentIndex)
-        : [...current, segmentIndex].sort((a, b) => a - b);
-      return { ...item, excludedSegments: next.length ? next : undefined };
-    }));
-  }, []);
-
-  const onResetMessageExclusions = useCallback((itemId: string) => {
-    setWorkspace((prev) => updateWorkspaceItem(prev, itemId, (item) =>
-      item.kind === "message" ? { ...item, excludedSegments: undefined } : item
-    ));
-  }, []);
-
-  const onResetAllExclusions = useCallback(() => {
-    setWorkspace((prev) => ({
-      ...prev,
-      updatedAt: new Date().toISOString(),
-      chapters: prev.chapters.map((ch) => ({
-        ...ch,
-        items: ch.items.map((item) =>
-          item.kind === "message" ? { ...item, excludedSegments: undefined } : item
-        )
-      }))
-    }));
-  }, []);
-
-  const handleSaveItemTitle = useCallback((itemId: string, title: string | undefined) => {
-    setWorkspace((prev) => updateWorkspaceItem(prev, itemId, (item) =>
-      item.kind === "message"
-        ? { ...item, customTitle: title }
-        : { ...item, title }
-    ));
-    flashStatus("已保存标题更改");
-  }, [flashStatus]);
-
-  const handleSaveCustomMarkdown = useCallback((itemId: string, title: string | undefined, markdown: string) => {
-    setWorkspace((prev) => updateWorkspaceItem(prev, itemId, (item) =>
-      item.kind === "custom-markdown"
-        ? { ...item, title, markdown }
-        : item
-    ));
-    flashStatus("已保存笔记内容");
-  }, [flashStatus]);
-
-  const handleSaveEditedBlocks = useCallback((itemId: string, blocks: Block[] | undefined) => {
-    setWorkspace((prev) => updateWorkspaceItem(prev, itemId, (item) =>
-      item.kind === "message"
-        ? { ...item, editedBlocks: blocks }
-        : item
-    ));
-    flashStatus(blocks ? "已保存正文更改" : "已恢复为原始消息内容");
-  }, [flashStatus]);
-
-  const handleAddCustomNote = useCallback((chapterId: string) => {
-    setWorkspace((prev) => {
-      const { workspace: next, item } = addCustomNoteToChapter(
-        prev,
-        chapterId,
-        "章节导读",
-        "## 章节导读\n\n在此补充本节背景说明或过渡内容。"
-      );
-      setSelectedItemId(item.id);
-      setEditingItemId(item.id);
-      setViewMode("studio");
-      return next;
+  const handleQuickInitConfirm = (
+    selectedSources: SourceConversation[],
+    options: { strategy: LessonInitStrategy; useSelectedOnly: boolean }
+  ) => {
+    const res = appendChaptersToTextbook(book, selectedSources, {
+      strategy: options.strategy,
+      sortOrder: "selection",
+      useSelectedOnly: options.useSelectedOnly
     });
-  }, []);
+    const nextBook = book.chapters.length === 0 && book.title === "未命名教材" && selectedSources.length === 1
+      ? { ...res.book, title: selectedSources[0]!.document.title || res.book.title }
+      : res.book;
+    setBook(nextBook);
+    const firstNewLesson = res.addedChapters[0]?.lessons[0]?.id;
+    if (firstNewLesson) {
+      setActiveLessonId(firstNewLesson);
+      setCanvasMode("lesson");
+    }
+    setQuickInitOpen(false);
+    setQuickInitInitialIds(undefined);
+    flashBanner(`已生成 ${res.addedChapters.length} 章 · ${res.addedChapters.reduce((n, c) => n + c.lessons.length, 0)} 讲`);
+  };
 
-  const removeConversationSource = useCallback((conversationId: string) => {
-    setWorkspace((prev) => {
-      const { [conversationId]: _removed, ...restConvs } = prev.conversations;
-      const chapters = prev.chapters
-        .map((ch) => ({
-          ...ch,
-          items: ch.items.filter((item) => item.kind !== "message" || item.conversationId !== conversationId)
-        }))
-        .filter((ch) => ch.items.length > 0);
-      return {
-        ...prev,
-        updatedAt: new Date().toISOString(),
-        conversations: restConvs,
-        chapters
-      };
+  const handleDeleteSource = async (sourceId: string) => {
+    await deleteSourceFromDb(sourceId).catch(() => undefined);
+    setSourcesMap((prev) => {
+      const { [sourceId]: _removed, ...rest } = prev;
+      return rest;
     });
-    setEditingItemId(null);
-  }, []);
+  };
 
-  const handleExport = () => {
-    if (!hasWorkspaceContent) return;
+  const handleAddFirstChapter = () => {
+    const chRes = addChapterToBook(book, "第 1 章");
+    const lesRes = addLessonToChapter(chRes.book, chRes.chapter.id, "第 01 讲");
+    setBook(lesRes.book);
+    setActiveLessonId(lesRes.lesson.id);
+    setCanvasMode("lesson");
+  };
+
+  const handleExport = (format: ExportFormat, settings: ExportSettings) => {
     setError("");
     try {
-      const output = generateStudioExport(workspace, exportFormat, exportSettings);
+      const nextBook = { ...book, exportSettings: settings };
+      setBook(nextBook);
+      const output = exportTextbook(nextBook, sourcesMap, format, settings);
       triggerStudioDownload(output);
-      flashStatus(`已导出：${output.filename}`);
+      flashBanner(`导出成功：${output.filename}`);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "导出失败");
     }
   };
 
-  const copySource = async () => {
+  const handleExportSourcesPack = () => {
+    if (!sourcesList.length) return;
     try {
-      await navigator.clipboard.writeText(source);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
-    } catch {
-      // Clipboard API may be unavailable in insecure contexts.
+      const output = exportSourcesPack(sourcesList, "ChatGPT-素材库备份");
+      triggerStudioDownload(output);
+      flashBanner(`已导出素材库备份：${output.filename}`);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "备份导出失败");
     }
   };
 
   return (
-    <AssetUrlContext.Provider value={assetUrlMap}>
-      <InteractiveDilContext.Provider value={interactiveMap}>
-        <style>{`${KATEX_INLINE_CSS}\n${DIL_RUNTIME_CSS}\n${EXPORT_PAGE_CSS}`}</style>
-        <div
-          className="relative flex h-screen w-full flex-col overflow-hidden bg-background text-foreground"
-          onDragOver={(event) => {
-            event.preventDefault();
-            if (!dragging) setDragging(true);
-          }}
-          onDragLeave={(event) => {
-            if (event.currentTarget === event.target) setDragging(false);
-          }}
-          onDrop={(event) => {
-            event.preventDefault();
-            setDragging(false);
-            if (event.dataTransfer.files?.length) {
-              void handleFiles(event.dataTransfer.files, "merge");
-            }
-          }}
-        >
-          {/* Fixed compact top bar */}
-          <header className="flex min-h-13 w-full shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/70 px-4 py-2">
-            <div className="flex min-w-0 flex-1 items-center gap-2">
+    <>
+      <style>{`${KATEX_INLINE_CSS}\n${DIL_RUNTIME_CSS}\n${EXPORT_PAGE_CSS}`}</style>
+      <div
+        className="relative flex h-screen w-full flex-col overflow-hidden bg-background text-foreground"
+        onDragOver={(e) => {
+          e.preventDefault();
+          if (!dragging) setDragging(true);
+        }}
+        onDragLeave={(e) => {
+          if (e.currentTarget === e.target) setDragging(false);
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDragging(false);
+          if (e.dataTransfer.files?.length) void handleFiles(e.dataTransfer.files);
+        }}
+      >
+        {/* Minimalist 48px Top Header */}
+        <header className="relative z-20 flex h-12 w-full shrink-0 items-center justify-between gap-3 border-b border-border bg-card px-3.5">
+          {/* Left: Sidebar toggle + Book library menu + Inline title */}
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 w-7 px-0"
+              onClick={() => setSidebarOpen((v) => !v)}
+              title={sidebarOpen ? "收起目录" : "展开目录"}
+            >
+              ☰
+            </Button>
+
+            <div className="relative">
               <Button
-                variant="ghost"
+                variant="secondary"
                 size="sm"
-                className="h-7 px-2 text-xs"
-                onClick={() => setSidebarOpen((open) => !open)}
-                title={sidebarOpen ? "收起大纲侧边栏" : "展开大纲侧边栏"}
+                onClick={() => setBookMenuOpen((v) => !v)}
+                className="gap-1"
               >
-                {sidebarOpen ? "◧" : "◨"}
+                <span>教材库</span>
+                <span className="text-[10px] text-muted-foreground">▾</span>
               </Button>
-              <Input
-                value={workspace.title}
-                onChange={(event) => setWorkspace((prev) => ({
-                  ...prev,
-                  title: event.target.value,
-                  updatedAt: new Date().toISOString()
-                }))}
-                aria-label="工程标题"
-                className="max-w-xs border-transparent bg-transparent px-1.5 text-sm font-semibold hover:border-border focus:border-input focus:bg-background"
-              />
-              {hasWorkspaceContent && (
-                <div className="hidden shrink-0 items-center gap-1.5 xl:flex">
-                  <Badge>{stats.conversations} 会话</Badge>
-                  <Badge>{stats.chapters} 章节</Badge>
-                  <Badge>{stats.includedItems} 条</Badge>
-                </div>
-              )}
-            </div>
-
-            {/* View mode segmented switcher */}
-            <nav className="flex shrink-0 items-center gap-0.5 rounded-full border border-border bg-background/80 p-0.5" aria-label="视图模式">
-              {([
-                ["studio", "编排与预览"],
-                ["split", "MDX 分栏"],
-                ["source", "MDX 源码"]
-              ] as const).map(([mode, label]) => (
-                <button
-                  key={mode}
-                  type="button"
-                  onClick={() => setViewMode(mode)}
-                  className={`cursor-pointer rounded-full px-3 py-1 text-xs font-medium transition-colors ${
-                    viewMode === mode
-                      ? "bg-secondary text-foreground shadow-sm"
-                      : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </nav>
-
-            {/* Import & Export actions */}
-            <div className="flex shrink-0 items-center gap-1.5">
-              <FileInput
-                ref={fileInputRef}
-                aria-label="导入或追加文件"
-                multiple
-                accept=".json,.mdx,.zip,application/json,application/zip,text/mdx"
-                onChange={(event) => {
-                  if (event.target.files?.length) void handleFiles(event.target.files, "merge");
-                  event.target.value = "";
-                }}
-              />
-              <Button variant="outline" onClick={() => fileInputRef.current?.click()}>
-                {hasWorkspaceContent ? "+ 追加合并" : "导入文件"}
-              </Button>
-              {hasWorkspaceContent && (
+              {bookMenuOpen && (
                 <>
-                  <Select
-                    aria-label="导出格式"
-                    value={exportFormat}
-                    onChange={(event) => setExportFormat(event.target.value as ExportFormat)}
-                  >
-                    <option value="source-package">原始数据包 (-source.zip)</option>
-                    <option value="html-package">HTML 资源包</option>
-                    <option value="mdx-package">MDX 资源包</option>
-                    <option value="markdown-package">Markdown 资源包</option>
-                    <option value="markdown">Markdown</option>
-                  </Select>
-                  {exportFormat !== "source-package" && (
-                    <Button
-                      variant={settingsOpen || exportSettings.splitMode === "per-message" ? "secondary" : "outline"}
-                      onClick={() => setSettingsOpen((open) => !open)}
-                      title="配置单文件/分文件与章节索引选项"
-                    >
-                      {exportSettings.splitMode === "per-message" ? "分文件" : "设置"}
-                    </Button>
-                  )}
-                  <Button variant="default" onClick={handleExport}>
-                    导出
-                  </Button>
-                </>
-              )}
-              {(viewMode === "split" || viewMode === "source") && (
-                <Button variant="ghost" className="hidden lg:inline-flex" onClick={copySource}>
-                  {copied ? "已复制" : "复制 MDX"}
-                </Button>
-              )}
-            </div>
-          </header>
-
-          {/* Collapsible Export Settings Bar */}
-          {settingsOpen && hasWorkspaceContent && exportFormat !== "source-package" && (
-            <div className="flex shrink-0 flex-wrap items-center justify-end gap-4 border-b border-border bg-card px-4 py-2 text-xs">
-              <label className="flex items-center gap-1.5">
-                <span className="text-muted-foreground">组织方式</span>
-                <Select
-                  className="h-7 rounded-lg px-2 text-xs"
-                  value={exportSettings.splitMode}
-                  onChange={(e) => setExportSettings((prev) => ({
-                    ...prev,
-                    splitMode: e.target.value as ExportSettings["splitMode"]
-                  }))}
-                >
-                  <option value="single">合并单文件</option>
-                  <option value="per-message">每条独立文件（按章节分组目录）</option>
-                </Select>
-              </label>
-              {exportSettings.splitMode === "per-message" && (
-                <>
-                  <label className="flex items-center gap-1.5">
-                    <span className="text-muted-foreground">命名</span>
-                    <Select
-                      className="h-7 rounded-lg px-2 text-xs"
-                      value={exportSettings.perMessageNaming}
-                      onChange={(e) => setExportSettings((prev) => ({
-                        ...prev,
-                        perMessageNaming: e.target.value as PerMessageNaming
-                      }))}
-                    >
-                      <option value="index-title">序号 + 标题</option>
-                      <option value="index-role">序号 + 角色</option>
-                      <option value="title-only">仅标题</option>
-                    </Select>
-                  </label>
-                  <label className="flex cursor-pointer items-center gap-1.5">
-                    <input
-                      type="checkbox"
-                      checked={exportSettings.includeIndex}
-                      onChange={(e) => setExportSettings((prev) => ({ ...prev, includeIndex: e.target.checked }))}
-                      className="accent-primary"
-                    />
-                    <span>生成目录索引页</span>
-                  </label>
-                </>
-              )}
-              <Button variant="ghost" size="sm" onClick={() => setSettingsOpen(false)}>完成</Button>
-            </div>
-          )}
-
-          {/* Status & Error Banners */}
-          {(statusMessage || error) && (
-            <div className={`shrink-0 border-b px-4 py-1.5 text-xs ${
-              error
-                ? "border-destructive/30 bg-destructive/10 text-destructive"
-                : "border-border bg-secondary/50 text-foreground"
-            }`} role={error ? "alert" : "status"}>
-              {error || statusMessage}
-            </div>
-          )}
-
-          {/* Main body: Left Outline Sidebar + Right Workspace */}
-          <main className="flex min-h-0 flex-1 overflow-hidden">
-            {sidebarOpen && (
-              <OutlineSidebar
-                workspace={workspace}
-                savedProjects={savedProjects}
-                saveState={saveState}
-                selectedItemId={selectedItemId}
-                onSelectProject={(id) => { void handleSelectProject(id); }}
-                onCreateProject={handleCreateProject}
-                onDeleteProject={(id) => { void handleDeleteProject(id); }}
-                onSelectItem={scrollToItem}
-                onEditItem={(itemId) => {
-                  setSelectedItemId(itemId);
-                  setEditingItemId((cur) => (cur === itemId ? null : itemId));
-                  setViewMode("studio");
-                }}
-                onToggleItem={(itemId) => setWorkspace((prev) => toggleItemIncludedInWorkspace(prev, itemId))}
-                onRemoveItem={(itemId) => {
-                  setWorkspace((prev) => removeItemFromWorkspace(prev, itemId));
-                  if (editingItemId === itemId) setEditingItemId(null);
-                  if (selectedItemId === itemId) setSelectedItemId(null);
-                }}
-                onMoveItem={(itemId, targetChapterId, targetIndex) =>
-                  setWorkspace((prev) => moveItemInWorkspace(prev, itemId, targetChapterId, targetIndex))
-                }
-                onAddChapter={(title) => setWorkspace((prev) => addChapterToWorkspace(prev, title).workspace)}
-                onRenameChapter={(chapterId, title) => setWorkspace((prev) => renameChapterInWorkspace(prev, chapterId, title))}
-                onDeleteChapter={(chapterId) => setWorkspace((prev) => deleteChapterFromWorkspace(prev, chapterId, { preserveItems: true }))}
-                onReorderChapter={(from, to) => setWorkspace((prev) => reorderChaptersInWorkspace(prev, from, to))}
-                onAddCustomNote={handleAddCustomNote}
-                onAddMessageFromSource={(convId, msgId, chapterId) => {
-                  setWorkspace((prev) => {
-                    const { workspace: next, itemId } = addMessageFromSourceToChapter(prev, convId, msgId, chapterId);
-                    if (itemId) setSelectedItemId(itemId);
-                    return next;
-                  });
-                  flashStatus("已从会话池添加到大纲");
-                }}
-                onRemoveConversationSource={removeConversationSource}
-                onTriggerImport={() => fileInputRef.current?.click()}
-              />
-            )}
-
-            {/* Studio Preview & Inline Editor View */}
-            {viewMode === "studio" && (
-              <section aria-label="编排与高保真预览" className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
-                {/* Preview utility bar */}
-                {hasWorkspaceContent && (
-                  <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-card/50 px-4 py-1.5 text-xs">
-                    <div className="flex items-center gap-2 text-muted-foreground">
-                      <span>可视化预览 · 悬停内容块可点击剔除</span>
-                      {totalExcludedCount > 0 && (
-                        <span className="rounded-full bg-destructive/10 px-2 py-0.5 text-[10.5px] font-medium text-destructive">
-                          已排除 {totalExcludedCount} 块
-                        </span>
-                      )}
+                  <div className="fixed inset-0 z-30" onClick={() => setBookMenuOpen(false)} />
+                  <div className="absolute left-0 top-9 z-40 w-72 overflow-hidden rounded-2xl border border-border bg-card p-2 shadow-xl">
+                    <div className="flex items-center justify-between px-2 py-1.5">
+                      <span className="text-[11px] font-semibold text-muted-foreground">本地教材 ({books.length})</span>
+                      <Button size="sm" variant="default" className="h-6 px-2.5 text-[11px]" onClick={handleCreateNewBook}>
+                        + 新建空白教材
+                      </Button>
                     </div>
-                    <div className="flex items-center gap-1.5">
-                      {(totalExcludedCount > 0 || exportSettings.hideExcludedBlocks) && (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="h-6 px-2.5 text-[11px]"
-                          onClick={() => setExportSettings((prev) => ({
-                            ...prev,
-                            hideExcludedBlocks: !prev.hideExcludedBlocks
-                          }))}
-                        >
-                          {exportSettings.hideExcludedBlocks ? "显示已排除" : "隐藏已排除"}
-                        </Button>
-                      )}
-                      {totalExcludedCount > 0 && (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-6 px-2.5 text-[11px]"
-                          onClick={onResetAllExclusions}
-                        >
-                          恢复全部裁剪
-                        </Button>
+                    <div className="mt-1 max-h-60 space-y-0.5 overflow-y-auto">
+                      {books.length === 0 ? (
+                        <div className="px-2 py-4 text-center text-[11px] text-muted-foreground">暂无已保存教材</div>
+                      ) : (
+                        books.map((b) => {
+                          const st = countTextbookStats(b);
+                          const current = b.id === book.id;
+                          return (
+                            <div
+                              key={b.id}
+                              onClick={() => handleSelectBook(b)}
+                              className={`group flex cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-xs ${
+                                current ? "bg-secondary font-medium text-foreground" : "hover:bg-secondary/60"
+                              }`}
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="truncate">{b.title}</div>
+                                <div className="text-[10px] text-muted-foreground">{st.chapters} 章 · {st.lessons} 讲</div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void handleDeleteBook(b.id);
+                                }}
+                                className="cursor-pointer rounded px-1.5 py-0.5 text-[10.5px] text-muted-foreground opacity-0 hover:bg-destructive/10 hover:text-destructive group-hover:opacity-100"
+                              >
+                                删
+                              </button>
+                            </div>
+                          );
+                        })
                       )}
                     </div>
                   </div>
-                )}
+                </>
+              )}
+            </div>
 
-                {/* Collapsible Item Inline Editor */}
-                {editingItem && (
-                  <ItemEditorPanel
-                    workspace={workspace}
-                    item={editingItem}
-                    onSaveTitle={handleSaveItemTitle}
-                    onSaveCustomMarkdown={handleSaveCustomMarkdown}
-                    onSaveEditedBlocks={handleSaveEditedBlocks}
-                    onResetExclusions={onResetMessageExclusions}
-                    onSwitchToMdx={() => setViewMode("split")}
-                    onClose={() => setEditingItemId(null)}
-                  />
-                )}
+            <Input
+              value={book.title}
+              onChange={(e) => setBook((prev) => ({ ...prev, title: e.target.value, updatedAt: new Date().toISOString() }))}
+              aria-label="教材名称"
+              className="h-7 max-w-xs border-transparent bg-transparent px-1.5 text-sm font-semibold hover:border-border focus:border-input focus:bg-background"
+            />
 
-                {/* Main preview scroll pane */}
-                <div ref={previewScrollRef} className="min-h-0 flex-1 overflow-y-auto">
-                  {previewDocument && previewDocument.messages.length > 0 ? (
-                    <ConversationPreview
-                      doc={previewDocument}
-                      trimConfig={{
-                        enabled: true,
-                        hideExcluded: exportSettings.hideExcludedBlocks,
-                        exclusions: workspaceExclusions,
-                        onToggleSegment,
-                        onResetMessage: onResetMessageExclusions
-                      }}
-                    />
-                  ) : (
-                    <div className="mx-auto flex max-w-xl flex-col items-center justify-center px-6 py-24 text-center">
-                      <p className="text-base font-semibold text-foreground">欢迎使用 ChatGPT Export Studio</p>
-                      <p className="mt-2 text-xs leading-6 text-muted-foreground">
-                        在浏览器插件中选择「原始数据包（Studio 编辑）」导出 `*-source.zip`，将多个会话的源包拖入此处即可按章节编排、拖拽排序、裁剪冗余段落、插入导语笔记，并一键导出离线 HTML / VS Code MDX / Obsidian Markdown。
-                      </p>
-                      <div className="mt-5 flex items-center gap-2">
-                        <Button onClick={() => fileInputRef.current?.click()}>
-                          导入 / 追加会话包
-                        </Button>
-                        <Button variant="outline" onClick={() => setViewMode("split")}>
-                          查看 MDX 分栏示例
-                        </Button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </section>
-            )}
+            <span className="hidden shrink-0 text-[11px] text-muted-foreground sm:inline">
+              {saveState === "saving" ? "保存中…" : saveState === "saved" ? "· 已自动保存" : ""}
+            </span>
+          </div>
 
-            {/* MDX Source editor pane */}
-            {(viewMode === "split" || viewMode === "source") && (
-              <section
-                aria-label="MDX 源码"
-                className={`flex min-h-0 flex-col bg-muted/40 ${
-                  viewMode === "split" ? "w-1/2 border-r border-border" : "w-full"
+          {/* Center: Focused Lesson vs Full Book Overview */}
+          <nav className="flex shrink-0 items-center gap-0.5 rounded-full border border-border bg-muted/70 p-0.5" aria-label="画布视图">
+            {([
+              ["lesson", "按讲编辑"],
+              ["book", "整本通览"]
+            ] as const).map(([mode, label]) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => setCanvasMode(mode)}
+                className={`cursor-pointer rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                  canvasMode === mode ? "bg-card text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
                 }`}
               >
-                <div className="flex shrink-0 items-center justify-between border-b border-border px-4 py-1.5 text-[11px] text-muted-foreground">
-                  <span>conversation.mdx</span>
-                  <span>{lineCount} 行 · {source.length.toLocaleString()} 字符</span>
-                </div>
-                <div className="min-h-0 flex-1 overflow-hidden">
-                  <Textarea
-                    value={source}
-                    onChange={(event) => {
-                      setStandaloneMdxMode(true);
-                      setSource(event.target.value);
-                    }}
-                    aria-label="MDX 源码"
-                    spellCheck={false}
-                  />
-                </div>
-              </section>
-            )}
+                {label}
+              </button>
+            ))}
+          </nav>
 
-            {/* Rendered MDX reading pane */}
-            {viewMode === "split" && (
-              <section aria-label="MDX 渲染预览" className="flex min-h-0 w-1/2 flex-col bg-background">
-                <div className="flex shrink-0 items-center justify-between border-b border-border px-4 py-1.5 text-[11px] text-muted-foreground">
-                  <span>MDX 实时渲染</span>
-                  {error ? <span className="text-destructive">编译出错</span> : <span>已同步</span>}
-                </div>
-                <div className="min-h-0 flex-1 overflow-y-auto">
-                  <div className="mx-auto w-full max-w-3xl px-5 py-6">
-                    {MdxComponent ? <div className="mdx-prose"><MdxComponent /></div> : (
-                      <p className="py-12 text-center text-sm text-muted-foreground">等待 MDX 编译…</p>
-                    )}
-                  </div>
-                </div>
-              </section>
-            )}
-          </main>
+          {/* Right: Import + Source Drawer Toggle + Export Modal */}
+          <div className="flex shrink-0 items-center gap-1.5">
+            <FileInput
+              ref={fileInputRef}
+              aria-label="导入会话源包或教材工程"
+              multiple
+              accept=".zip,.json,application/zip,application/json"
+              onChange={(e) => {
+                if (e.target.files?.length) void handleFiles(e.target.files);
+                e.target.value = "";
+              }}
+            />
+            <Button variant="outline" size="sm" onClick={() => fileInputRef.current?.click()}>
+              + 导入素材
+            </Button>
+            <Button
+              variant={rightDrawerOpen ? "secondary" : "outline"}
+              size="sm"
+              onClick={() => setRightDrawerOpen((v) => !v)}
+            >
+              素材库 ({sourcesList.length})
+            </Button>
+            <Button
+              variant="default"
+              size="sm"
+              disabled={stats.includedLessons === 0}
+              onClick={() => setExportModalOpen(true)}
+            >
+              导出 ▾
+            </Button>
+          </div>
+        </header>
 
-          {/* Full-screen drag & drop overlay */}
-          {dragging && (
-            <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-background/85 backdrop-blur-sm">
-              <div className="rounded-2xl border-2 border-dashed border-input bg-card px-10 py-8 text-center">
-                <p className="text-base font-semibold text-foreground">
-                  {hasWorkspaceContent ? "释放文件以追加合并到当前工程" : "释放文件以导入 ChatGPT Export Studio"}
-                </p>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  支持多选拖入 `*-source.zip`、`*-mdx.zip`、`*-html.zip`、`.json` 或 `.mdx`
-                </p>
-              </div>
+        {/* Lightweight toast/action banner */}
+        {(error || statusBanner) && (
+          <div
+            role={error ? "alert" : "status"}
+            className={`flex shrink-0 items-center justify-between gap-3 border-b px-4 py-1.5 text-xs ${
+              error
+                ? "border-destructive/30 bg-destructive/10 text-destructive"
+                : "border-border bg-secondary/60 text-foreground"
+            }`}
+          >
+            <span>{error || statusBanner?.message}</span>
+            <div className="flex items-center gap-2">
+              {!error && statusBanner?.actionLabel && statusBanner.onAction && (
+                <Button size="sm" variant="default" className="h-6 px-2.5 text-[11px]" onClick={statusBanner.onAction}>
+                  {statusBanner.actionLabel}
+                </Button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setError("");
+                  setStatusBanner(null);
+                }}
+                className="cursor-pointer rounded px-1.5 py-0.5 text-[11px] opacity-70 hover:opacity-100"
+              >
+                ✕
+              </button>
             </div>
+          </div>
+        )}
+
+        {/* Three-Pane Main Workspace */}
+        <main className="flex min-h-0 flex-1 overflow-hidden">
+          {sidebarOpen && (
+            <BookOutlineSidebar
+              book={book}
+              activeLessonId={activeLessonId}
+              sourceCount={sourcesList.length}
+              onSelectLesson={(lessonId) => {
+                setActiveLessonId(lessonId);
+                setCanvasMode("lesson");
+                setEditingBlockRef(null);
+              }}
+              onAddChapter={(title) => setBook((prev) => addChapterToBook(prev, title).book)}
+              onRenameChapter={(chId, title) => setBook((prev) => renameChapterInBook(prev, chId, title))}
+              onToggleChapterCollapsed={(chId) => setBook((prev) => toggleChapterCollapsedInBook(prev, chId))}
+              onReorderChapter={(from, to) => setBook((prev) => reorderChaptersInBook(prev, from, to))}
+              onDeleteChapter={(chId) => setBook((prev) => deleteChapterFromBook(prev, chId, { preserveLessons: true }))}
+              onAddLesson={(chId) => {
+                const res = addLessonToChapter(book, chId, `第 ${stats.lessons + 1} 讲`);
+                setBook(res.book);
+                setActiveLessonId(res.lesson.id);
+                setCanvasMode("lesson");
+              }}
+              onRenameLesson={(lesId, title) => setBook((prev) => renameLessonInBook(prev, lesId, title))}
+              onToggleLessonIncluded={(lesId) => setBook((prev) => toggleLessonIncludedInBook(prev, lesId))}
+              onDeleteLesson={(lesId) => setBook((prev) => deleteLessonFromBook(prev, lesId))}
+              onMoveLesson={(lesId, targetChId, idx) => setBook((prev) => moveLessonInBook(prev, lesId, targetChId, idx))}
+              onMergeLessonIntoPrev={(lesId) => {
+                const res = mergeLessonIntoPrevious(book, lesId);
+                setBook(res.book);
+                if (res.targetLessonId) setActiveLessonId(res.targetLessonId);
+                flashBanner("已将该讲内容块合并到上一讲");
+              }}
+              onOpenQuickInit={() => {
+                setQuickInitInitialIds(undefined);
+                setQuickInitOpen(true);
+              }}
+            />
           )}
-        </div>
-      </InteractiveDilContext.Provider>
-    </AssetUrlContext.Provider>
+
+          <LessonCanvas
+            mode={canvasMode}
+            book={book}
+            activeChapter={activePair?.chapter}
+            activeLesson={activePair?.lesson}
+            activeBlockId={editingBlockRef?.blockId || null}
+            sources={sourcesMap}
+            assetUrlMap={assetUrlMap}
+            hideExcludedBlocks={hideExcludedBlocks}
+            onToggleHideExcluded={() => setHideExcludedBlocks((v) => !v)}
+            onSelectLesson={(lessonId) => {
+              setActiveLessonId(lessonId);
+              setCanvasMode("lesson");
+            }}
+            onRenameLesson={(lesId, title) => setBook((prev) => renameLessonInBook(prev, lesId, title))}
+            onEditBlock={(lessonId, blockId) => {
+              setEditingBlockRef({ lessonId, blockId });
+              setRightDrawerOpen(true);
+              setRightDrawerTab("editor");
+            }}
+            onRemoveBlock={(lessonId, blockId) => {
+              setBook((prev) => removeBlockFromLesson(prev, lessonId, blockId));
+              if (editingBlockRef?.blockId === blockId) setEditingBlockRef(null);
+            }}
+            onReorderBlock={(lessonId, from, to) => setBook((prev) => reorderBlockInLesson(prev, lessonId, from, to))}
+            onToggleSegment={(lessonId, blockId, segIdx) =>
+              setBook((prev) => toggleBlockSegmentExclusionInBook(prev, lessonId, blockId, segIdx))
+            }
+            onResetBlockExclusions={(lessonId, blockId) =>
+              setBook((prev) => updateLessonBlockInBook(prev, lessonId, blockId, (blk) =>
+                blk.kind === "message-ref" ? { ...blk, excludedSegments: undefined } : blk
+              ))
+            }
+            onAddNoteToLesson={(lessonId) => {
+              const res = addMarkdownBlockToLesson(book, lessonId, "## 小节导语\n\n在此补充过渡说明或课后思考。", "导语");
+              setBook(res.book);
+              setEditingBlockRef({ lessonId, blockId: res.block.id });
+              setRightDrawerOpen(true);
+              setRightDrawerTab("editor");
+            }}
+            onOpenSourcesDrawer={() => {
+              setRightDrawerOpen(true);
+              setRightDrawerTab("sources");
+            }}
+            onAddFirstChapter={handleAddFirstChapter}
+            onOpenQuickInit={() => {
+              setQuickInitInitialIds(undefined);
+              setQuickInitOpen(true);
+            }}
+            onTriggerImport={() => fileInputRef.current?.click()}
+          />
+
+          {rightDrawerOpen && (
+            <RightDrawer
+              tab={rightDrawerTab}
+              onChangeTab={setRightDrawerTab}
+              onClose={() => setRightDrawerOpen(false)}
+              sources={sourcesList}
+              allBooks={books.some((b) => b.id === book.id) ? books : [book, ...books]}
+              currentBook={book}
+              activeLessonId={activeLessonId}
+              activeChapterId={activePair?.chapter.id || null}
+              editingBlock={activeEditingBlock}
+              onTriggerImport={() => fileInputRef.current?.click()}
+              onOpenQuickInit={() => {
+                setQuickInitInitialIds(undefined);
+                setQuickInitOpen(true);
+              }}
+              onExportSourcesPack={handleExportSourcesPack}
+              onQuickCreateChapterFromSource={(src) => {
+                setQuickInitInitialIds([src.id]);
+                setQuickInitOpen(true);
+              }}
+              onDeleteSource={(id) => { void handleDeleteSource(id); }}
+              onAddMessageToCurrentLesson={(src, msgId) => {
+                if (!activeLessonId) return;
+                const res = addMessageRefBlockToLesson(book, activeLessonId, src, msgId);
+                setBook(res.book);
+                flashBanner("已将消息引用追加到当前讲");
+              }}
+              onAddMessageAsNewLesson={(src, msgId) => {
+                const msg = src.document.messages.find((m) => m.id === msgId);
+                const title = msg ? extractMessageTitle(msg) : "新的一讲";
+                const created = addLessonToChapter(book, activePair?.chapter.id, title);
+                const withBlock = addMessageRefBlockToLesson(created.book, created.lesson.id, src, msgId);
+                setBook(withBlock.book);
+                setActiveLessonId(created.lesson.id);
+                setCanvasMode("lesson");
+                flashBanner(`已新建一讲《${title}》`);
+              }}
+              onUpdateMarkdownBlock={(lessonId, blockId, title, markdown) => {
+                setBook((prev) => updateLessonBlockInBook(prev, lessonId, blockId, (blk) =>
+                  blk.kind === "markdown" ? { ...blk, title, markdown } : blk
+                ));
+              }}
+              onUpdateMessageRefBlocks={(lessonId, blockId, editedBlocks: Block[] | undefined) => {
+                setBook((prev) => updateLessonBlockInBook(prev, lessonId, blockId, (blk) =>
+                  blk.kind === "message-ref" ? { ...blk, editedBlocks } : blk
+                ));
+              }}
+              onResetBlockExclusions={(lessonId, blockId) => {
+                setBook((prev) => updateLessonBlockInBook(prev, lessonId, blockId, (blk) =>
+                  blk.kind === "message-ref" ? { ...blk, excludedSegments: undefined } : blk
+                ));
+              }}
+            />
+          )}
+        </main>
+
+        {/* Modals */}
+        {quickInitOpen && sourcesList.length > 0 && (
+          <QuickInitModal
+            sources={sourcesList}
+            initialSelectedIds={quickInitInitialIds}
+            onConfirm={handleQuickInitConfirm}
+            onClose={() => {
+              setQuickInitOpen(false);
+              setQuickInitInitialIds(undefined);
+            }}
+          />
+        )}
+
+        {exportModalOpen && (
+          <ExportModal
+            bookTitle={book.title}
+            chapterCount={stats.chapters}
+            lessonCount={stats.includedLessons}
+            initialSettings={book.exportSettings || { ...DEFAULT_EXPORT_SETTINGS, splitMode: "per-lesson" }}
+            onExport={handleExport}
+            onClose={() => setExportModalOpen(false)}
+          />
+        )}
+
+        {/* Full-screen Drag & Drop overlay */}
+        {dragging && (
+          <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-background/85 backdrop-blur-sm">
+            <div className="rounded-2xl border-2 border-dashed border-input bg-card px-10 py-8 text-center shadow-lg">
+              <p className="text-base font-semibold text-foreground">释放文件以导入全局素材库</p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                支持 `*-source.zip`、历史 `*-mdx.zip` / `*-html.zip` 或 `.json`（纯会话包将自动入库而不覆盖当前教材）
+              </p>
+            </div>
+          </div>
+        )}
+      </div>
+    </>
   );
 }
