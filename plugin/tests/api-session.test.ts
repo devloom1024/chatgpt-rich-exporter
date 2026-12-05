@@ -212,4 +212,41 @@ describe("ChatGPT 后端 JSON 解析与异步会话读取", () => {
     expect(parsed.source).toBe("dom");
     expect(parsed.messages.map(({ id }) => id)).toEqual(["new1"]);
   });
+
+  it("支持通过 FETCH_CONVERSATION_BY_URL 批量按链接抓取其他会话与 EXPORT_PREVIEW full-document 无损读取", async () => {
+    const fetchImpl: FetchLike = async (url) => {
+      if (url === "/api/auth/session") return mockResponse(200, { accessToken: "tok-batch" });
+      if (url === "/backend-api/conversation/00000000-0000-0000-0000-000000000099") {
+        return mockResponse(200, backendPayload);
+      }
+      return mockResponse(404, {});
+    };
+
+    const doc = documentFrom("<div>current tab</div>");
+    const targetUrl = "https://chatgpt.com/c/00000000-0000-0000-0000-000000000099";
+    const fetched = await handlePageRequestAsync({
+      type: "FETCH_CONVERSATION_BY_URL",
+      url: targetUrl
+    }, doc, "https://chatgpt.com/c/current-tab", fetchImpl) as { ok: true; document: { title: string; sourceUrl: string; messages: Array<{ id: string }> } };
+
+    expect(fetched.ok).toBe(true);
+    expect(fetched.document.title).toBe("重新组织课程大纲");
+    expect(fetched.document.sourceUrl).toBe(targetUrl);
+    expect(fetched.document.messages.map((m) => m.id)).toEqual(["u1", "a1"]);
+
+    const invalid = await handlePageRequestAsync({
+      type: "FETCH_CONVERSATION_BY_URL",
+      url: "https://example.com/not-chatgpt"
+    }, doc, "https://chatgpt.com/c/current-tab", fetchImpl) as { ok: false; errorCode: string };
+    expect(invalid.ok).toBe(false);
+    expect(invalid.errorCode).toBe("UNSUPPORTED_PAGE");
+
+    const fullDocRes = await handlePageRequestAsync({
+      type: "EXPORT_PREVIEW",
+      selectedIds: ["a1"],
+      format: "full-document"
+    }, doc, targetUrl, fetchImpl) as { ok: true; document: { messages: Array<{ id: string }> } };
+    expect(fullDocRes.ok).toBe(true);
+    expect(fullDocRes.document.messages.map((m) => m.id)).toEqual(["u1", "a1"]);
+  });
 });

@@ -86,9 +86,15 @@ export async function readPageAsync(
   return { parsed, response: buildResponse(document, url, parsed, parsed.errorCode, page.message) };
 }
 
-const SUPPORTED_REQUEST_TYPES = new Set(["GET_MESSAGES", "REFRESH_MESSAGES", "EXPORT_PREVIEW", "EXPORT_DOWNLOAD"]);
+const SUPPORTED_REQUEST_TYPES = new Set([
+  "GET_MESSAGES",
+  "REFRESH_MESSAGES",
+  "EXPORT_PREVIEW",
+  "EXPORT_DOWNLOAD",
+  "FETCH_CONVERSATION_BY_URL"
+]);
 
-export function isPageRequest(request: unknown): request is { type: string; selectedIds?: unknown; format?: unknown } {
+export function isPageRequest(request: unknown): request is { type: string; selectedIds?: unknown; format?: unknown; url?: unknown } {
   return Boolean(request && typeof request === "object" && "type" in request && SUPPORTED_REQUEST_TYPES.has(String((request as { type: unknown }).type)));
 }
 
@@ -107,6 +113,9 @@ function resolveExportRequest(
   const requestedFormat = typeof request.format === "string" ? request.format : "";
   const title = parsed.title || document.title || "ChatGPT 对话导出";
   const conversation = createConversationDocument(url, title, parsed);
+  if (request.type === "EXPORT_PREVIEW" && requestedFormat === "full-document") {
+    return { ok: true, document: conversation };
+  }
   if (request.type === "EXPORT_PREVIEW" && requestedFormat === "document") {
     if (!ids.length) return { ok: false, errorCode: "NO_SELECTION", message: "请先选择消息" };
     return { ok: true, document: selectMessages(conversation, ids) };
@@ -139,6 +148,33 @@ export async function handlePageRequestAsync(
 ): Promise<unknown> {
   if (!isPageRequest(request)) return undefined;
   try {
+    if (request.type === "FETCH_CONVERSATION_BY_URL") {
+      const targetUrl = typeof request.url === "string" ? request.url.trim() : "";
+      const targetPage = identifyPage(targetUrl);
+      if (!targetPage.supported || (targetPage.pageType !== "conversation" && targetPage.pageType !== "share")) {
+        return { ok: false, errorCode: "UNSUPPORTED_PAGE", message: "仅支持 chatgpt.com 的会话链接（/c/*、/g/*/c/*、/share/*）" };
+      }
+      const payload = await fetchConversationPayload(targetPage, fetchImpl);
+      if (!payload) {
+        return { ok: false, errorCode: "PARSE_FAILED", message: `无法拉取会话：${targetUrl}` };
+      }
+      const parsedPayload = parseConversationPayload(payload);
+      if (!parsedPayload.messages.length) {
+        return { ok: false, errorCode: "NO_MESSAGES", message: `会话暂无可导出消息：${targetUrl}` };
+      }
+      const parsedResult: ParseResult = {
+        source: "api-json",
+        messages: parsedPayload.messages,
+        title: parsedPayload.title
+      };
+      const convDoc = createConversationDocument(
+        targetUrl,
+        parsedResult.title || "ChatGPT 对话导出",
+        parsedResult
+      );
+      return { ok: true, document: convDoc };
+    }
+
     const { response, parsed } = await readPageAsync(document, url, {
       forceRefresh: request.type === "REFRESH_MESSAGES",
       fetchImpl

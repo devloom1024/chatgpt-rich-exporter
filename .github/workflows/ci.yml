@@ -35,15 +35,15 @@ jobs:
       - name: Run unit tests
         run: npm test
 
-      - name: Build plugin and mdx-preview
+      - name: Build plugin and studio
         run: npm run build
 
-      - name: Package Chrome MV3 extension & mdx-preview ZIPs
+      - name: Package Chrome MV3 extension & studio ZIPs
         run: |
           mkdir -p artifacts
           SHORT_SHA="${GITHUB_SHA::7}"
           (cd plugin/.output/chrome-mv3 && zip -r "../../../artifacts/chatgpt-rich-exporter-chrome-mv3-${SHORT_SHA}.zip" .)
-          (cd mdx-preview/dist && zip -r "../../artifacts/chatgpt-rich-exporter-mdx-preview-${SHORT_SHA}.zip" .)
+          (cd studio/dist && zip -r "../../artifacts/chatgpt-rich-exporter-studio-${SHORT_SHA}.zip" .)
           ls -lh artifacts/
 
       - name: Upload Chrome MV3 extension ZIP artifact
@@ -53,9 +53,9 @@ jobs:
           path: artifacts/chatgpt-rich-exporter-chrome-mv3-*.zip
           retention-days: 30
 
-      - name: Upload mdx-preview ZIP artifact
+      - name: Upload studio ZIP artifact
         uses: actions/upload-artifact@v4
         with:
-          name: chatgpt-rich-exporter-mdx-preview-${{ github.sha }}
-          path: artifacts/chatgpt-rich-exporter-mdx-preview-*.zip
+          name: chatgpt-rich-exporter-studio-${{ github.sha }}
+          path: artifacts/chatgpt-rich-exporter-studio-*.zip
           retention-days: 14

@@ -52,7 +52,7 @@ function isHttpUrl(value: unknown): value is string {
   return typeof value === "string" && /^https?:\/\//i.test(value.trim());
 }
 
-function collectImageCandidates(document: ConversationDocument): CandidateImage[] {
+function collectImageCandidates(document: ConversationDocument, onlyMessageIds?: Set<string>): CandidateImage[] {
   const byPrimary = new Map<string, CandidateImage>();
 
   const register = (primary: unknown, fallbacks: unknown[] = []) => {
@@ -73,6 +73,7 @@ function collectImageCandidates(document: ConversationDocument): CandidateImage[
   };
 
   for (const message of document.messages) {
+    if (onlyMessageIds && !onlyMessageIds.has(message.id)) continue;
     for (const block of message.blocks) {
       if (block.type === "image") {
         register(block.src);
@@ -193,10 +194,12 @@ export async function localizeDocumentImages(
   options: {
     fetchImpl?: AssetFetchLike;
     onProgress?: (progress: AssetProgress) => void;
+    messageIds?: string[];
   } = {}
 ): Promise<ConversationDocument> {
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
-  const candidates = collectImageCandidates(document);
+  const onlyIds = options.messageIds ? new Set(options.messageIds) : undefined;
+  const candidates = collectImageCandidates(document, onlyIds);
   if (!candidates.length || typeof fetchImpl !== "function") {
     return document;
   }

@@ -37,6 +37,12 @@ export type Message = {
   blocks: Block[];
   order: number;
   interactive?: InteractiveData;
+  customTitle?: string;
+  chapterId?: string;
+  chapterTitle?: string;
+  sourceConversationId?: string;
+  sourceConversationTitle?: string;
+  isCustomNote?: boolean;
 };
 
 export type ExportAsset = {
@@ -57,6 +63,7 @@ export type FidelitySnapshot = {
 
 export type ConversationMetadata = {
   capturedAt?: string;
+  conversationCreatedAt?: string;
   messageCount: number;
 };
 
@@ -122,9 +129,109 @@ export type PageResult = {
   message: string;
 };
 
-export type ExportFormat = "markdown" | "markdown-package" | "mdx-package" | "html" | "html-package";
-export type ExportSplitMode = "single" | "per-message";
+export type ExportFormat = "source-package" | "markdown" | "markdown-package" | "mdx-package" | "html" | "html-package";
+export type ExportSplitMode = "single" | "per-message" | "per-lesson" | "per-chapter";
 export type PerMessageNaming = "index-title" | "index-role" | "title-only";
+
+export type SourceConversation = {
+  id: string;
+  document: ConversationDocument;
+  importedAt: string;
+  selectedMessageIds?: string[];
+  initialExclusions?: MessageExclusions;
+};
+
+export type LessonMessageRefBlock = {
+  kind: "message-ref";
+  id: string;
+  conversationId: string;
+  messageId: string;
+  excludedSegments?: number[];
+  editedBlocks?: Block[];
+  included?: boolean;
+};
+
+export type LessonMarkdownBlock = {
+  kind: "markdown";
+  id: string;
+  title?: string;
+  markdown: string;
+  included?: boolean;
+};
+
+export type LessonBlock = LessonMessageRefBlock | LessonMarkdownBlock;
+
+export type TextbookLesson = {
+  id: string;
+  title: string;
+  summary?: string;
+  included?: boolean;
+  blocks: LessonBlock[];
+};
+
+export type TextbookChapter = {
+  id: string;
+  title: string;
+  collapsed?: boolean;
+  lessons: TextbookLesson[];
+};
+
+export type LessonInitStrategy =
+  | "assistant-per-lesson"
+  | "qa-pair-per-lesson"
+  | "whole-session-one-lesson";
+
+export type SourceSortOrder = "selection" | "natural-title" | "created-time";
+
+export type TextbookDocument = {
+  schemaVersion: 2;
+  id: string;
+  title: string;
+  description?: string;
+  createdAt: string;
+  updatedAt: string;
+  chapters: TextbookChapter[];
+  exportSettings?: ExportSettings;
+};
+
+export type WorkspaceMessageItem = {
+  kind: "message";
+  id: string;
+  conversationId: string;
+  messageId: string;
+  customTitle?: string;
+  excludedSegments?: number[];
+  editedBlocks?: Block[];
+  included?: boolean;
+};
+
+export type WorkspaceMarkdownItem = {
+  kind: "custom-markdown";
+  id: string;
+  title?: string;
+  markdown: string;
+  included?: boolean;
+};
+
+export type WorkspaceItem = WorkspaceMessageItem | WorkspaceMarkdownItem;
+
+export type WorkspaceChapter = {
+  id: string;
+  title: string;
+  items: WorkspaceItem[];
+};
+
+export type WorkspaceDocument = {
+  schemaVersion: 1;
+  id: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  conversations: Record<string, ConversationDocument>;
+  chapters: WorkspaceChapter[];
+  assets: ExportAsset[];
+  exportSettings?: ExportSettings;
+};
 
 export type ExportSettings = {
   splitMode: ExportSplitMode;

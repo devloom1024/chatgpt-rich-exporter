@@ -1,5 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import {
+  Archive,
+  ArrowLeft,
+  ArrowRight,
+  ChevronDown,
+  ChevronRight,
+  Download,
+  ExternalLink,
+  FolderPlus,
+  Layers,
+  Link2,
+  RefreshCw,
+  Scissors,
+  Settings2,
+  Trash2,
+  X
+} from "lucide-react";
 import { Button, Checkbox, Select } from "../../src/components/ui";
 import { localizeDocumentImages, type AssetProgress } from "../../src/core/assets";
 import {
@@ -22,8 +39,17 @@ import {
   type MessageRole,
   type MessagesErrorResponse,
   type MessagesResponse,
-  type PerMessageNaming
+  type PerMessageNaming,
+  type SourceConversation
 } from "../../src/core/contracts";
+import { createSourceConversation } from "../../src/core/textbook";
+import { createSourcesOnlyBundle, packBundleBytes } from "../../src/core/textbook-export";
+import {
+  clearAllSourcesInDb,
+  deleteSourceFromDb,
+  listSourcesFromDb,
+  saveSourcesToDb
+} from "../../src/extension/studio-db";
 import {
   conversationSelectionKey,
   normalizeExportSettings,
@@ -46,7 +72,11 @@ import "../../src/styles.css";
 
 declare const chrome: {
   tabs: {
-    query(query: { active: boolean; currentWindow: boolean }, callback: (tabs: Array<{ id?: number; url?: string }>) => void): void;
+    query(
+      query: { active?: boolean; currentWindow?: boolean },
+      callback: (tabs: Array<{ id?: number; url?: string; title?: string }>) => void
+    ): void;
+    create?(createProperties: { url: string }, callback?: (tab: { id?: number }) => void): void;
     sendMessage(tabId: number, message: unknown, callback: (response: unknown) => void): void;
     onActivated?: { addListener(listener: (activeInfo: { tabId: number }) => void): void; removeListener(listener: (activeInfo: { tabId: number }) => void): void };
     onUpdated?: { addListener(listener: (tabId: number, changeInfo: { status?: string; url?: string }) => void): void; removeListener(listener: (tabId: number, changeInfo: { status?: string; url?: string }) => void): void };
@@ -103,9 +133,25 @@ const errorLabel = (code: string) => ({
   STALE_SELECTION: "当前页面消息已更新，请重新选择"
 }[code] || code);
 
-function queryActiveTab(): Promise<{ id?: number; url?: string } | undefined> {
+function queryActiveTab(): Promise<{ id?: number; url?: string; title?: string } | undefined> {
   if (typeof chrome === "undefined" || !chrome.tabs) return Promise.resolve(undefined);
   return new Promise((resolve) => chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => resolve(tabs[0])));
+}
+
+function queryWindowTabs(): Promise<Array<{ id: number; url: string; title: string }>> {
+  if (typeof chrome === "undefined" || !chrome.tabs) return Promise.resolve([]);
+  return new Promise((resolve) => {
+    chrome.tabs.query({ currentWindow: true }, (tabs) => {
+      const supported = tabs
+        .filter((t): t is { id: number; url: string; title?: string } => typeof t.id === "number" && typeof t.url === "string")
+        .filter((t) => {
+          const info = identifyPage(t.url);
+          return info.supported && (info.pageType === "conversation" || info.pageType === "share");
+        })
+        .map((t) => ({ id: t.id, url: t.url, title: t.title || t.url }));
+      resolve(supported);
+    });
+  });
 }
 
 function sendTabMessageOnce(tabId: number, message: unknown): Promise<{ ok: boolean; value: unknown; error?: string }> {
@@ -154,6 +200,14 @@ async function ensureContentScriptInjected(tabId: number): Promise<boolean> {
   }
 }
 
+async function sendMessageToTab(tabId: number, message: unknown): Promise<{ ok: boolean; value: unknown; error?: string }> {
+  const first = await sendTabMessageOnce(tabId, message);
+  if (first.ok) return first;
+  const injected = await ensureContentScriptInjected(tabId);
+  if (injected) return sendTabMessageOnce(tabId, message);
+  return first;
+}
+
 async function activeTabMessage(message: unknown): Promise<{ tabId?: number; value: unknown }> {
   if (typeof chrome === "undefined" || !chrome.tabs) {
     return { value: { ok: false, errorCode: "CONTENT_DISCONNECTED", message: errorLabel("CONTENT_DISCONNECTED") } };
@@ -167,22 +221,20 @@ async function activeTabMessage(message: unknown): Promise<{ tabId?: number; val
   if (!page.supported) {
     return { tabId: id, value: { ok: false, errorCode: "UNSUPPORTED_PAGE", message: page.message } };
   }
+  const attempt = await sendMessageToTab(id, message);
+  if (attempt.ok) return { tabId: id, value: attempt.value };
+  return { tabId: id, value: { ok: false, errorCode: "CONTENT_DISCONNECTED", message: attempt.error || errorLabel("CONTENT_DISCONNECTED") } };
+}
 
-  const firstAttempt = await sendTabMessageOnce(id, message);
-  if (firstAttempt.ok) {
-    return { tabId: id, value: firstAttempt.value };
+function openStudioTab(): void {
+  const url = typeof chrome !== "undefined" && chrome.runtime?.getURL
+    ? chrome.runtime.getURL("studio.html")
+    : "./studio.html";
+  if (typeof chrome !== "undefined" && chrome.tabs?.create) {
+    chrome.tabs.create({ url });
+  } else if (typeof window !== "undefined") {
+    window.open(url, "_blank", "noopener,noreferrer");
   }
-
-  const injected = await ensureContentScriptInjected(id);
-  if (injected) {
-    const retryAttempt = await sendTabMessageOnce(id, message);
-    if (retryAttempt.ok) {
-      return { tabId: id, value: retryAttempt.value };
-    }
-    return { tabId: id, value: { ok: false, errorCode: "CONTENT_DISCONNECTED", message: retryAttempt.error || errorLabel("CONTENT_DISCONNECTED") } };
-  }
-
-  return { tabId: id, value: { ok: false, errorCode: "CONTENT_DISCONNECTED", message: firstAttempt.error || errorLabel("CONTENT_DISCONNECTED") } };
 }
 
 function triggerBlobDownload(blob: Blob, filename: string): Promise<void> {
@@ -225,10 +277,11 @@ function loadPersistedSettings(): ExportSettings {
 
 function persistSettings(settings: ExportSettings): void {
   try {
-    if (typeof localStorage === "undefined") return;
-    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+    }
   } catch {
-    // Ignore storage quota or access errors.
+    // Ignore storage errors.
   }
 }
 
@@ -261,28 +314,33 @@ function loadPersistedStates(): Map<string, ConversationTabState> {
       });
     }
   } catch {
-    // Ignore storage access or parse errors in restricted environments.
+    // Ignore storage errors.
   }
   return map;
 }
 
 function persistStates(store: Map<string, ConversationTabState>): void {
   try {
-    if (typeof sessionStorage === "undefined") return;
-    sessionStorage.setItem(SELECTION_STORAGE_KEY, JSON.stringify(Array.from(store.entries())));
+    if (typeof sessionStorage !== "undefined") {
+      sessionStorage.setItem(SELECTION_STORAGE_KEY, JSON.stringify(Array.from(store.entries())));
+    }
   } catch {
-    // Ignore storage quota or access errors.
+    // Ignore storage errors.
   }
 }
 
 function App() {
+  // Top-level mode: "current" (single active conversation) vs "library" (Global Source Library)
+  const [panelMode, setPanelMode] = useState<"current" | "library">("current");
+  const [currentSubView, setCurrentSubView] = useState<"messages" | "preview">("messages");
+
+  // Current conversation state
   const [response, setResponse] = useState<MessagesResponse | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [excludedSegments, setExcludedSegments] = useState<MessageExclusions>({});
   const [settings, setSettings] = useState<ExportSettings>(loadPersistedSettings);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [format, setFormat] = useState<ExportFormat>("html-package");
-  const [activeTab, setActiveTab] = useState<"messages" | "preview">("messages");
   const [notice, setNotice] = useState("");
   const [previewDoc, setPreviewDoc] = useState<ConversationDocument | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
@@ -291,11 +349,21 @@ function App() {
   const [loading, setLoading] = useState(true);
   const [sandboxReady, setSandboxReady] = useState(false);
 
+  // Global Source Library state (shared with Studio via IndexedDB)
+  const [savedSources, setSavedSources] = useState<SourceConversation[]>([]);
+  const [libraryNotice, setLibraryNotice] = useState("");
+  const [tabsPanelOpen, setTabsPanelOpen] = useState(false);
+  const [urlsPanelOpen, setUrlsPanelOpen] = useState(false);
+  const [openChatTabs, setOpenChatTabs] = useState<Array<{ id: number; url: string; title: string }>>([]);
+  const [selectedTabIds, setSelectedTabIds] = useState<number[]>([]);
+  const [batchUrlsText, setBatchUrlsText] = useState("");
+  const [batchAssistantOnly, setBatchAssistantOnly] = useState(true);
+
   const activeTabIdRef = useRef<number | undefined>(undefined);
   const lastUrlRef = useRef<string>("");
   const loadSeqRef = useRef(0);
   const savedStatesRef = useRef<Map<string, ConversationTabState>>(loadPersistedStates());
-  const activeTabStateRef = useRef<"messages" | "preview">("messages");
+  const currentSubViewRef = useRef<"messages" | "preview">("messages");
   const selectedRef = useRef<string[]>([]);
   const excludedRef = useRef<MessageExclusions>({});
   const settingsRef = useRef<ExportSettings>(settings);
@@ -304,6 +372,24 @@ function App() {
   const sandboxReadyRef = useRef(false);
   const clearProgressTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const messages = useMemo<Message[]>(() => response ? summaryMessages(response) : [], [response]);
+
+  const reloadSources = useCallback(async () => {
+    try {
+      const list = await listSourcesFromDb();
+      setSavedSources(list);
+    } catch {
+      // Ignore IndexedDB errors.
+    }
+  }, []);
+
+  useEffect(() => {
+    void reloadSources();
+  }, [reloadSources]);
+
+  const flashLibraryNotice = useCallback((msg: string) => {
+    setLibraryNotice(msg);
+    setTimeout(() => setLibraryNotice((cur) => (cur === msg ? "" : cur)), 4000);
+  }, []);
 
   const updateSettings = useCallback((patch: Partial<ExportSettings>) => {
     setSettings((current) => {
@@ -320,7 +406,7 @@ function App() {
     nextExcluded: MessageExclusions
   ) => {
     selectedRef.current = nextSelected;
-    activeTabStateRef.current = nextTab;
+    currentSubViewRef.current = nextTab;
     excludedRef.current = nextExcluded;
     if (!lastUrlRef.current) return;
     saveConversationState(savedStatesRef.current, lastUrlRef.current, {
@@ -334,7 +420,7 @@ function App() {
   const updateSelected = useCallback((next: string[] | ((current: string[]) => string[])) => {
     setSelected((current) => {
       const resolved = typeof next === "function" ? next(current) : next;
-      commitCurrentConversationState(resolved, activeTabStateRef.current, excludedRef.current);
+      commitCurrentConversationState(resolved, currentSubViewRef.current, excludedRef.current);
       return resolved;
     });
   }, [commitCurrentConversationState]);
@@ -342,28 +428,27 @@ function App() {
   const updateExcludedSegments = useCallback((next: MessageExclusions | ((current: MessageExclusions) => MessageExclusions)) => {
     setExcludedSegments((current) => {
       const resolved = typeof next === "function" ? next(current) : next;
-      commitCurrentConversationState(selectedRef.current, activeTabStateRef.current, resolved);
+      commitCurrentConversationState(selectedRef.current, currentSubViewRef.current, resolved);
       return resolved;
     });
   }, [commitCurrentConversationState]);
 
-  const updateActiveTab = useCallback((nextTab: "messages" | "preview") => {
-    setActiveTab(nextTab);
-    commitCurrentConversationState(selectedRef.current, nextTab, excludedRef.current);
+  const updateSubView = useCallback((nextView: "messages" | "preview") => {
+    setCurrentSubView(nextView);
+    commitCurrentConversationState(selectedRef.current, nextView, excludedRef.current);
   }, [commitCurrentConversationState]);
 
   const clearSelectionAndExclusions = useCallback(() => {
     setSelected([]);
     setExcludedSegments({});
-    commitCurrentConversationState([], activeTabStateRef.current, {});
+    commitCurrentConversationState([], currentSubViewRef.current, {});
   }, [commitCurrentConversationState]);
 
-  const sandboxUrl = useMemo(() => {
-    if (typeof chrome !== "undefined" && chrome.runtime?.getURL) {
-      return chrome.runtime.getURL("sandbox.html");
-    }
-    return "./sandbox.html";
-  }, []);
+  const sandboxUrl = useMemo(() => (
+    typeof chrome !== "undefined" && chrome.runtime?.getURL
+      ? chrome.runtime.getURL("sandbox.html")
+      : "./sandbox.html"
+  ), []);
 
   const splitMdxInSandbox = useCallback((
     doc: ConversationDocument,
@@ -385,28 +470,21 @@ function App() {
         clearInterval(poll);
         resolve(value);
       };
-
       const onResult = (event: MessageEvent) => {
         const data = event.data as { type?: string; requestId?: string; results?: Record<string, MdxSplitResult | null> } | undefined;
-        if (data?.type === "SPLIT_MDX_RESULT" && data.requestId === requestId) {
-          finish(data.results);
-        }
+        if (data?.type === "SPLIT_MDX_RESULT" && data.requestId === requestId) finish(data.results);
       };
-
       const sendRequest = () => {
         const win = sandboxRef.current?.contentWindow;
         if (!win) return false;
         win.postMessage({ type: "SPLIT_MDX", requestId, document: doc, target, extractSvgFiles, assetPrefix }, "*");
         return true;
       };
-
       window.addEventListener("message", onResult);
       const timeout = setTimeout(() => finish(undefined), 5000);
       let sent = sandboxReadyRef.current ? sendRequest() : false;
       const poll = setInterval(() => {
-        if (!sent && sandboxReadyRef.current) {
-          sent = sendRequest();
-        }
+        if (!sent && sandboxReadyRef.current) sent = sendRequest();
       }, 60);
     });
   }, []);
@@ -435,7 +513,7 @@ function App() {
   }, []);
 
   const scrollPreviewToMessage = useCallback((messageId: string) => {
-    updateActiveTab("preview");
+    updateSubView("preview");
     pendingScrollIdRef.current = messageId;
     if (sandboxReadyRef.current && previewDoc?.messages.some((m) => m.id === messageId)) {
       pendingScrollIdRef.current = null;
@@ -443,7 +521,7 @@ function App() {
         sandboxRef.current?.contentWindow?.postMessage({ type: "SCROLL_TO_MESSAGE", messageId }, "*");
       }, 40);
     }
-  }, [updateActiveTab, previewDoc]);
+  }, [updateSubView, previewDoc]);
 
   useEffect(() => {
     const onWindowMessage = (event: MessageEvent) => {
@@ -455,13 +533,11 @@ function App() {
         return;
       }
       if (data.type === "TOGGLE_SEGMENT_EXCLUSION" && typeof data.messageId === "string" && typeof data.segmentIndex === "number") {
-        const { messageId, segmentIndex } = data;
-        updateExcludedSegments((current) => toggleMessageExclusion(current, messageId, segmentIndex));
+        updateExcludedSegments((current) => toggleMessageExclusion(current, data.messageId!, data.segmentIndex!));
         return;
       }
       if (data.type === "RESET_MESSAGE_EXCLUSIONS" && typeof data.messageId === "string") {
-        const { messageId } = data;
-        updateExcludedSegments((current) => clearMessageExclusions(current, messageId));
+        updateExcludedSegments((current) => clearMessageExclusions(current, data.messageId!));
       }
     };
     window.addEventListener("message", onWindowMessage);
@@ -478,9 +554,7 @@ function App() {
       postToSandbox(null, "请在消息列表中勾选需要导出的消息");
       return;
     }
-    if (previewDoc) {
-      postToSandbox(previewDoc);
-    }
+    if (previewDoc) postToSandbox(previewDoc);
   }, [sandboxReady, previewDoc, selected.length, pageBlocked, postToSandbox]);
 
   useEffect(() => {
@@ -528,10 +602,10 @@ function App() {
       const restored = restoreConversationState(savedStatesRef.current, next.url, nextMessages);
       const restoredExcluded = restored.excludedSegments || {};
       selectedRef.current = restored.selectedIds;
-      activeTabStateRef.current = restored.activeTab;
+      currentSubViewRef.current = restored.activeTab;
       excludedRef.current = restoredExcluded;
       setSelected(restored.selectedIds);
-      setActiveTab(restored.activeTab);
+      setCurrentSubView(restored.activeTab);
       setExcludedSegments(restoredExcluded);
       setPreviewDoc(null);
       setNotice(restored.notice === "PARTIAL_SELECTION_INVALIDATED" ? "PARTIAL_SELECTION_INVALIDATED" : "");
@@ -555,7 +629,7 @@ function App() {
       setNotice(reconciled.notice === "PARTIAL_SELECTION_INVALIDATED" ? "PARTIAL_SELECTION_INVALIDATED" : "");
       saveConversationState(savedStatesRef.current, next.url, {
         selectedIds: reconciled.selectedIds,
-        activeTab: activeTabStateRef.current,
+        activeTab: currentSubViewRef.current,
         excludedSegments: reconciledExcluded
       });
       persistStates(savedStatesRef.current);
@@ -574,7 +648,10 @@ function App() {
     });
   }, [applyResponse]);
 
-  const refresh = () => loadMessages("REFRESH_MESSAGES");
+  const refresh = () => {
+    loadMessages("REFRESH_MESSAGES");
+    void reloadSources();
+  };
 
   useEffect(() => {
     loadMessages("GET_MESSAGES");
@@ -582,18 +659,15 @@ function App() {
 
   useEffect(() => {
     if (typeof chrome === "undefined") return;
-
     const onMessage = (message: unknown, sender?: { tab?: { id?: number } }) => {
       if (!message || typeof message !== "object" || (message as { type?: string }).type !== "MESSAGES_UPDATED") return;
       if (sender?.tab?.id != null && activeTabIdRef.current != null && sender.tab.id !== activeTabIdRef.current) return;
       applyResponse((message as { snapshot: unknown }).snapshot);
     };
-
     const onActivated = (activeInfo: { tabId: number }) => {
       activeTabIdRef.current = activeInfo.tabId;
       loadMessages("GET_MESSAGES");
     };
-
     const onUpdated = (tabId: number, changeInfo: { status?: string; url?: string }) => {
       if (changeInfo.status !== "complete" && !changeInfo.url) return;
       void queryActiveTab().then((tab) => {
@@ -603,7 +677,6 @@ function App() {
         }
       });
     };
-
     chrome.runtime?.onMessage?.addListener(onMessage);
     chrome.tabs?.onActivated?.addListener(onActivated);
     chrome.tabs?.onUpdated?.addListener(onUpdated);
@@ -642,6 +715,19 @@ function App() {
 
   useEffect(() => () => clearTimeout(clearProgressTimerRef.current), []);
 
+  const refreshOpenChatTabs = useCallback(async () => {
+    const tabs = await queryWindowTabs();
+    setOpenChatTabs(tabs);
+    setSelectedTabIds(tabs.map((t) => t.id));
+  }, []);
+
+  useEffect(() => {
+    if (panelMode === "library") {
+      void reloadSources();
+      if (tabsPanelOpen) void refreshOpenChatTabs();
+    }
+  }, [panelMode, tabsPanelOpen, reloadSources, refreshOpenChatTabs]);
+
   const isExporting = Boolean(exportProgress && exportProgress.stage !== "done");
 
   const finalizeSuccessfulExport = useCallback((label: string, failedCount = 0) => {
@@ -650,11 +736,209 @@ function App() {
     if (settingsRef.current.resetSelectionAfterExport) {
       setSelected([]);
       setExcludedSegments({});
-      setActiveTab("messages");
+      setCurrentSubView("messages");
       commitCurrentConversationState([], "messages", {});
     }
   }, [commitCurrentConversationState]);
 
+  // Primary Multi-Session Flow: Save current conversation into shared Global Source Library
+  const saveCurrentToSourceLibrary = async () => {
+    if (isExporting) return;
+    clearTimeout(clearProgressTimerRef.current);
+    setNotice("");
+    const orderedIds = orderedSelectedIds({ messages, selectedIds: selected });
+    if (!orderedIds.length) {
+      setNotice("NO_SELECTION");
+      return;
+    }
+
+    setExportProgress({ stage: "fetching", completed: 0, total: 1, failed: 0, label: "正在采集会话存入素材库…" });
+    try {
+      const { value: fullValue } = await activeTabMessage({
+        type: "EXPORT_PREVIEW",
+        selectedIds: orderedIds,
+        format: "full-document"
+      });
+      if (isErrorResponse(fullValue)) {
+        setNotice(fullValue.errorCode);
+        setExportProgress(null);
+        return;
+      }
+      if (!fullValue || typeof fullValue !== "object" || !("document" in fullValue)) {
+        setNotice("PARSE_FAILED");
+        setExportProgress(null);
+        return;
+      }
+
+      const fullDoc = (fullValue as { document: ConversationDocument }).document;
+      let failedCount = 0;
+      const localized = await localizeDocumentImages(fullDoc, {
+        messageIds: orderedIds,
+        onProgress: (progress: AssetProgress) => {
+          failedCount = progress.failed;
+          setExportProgress({
+            stage: "downloading",
+            completed: progress.completed,
+            total: progress.total,
+            failed: progress.failed,
+            label: `正在本地化图片 (${progress.completed}/${progress.total})…`
+          });
+        }
+      });
+
+      const sourceItem = createSourceConversation(localized, {
+        selectedMessageIds: orderedIds,
+        initialExclusions: excludedRef.current
+      });
+      await saveSourcesToDb([sourceItem]);
+      await reloadSources();
+      const label = `已存入素材库（保留 ${orderedIds.length} 条勾选与原图）`;
+      flashLibraryNotice(label);
+      finalizeSuccessfulExport(label, failedCount);
+    } catch {
+      setNotice("PARSE_FAILED");
+      setExportProgress(null);
+    }
+  };
+
+  const collectSelectedTabsToLibrary = async () => {
+    if (isExporting || !selectedTabIds.length) return;
+    clearTimeout(clearProgressTimerRef.current);
+    const targets = openChatTabs.filter((t) => selectedTabIds.includes(t.id));
+    if (!targets.length) return;
+
+    const collected: SourceConversation[] = [];
+    let failedImages = 0;
+
+    try {
+      for (let i = 0; i < targets.length; i += 1) {
+        const tab = targets[i]!;
+        setExportProgress({
+          stage: "downloading",
+          completed: i,
+          total: targets.length,
+          failed: failedImages,
+          label: `正在采集标签页 (${i + 1}/${targets.length})：${tab.title.slice(0, 20)}…`
+        });
+        const res = await sendMessageToTab(tab.id, { type: "EXPORT_PREVIEW", format: "full-document" });
+        if (!res.ok || !res.value || typeof res.value !== "object" || !("document" in res.value)) continue;
+        const doc = (res.value as { document: ConversationDocument }).document;
+        const pickedIds = batchAssistantOnly
+          ? doc.messages.filter((m) => m.role === "assistant").map((m) => m.id)
+          : doc.messages.map((m) => m.id);
+        if (!pickedIds.length) continue;
+
+        const localized = await localizeDocumentImages(doc, {
+          messageIds: pickedIds,
+          onProgress: (p) => { failedImages += p.failed; }
+        });
+        collected.push(createSourceConversation(localized, { selectedMessageIds: pickedIds }));
+      }
+
+      if (collected.length > 0) {
+        await saveSourcesToDb(collected);
+        await reloadSources();
+        const msg = `已批量采集 ${collected.length} 个会话存入素材库`;
+        flashLibraryNotice(msg);
+        setExportProgress({ stage: "done", completed: 1, total: 1, failed: failedImages, label: msg });
+        clearProgressTimerRef.current = setTimeout(() => setExportProgress(null), 3000);
+      } else {
+        setExportProgress(null);
+        flashLibraryNotice("未读取到有效会话，请确认目标标签页已加载完成");
+      }
+    } catch {
+      setExportProgress(null);
+      setNotice("PARSE_FAILED");
+    }
+  };
+
+  const collectUrlsToLibrary = async () => {
+    if (isExporting) return;
+    const urls = batchUrlsText
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => /^https?:\/\/chatgpt\.com\//i.test(line));
+    if (!urls.length) {
+      flashLibraryNotice("请每行粘贴一个有效的 https://chatgpt.com/ 会话链接");
+      return;
+    }
+
+    clearTimeout(clearProgressTimerRef.current);
+    const collected: SourceConversation[] = [];
+    let failedUrls = 0;
+
+    try {
+      for (let i = 0; i < urls.length; i += 1) {
+        const targetUrl = urls[i]!;
+        setExportProgress({
+          stage: "downloading",
+          completed: i,
+          total: urls.length,
+          failed: failedUrls,
+          label: `正在抓取链接 (${i + 1}/${urls.length})…`
+        });
+        const { value } = await activeTabMessage({ type: "FETCH_CONVERSATION_BY_URL", url: targetUrl });
+        if (!value || typeof value !== "object" || !("document" in value)) {
+          failedUrls += 1;
+          continue;
+        }
+        const doc = (value as { document: ConversationDocument }).document;
+        const pickedIds = batchAssistantOnly
+          ? doc.messages.filter((m) => m.role === "assistant").map((m) => m.id)
+          : doc.messages.map((m) => m.id);
+        if (!pickedIds.length) continue;
+
+        const localized = await localizeDocumentImages(doc, { messageIds: pickedIds });
+        collected.push(createSourceConversation(localized, { selectedMessageIds: pickedIds }));
+      }
+
+      if (collected.length > 0) {
+        await saveSourcesToDb(collected);
+        await reloadSources();
+        setBatchUrlsText("");
+        const msg = failedUrls > 0
+          ? `已抓取 ${collected.length} 个会话入库（${failedUrls} 个失败）`
+          : `已抓取 ${collected.length} 个会话存入素材库`;
+        flashLibraryNotice(msg);
+        setExportProgress({ stage: "done", completed: 1, total: 1, failed: failedUrls, label: msg });
+        clearProgressTimerRef.current = setTimeout(() => setExportProgress(null), 3500);
+      } else {
+        setExportProgress(null);
+        flashLibraryNotice("未能拉取链接内容，请确保当前标签页已登录 chatgpt.com");
+      }
+    } catch {
+      setExportProgress(null);
+      setNotice("PARSE_FAILED");
+    }
+  };
+
+  const exportLibrarySourcesZip = async () => {
+    if (isExporting || !savedSources.length) return;
+    setExportProgress({ stage: "packing", completed: 1, total: 1, failed: 0, label: "正在打包素材库源包…" });
+    try {
+      const zipBytes = packBundleBytes(createSourcesOnlyBundle(savedSources, "ChatGPT-素材库"));
+      const blob = new Blob([zipBytes as unknown as BlobPart], { type: "application/zip" });
+      await triggerBlobDownload(blob, buildExportFilename({ documentTitle: "ChatGPT-素材库", format: "source-package" }));
+      setExportProgress({ stage: "done", completed: 1, total: 1, failed: 0, label: "素材源包导出完成" });
+      clearProgressTimerRef.current = setTimeout(() => setExportProgress(null), 3000);
+    } catch {
+      setNotice("DOWNLOAD_FAILED");
+      setExportProgress(null);
+    }
+  };
+
+  const removeSource = async (id: string) => {
+    await deleteSourceFromDb(id).catch(() => undefined);
+    await reloadSources();
+  };
+
+  const clearLibrary = async () => {
+    await clearAllSourcesInDb().catch(() => undefined);
+    await reloadSources();
+    flashLibraryNotice("已清空素材库");
+  };
+
+  // Single-session direct download
   const download = async () => {
     if (isExporting) return;
     clearTimeout(clearProgressTimerRef.current);
@@ -669,6 +953,61 @@ function App() {
     setExportProgress({ stage: "fetching", completed: 0, total: 1, failed: 0, label: "正在获取会话数据…" });
 
     try {
+      if (format === "source-package") {
+        const { value: fullValue } = await activeTabMessage({
+          type: "EXPORT_PREVIEW",
+          selectedIds: orderedIds,
+          format: "full-document"
+        });
+        if (isErrorResponse(fullValue)) {
+          setNotice(fullValue.errorCode);
+          setExportProgress(null);
+          return;
+        }
+        if (!fullValue || typeof fullValue !== "object" || !("document" in fullValue)) {
+          setNotice("DOWNLOAD_FAILED");
+          setExportProgress(null);
+          return;
+        }
+
+        const fullDoc = (fullValue as { document: ConversationDocument }).document;
+        let failedCount = 0;
+        const localized = await localizeDocumentImages(fullDoc, {
+          messageIds: orderedIds,
+          onProgress: (progress: AssetProgress) => {
+            failedCount = progress.failed;
+            setExportProgress({
+              stage: "downloading",
+              completed: progress.completed,
+              total: progress.total,
+              failed: progress.failed,
+              label: `正在下载原始图片 (${progress.completed}/${progress.total})…`
+            });
+          }
+        });
+        setExportProgress({ stage: "packing", completed: 1, total: 1, failed: failedCount, label: "正在打包原始素材包…" });
+        await new Promise((r) => setTimeout(r, 20));
+        const src = createSourceConversation(localized, {
+          selectedMessageIds: orderedIds,
+          initialExclusions: excludedRef.current
+        });
+        const zipBytes = packBundleBytes(createSourcesOnlyBundle([src], localized.title || response?.title));
+        const blob = new Blob([zipBytes as unknown as BlobPart], { type: "application/zip" });
+        await triggerBlobDownload(
+          blob,
+          buildExportFilename({
+            documentTitle: localized.title || response?.title,
+            selectedMessages: localized.messages.filter((m) => orderedIds.includes(m.id)),
+            format: "source-package"
+          })
+        );
+        finalizeSuccessfulExport(
+          failedCount > 0 ? `素材源包已导出（${failedCount} 张图保留外链）` : "原始素材包导出完成（可拖入 Studio）",
+          failedCount
+        );
+        return;
+      }
+
       const { value } = await activeTabMessage({
         type: "EXPORT_PREVIEW",
         selectedIds: orderedIds,
@@ -709,9 +1048,8 @@ function App() {
             includeIndex: currentSettings.includeIndex
           });
           const zipBytes = packBundleToZipBytes(bundle);
-          const blob = new Blob([zipBytes as unknown as BlobPart], { type: "application/zip" });
           await triggerBlobDownload(
-            blob,
+            new Blob([zipBytes as unknown as BlobPart], { type: "application/zip" }),
             buildExportFilename({
               documentTitle: trimmedDoc.title || response?.title,
               selectedMessages,
@@ -724,18 +1062,13 @@ function App() {
           return;
         }
 
-        let mdContent = "";
-        if (hasDil) {
-          mdContent = renderSingleMarkdownWithSplits(trimmedDoc, trimmedIds, preSplit);
-        } else {
-          const rendered = exportDocumentSelected(trimmedDoc, trimmedIds, "markdown");
-          if (!rendered.ok) {
-            setNotice(rendered.errorCode);
-            setExportProgress(null);
-            return;
-          }
-          mdContent = rendered.content;
-        }
+        const mdContent = hasDil
+          ? renderSingleMarkdownWithSplits(trimmedDoc, trimmedIds, preSplit)
+          : (() => {
+            const rendered = exportDocumentSelected(trimmedDoc, trimmedIds, "markdown");
+            if (!rendered.ok) throw new Error(rendered.errorCode);
+            return rendered.content;
+          })();
         await triggerBlobDownload(
           new Blob([mdContent], { type: "text/markdown;charset=utf-8" }),
           buildExportFilename({
@@ -764,8 +1097,8 @@ function App() {
         }
       });
 
-      setExportProgress({ stage: "packing", completed: 1, total: 1, failed: failedCount, label: "正在生成与打包资源包…" });
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      setExportProgress({ stage: "packing", completed: 1, total: 1, failed: failedCount, label: "正在打包资源包…" });
+      await new Promise((r) => setTimeout(r, 20));
 
       const assetPrefix = currentSettings.splitMode === "per-message" ? "../" : "./";
       const preSplit = format === "mdx-package"
@@ -787,9 +1120,8 @@ function App() {
           : createMarkdownBundle(localizedDoc, trimmedIds, preSplit, bundleOptions);
 
       const zipBytes = packBundleToZipBytes(bundle);
-      const blob = new Blob([zipBytes as unknown as BlobPart], { type: "application/zip" });
       await triggerBlobDownload(
-        blob,
+        new Blob([zipBytes as unknown as BlobPart], { type: "application/zip" }),
         buildExportFilename({
           documentTitle: localizedDoc.title || response?.title,
           selectedMessages,
@@ -799,10 +1131,10 @@ function App() {
         })
       );
 
-      const doneLabel = failedCount > 0
-        ? `导出完成（${failedCount} 张图片下载失败，已保留原链接）`
-        : "导出完成";
-      finalizeSuccessfulExport(doneLabel, failedCount);
+      finalizeSuccessfulExport(
+        failedCount > 0 ? `导出完成（${failedCount} 张图保留外链）` : "导出完成",
+        failedCount
+      );
     } catch {
       setNotice("DOWNLOAD_FAILED");
       setExportProgress(null);
@@ -827,207 +1159,237 @@ function App() {
 
   return (
     <div className="flex h-screen w-full flex-col overflow-hidden bg-background text-foreground">
-      {/* Compact fixed top header */}
+      {/* Clean Dual-Mode Header */}
       <header className="w-full shrink-0 border-b border-border bg-card px-3 py-2.5">
         <div className="flex min-w-0 items-center justify-between gap-2">
           <div className="min-w-0 flex-1">
             <h1 className="truncate text-sm font-semibold leading-5 text-foreground">
-              {response?.title || "ChatGPT 对话导出"}
+              {panelMode === "current" ? (response?.title || "ChatGPT 对话采集") : "全局素材库"}
             </h1>
             <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
-              {response ? `${totalCount} 条消息 · ${sourceLabel(response.source)}` : "支持普通会话、项目会话与共享链接"}
+              {panelMode === "current"
+                ? (response ? `${totalCount} 条消息 · ${sourceLabel(response.source)}` : "打开任意 chatgpt.com 会话即可采集")
+                : `已沉淀 ${savedSources.length} 个原始会话 · 与 Studio 共享`}
             </p>
           </div>
-          <Button variant="outline" size="sm" className="shrink-0 rounded-full" disabled={loading} onClick={refresh} title="刷新当前对话">
-            {loading ? "刷新中…" : "刷新"}
-          </Button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 w-7 rounded-full px-0"
+              disabled={loading}
+              onClick={refresh}
+              title="刷新"
+              aria-label="刷新当前对话"
+            >
+              <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} />
+            </Button>
+            <Button
+              variant="default"
+              size="sm"
+              className="h-7 gap-1 rounded-full px-3 text-xs"
+              onClick={openStudioTab}
+              title="打开全屏 Studio 教材工作台"
+            >
+              <span>Studio</span>
+              {savedSources.length > 0 && (
+                <span className="rounded-full bg-primary-foreground/20 px-1.5 py-0 text-[10px]">
+                  {savedSources.length}
+                </span>
+              )}
+              <ExternalLink className="size-3" />
+            </Button>
+          </div>
         </div>
 
-        {/* Segmented tabs for narrow side panel (hidden on wide split view) */}
-        <div className="mt-2.5 grid w-full grid-cols-2 gap-1 rounded-full bg-muted p-1 lg:hidden" role="tablist">
+        {/* Clean 2-Way Top-Level Mode Switch */}
+        <div className="mt-2.5 grid w-full grid-cols-2 gap-1 rounded-full bg-muted p-1" role="tablist">
           <button
             type="button"
             role="tab"
-            aria-selected={activeTab === "messages"}
-            onClick={() => updateActiveTab("messages")}
+            aria-selected={panelMode === "current"}
+            onClick={() => setPanelMode("current")}
             className={`cursor-pointer truncate rounded-full px-2.5 py-1.5 text-xs font-medium transition-all ${
-              activeTab === "messages"
+              panelMode === "current"
                 ? "bg-tab-active text-foreground shadow-xs ring-1 ring-border"
                 : "text-muted-foreground hover:text-foreground"
             }`}
           >
-            消息列表{totalCount > 0 ? ` (${totalCount})` : ""}
+            当前会话{selected.length > 0 ? ` (${selected.length}/${totalCount})` : totalCount > 0 ? ` (${totalCount})` : ""}
           </button>
           <button
             type="button"
             role="tab"
-            aria-selected={activeTab === "preview"}
-            onClick={() => updateActiveTab("preview")}
+            aria-selected={panelMode === "library"}
+            onClick={() => setPanelMode("library")}
             className={`cursor-pointer truncate rounded-full px-2.5 py-1.5 text-xs font-medium transition-all ${
-              activeTab === "preview"
+              panelMode === "library"
                 ? "bg-tab-active text-foreground shadow-xs ring-1 ring-border"
                 : "text-muted-foreground hover:text-foreground"
             }`}
           >
-            预览{selected.length > 0 ? ` (${selected.length})` : ""}
+            素材库{savedSources.length > 0 ? ` (${savedSources.length})` : ""}
           </button>
         </div>
       </header>
 
       {/* Notice alert bar */}
-      {notice && (
-        <div
-          role="alert"
-          className="w-full shrink-0 border-b border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
-        >
+      {notice && panelMode === "current" && (
+        <div role="alert" className="w-full shrink-0 border-b border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
           {displayNotice}
         </div>
       )}
 
-      {/* Main flexible workspace: tabs on narrow side panel, side-by-side on wide screens */}
+      {/* Main Content */}
       <main className="flex min-h-0 w-full flex-1 flex-col overflow-hidden lg:flex-row">
-        {/* Message selection pane */}
-        <section
-          aria-label="消息选择"
-          className={`${activeTab === "messages" ? "flex" : "hidden"} min-h-0 w-full flex-1 flex-col lg:flex lg:max-w-sm lg:border-r lg:border-border`}
-        >
-          <div className="flex w-full shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-3 py-1.5">
-            <div className="flex items-center gap-1">
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={!totalCount}
-                onClick={() => updateSelected(response?.messageIds || [])}
-              >
-                全选
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={!messages.some((message) => message.role === "assistant")}
-                onClick={() => updateSelected(selectAssistantOnly({ messages, selectedIds: selected }).selectedIds)}
-                title="仅选中全部 ChatGPT 助手回复"
-              >
-                仅选回复
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={!selected.length && Object.keys(excludedSegments).length === 0}
-                onClick={clearSelectionAndExclusions}
-              >
-                清空
-              </Button>
-            </div>
-            <span className="shrink-0 text-[11px] text-muted-foreground">
-              已选 {selected.length} / {totalCount}
-            </span>
-          </div>
-
-          <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overflow-x-hidden p-3">
-            {response?.summaries.map((summary, index) => {
-              const checked = selected.includes(summary.id);
-              const isAssistant = summary.role === "assistant";
-              const msgExcludedCount = excludedSegments[summary.id]?.length ?? 0;
-              const toggleMessage = () =>
-                updateSelected((current) =>
-                  current.includes(summary.id)
-                    ? current.filter((item) => item !== summary.id)
-                    : [...current, summary.id]
-                );
-
-              return (
-                <div
-                  key={summary.id}
-                  onClick={toggleMessage}
-                  className={`flex cursor-pointer items-start gap-2.5 rounded-2xl border p-3 transition-all ${
-                    checked
-                      ? "border-primary/55 bg-selected shadow-xs ring-1 ring-primary/12"
-                      : "border-border bg-card shadow-[0_1px_2px_rgba(0,0,0,0.03)] hover:border-input hover:bg-card"
-                  }`}
-                >
-                  <Checkbox
-                    className="mt-0.5"
-                    checked={checked}
-                    onClick={(event) => event.stopPropagation()}
-                    onChange={toggleMessage}
-                    aria-label={`选择第 ${index + 1} 条消息`}
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-1.5 text-xs">
-                      <span className="flex min-w-0 items-center gap-1.5">
-                        <span className="font-mono text-[11px] text-muted-foreground">#{index + 1}</span>
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                            isAssistant
-                              ? "bg-primary text-primary-foreground"
-                              : "bg-muted text-muted-foreground"
-                          }`}
-                        >
-                          {roleDisplay(summary.role)}
-                        </span>
-                      </span>
-                      {checked && (
-                        <span className="flex shrink-0 items-center gap-1">
-                          {msgExcludedCount > 0 && (
-                            <button
-                              type="button"
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                scrollPreviewToMessage(summary.id);
-                              }}
-                              title="跳转到预览查看已排除的内容块"
-                              className="cursor-pointer rounded-full bg-destructive/10 px-1.5 py-0.5 text-[10px] font-medium text-destructive transition-colors hover:bg-destructive/20"
-                            >
-                              已排除 {msgExcludedCount} 块
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              scrollPreviewToMessage(summary.id);
-                            }}
-                            title="在预览区逐块勾选不导出的内容"
-                            className="cursor-pointer rounded-full px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
-                          >
-                            裁剪
-                          </button>
-                        </span>
-                      )}
-                    </div>
-                    {summary.excerpt && (
-                      <div className="mt-1.5 line-clamp-2 text-xs leading-5 text-muted-foreground">
-                        {summary.excerpt}
-                      </div>
-                    )}
-                  </div>
+        {/* MODE 1: Current Active Conversation */}
+        {panelMode === "current" && (
+          <>
+            {/* Message selection pane */}
+            <section
+              aria-label="消息选择"
+              className={`${currentSubView === "messages" ? "flex" : "hidden"} min-h-0 w-full flex-1 flex-col lg:flex lg:max-w-sm lg:border-r lg:border-border`}
+            >
+              <div className="flex w-full shrink-0 items-center justify-between gap-1.5 border-b border-border bg-card px-3 py-1.5">
+                <div className="flex items-center gap-0.5">
+                  <Button variant="ghost" size="sm" className="h-6 px-2 text-[11px]" disabled={!totalCount} onClick={() => updateSelected(response?.messageIds || [])}>
+                    全选
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-6 px-2 text-[11px]"
+                    disabled={!messages.some((m) => m.role === "assistant")}
+                    onClick={() => updateSelected(selectAssistantOnly({ messages, selectedIds: selected }).selectedIds)}
+                  >
+                    仅回复
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-6 px-2 text-[11px]"
+                    disabled={!selected.length && Object.keys(excludedSegments).length === 0}
+                    onClick={clearSelectionAndExclusions}
+                  >
+                    清空
+                  </Button>
                 </div>
-              );
-            })}
-
-            {!response && loading && (
-              <div className="flex h-40 items-center justify-center text-xs text-muted-foreground">
-                正在读取当前对话…
+                <button
+                  type="button"
+                  onClick={() => updateSubView("preview")}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border bg-secondary px-2.5 py-0.5 text-[11px] font-medium text-foreground hover:bg-accent lg:hidden"
+                >
+                  <Scissors className="size-3" />
+                  <span>预览裁剪 {selected.length > 0 ? `(${selected.length})` : ""}</span>
+                  <ArrowRight className="size-3" />
+                </button>
               </div>
-            )}
 
-            {!response && !loading && !notice && (
-              <div className="flex h-40 items-center justify-center text-xs text-muted-foreground">
-                未发现可导出的消息
+              <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overflow-x-hidden p-3">
+                {response?.summaries.map((summary, index) => {
+                  const checked = selected.includes(summary.id);
+                  const isAssistant = summary.role === "assistant";
+                  const msgExcludedCount = excludedSegments[summary.id]?.length ?? 0;
+                  const toggleMessage = () =>
+                    updateSelected((current) =>
+                      current.includes(summary.id)
+                        ? current.filter((item) => item !== summary.id)
+                        : [...current, summary.id]
+                    );
+
+                  return (
+                    <div
+                      key={summary.id}
+                      onClick={toggleMessage}
+                      className={`flex cursor-pointer items-start gap-2.5 rounded-2xl border p-2.5 transition-all ${
+                        checked
+                          ? "border-primary/55 bg-selected shadow-xs ring-1 ring-primary/12"
+                          : "border-border bg-card hover:border-input"
+                      }`}
+                    >
+                      <Checkbox
+                        className="mt-0.5"
+                        checked={checked}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={toggleMessage}
+                        aria-label={`选择第 ${index + 1} 条消息`}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-1.5 text-xs">
+                          <span className="flex min-w-0 items-center gap-1.5">
+                            <span className="font-mono text-[11px] text-muted-foreground">#{index + 1}</span>
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10.5px] font-medium ${
+                                isAssistant ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"
+                              }`}
+                            >
+                              {roleDisplay(summary.role)}
+                            </span>
+                          </span>
+                          {checked && (
+                            <span className="flex shrink-0 items-center gap-1">
+                              {msgExcludedCount > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    scrollPreviewToMessage(summary.id);
+                                  }}
+                                  className="cursor-pointer rounded-full bg-destructive/10 px-1.5 py-0.5 text-[10px] font-medium text-destructive"
+                                >
+                                  -{msgExcludedCount}块
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  scrollPreviewToMessage(summary.id);
+                                }}
+                                className="cursor-pointer rounded-full px-1.5 py-0.5 text-[10.5px] text-muted-foreground hover:bg-secondary hover:text-foreground"
+                              >
+                                裁剪
+                              </button>
+                            </span>
+                          )}
+                        </div>
+                        {summary.excerpt && (
+                          <div className="mt-1 line-clamp-2 text-xs leading-5 text-muted-foreground">
+                            {summary.excerpt}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {!response && loading && (
+                  <div className="flex h-40 items-center justify-center text-xs text-muted-foreground">正在读取当前对话…</div>
+                )}
+                {!response && !loading && !notice && (
+                  <div className="flex h-40 items-center justify-center text-xs text-muted-foreground">未发现可导出的消息</div>
+                )}
               </div>
-            )}
-          </div>
-        </section>
+            </section>
+          </>
+        )}
 
-        {/* MV3 sandbox preview pane (kept mounted to preserve warm iframe) */}
+        {/* Keep MV3 sandbox iframe mounted in DOM (hidden when in library mode or messages subview) */}
         <section
           aria-label="预览"
-          className={`${activeTab === "preview" ? "flex" : "hidden"} min-h-0 w-full flex-1 flex-col bg-background lg:flex`}
+          className={`${panelMode === "current" && currentSubView === "preview" ? "flex" : "hidden"} min-h-0 w-full flex-1 flex-col bg-background ${panelMode === "current" ? "lg:flex" : ""}`}
         >
           <div className="flex w-full shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-3 py-1.5">
             <div className="flex min-w-0 items-center gap-2">
-              <span className="truncate text-xs font-medium text-foreground">预览</span>
+              <button
+                type="button"
+                onClick={() => updateSubView("messages")}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border bg-secondary px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-accent lg:hidden"
+              >
+                <ArrowLeft className="size-3" />
+                <span>返回列表</span>
+              </button>
+              <span className="truncate text-xs font-medium text-foreground">预览裁剪</span>
               {selectedExcludedCount > 0 && (
                 <span className="shrink-0 rounded-full bg-destructive/10 px-2 py-0.5 text-[10.5px] font-medium text-destructive">
                   已排除 {selectedExcludedCount} 块
@@ -1039,8 +1401,7 @@ function App() {
                 <button
                   type="button"
                   onClick={() => updateSettings({ hideExcludedBlocks: !settings.hideExcludedBlocks })}
-                  className="cursor-pointer rounded-full border border-border bg-secondary px-2 py-0.5 text-[10.5px] font-medium text-foreground transition-colors hover:bg-accent"
-                  title={settings.hideExcludedBlocks ? "显示已排除的灰显块" : "隐藏已排除的内容块以查看最终效果"}
+                  className="cursor-pointer rounded-full border border-border bg-secondary px-2 py-0.5 text-[10.5px] font-medium text-foreground"
                 >
                   {settings.hideExcludedBlocks ? "显示已排除" : "隐藏已排除"}
                 </button>
@@ -1049,13 +1410,13 @@ function App() {
                 <button
                   type="button"
                   onClick={() => updateExcludedSegments({})}
-                  className="cursor-pointer rounded-full border border-border bg-card px-2 py-0.5 text-[10.5px] font-medium text-foreground transition-colors hover:bg-secondary"
+                  className="cursor-pointer rounded-full border border-border bg-card px-2 py-0.5 text-[10.5px] text-foreground"
                 >
-                  恢复全部
+                  恢复
                 </button>
               )}
               <span className="text-[11px] text-muted-foreground">
-                {previewLoading ? "加载中…" : selected.length > 0 ? `已选 ${selected.length} 条` : "未选择消息"}
+                {previewLoading ? "加载中…" : `${selected.length} 条`}
               </span>
             </div>
           </div>
@@ -1065,179 +1426,324 @@ function App() {
             onLoad={() => {
               sandboxReadyRef.current = true;
               setSandboxReady(true);
-              if (previewDoc && selected.length && !pageBlocked) {
-                postToSandbox(previewDoc);
-              }
+              if (previewDoc && selected.length && !pageBlocked) postToSandbox(previewDoc);
             }}
             title="选中消息预览"
             className="min-h-0 w-full flex-1 border-0 bg-background"
           />
         </section>
-      </main>
 
-      {/* Collapsible Export Settings Drawer */}
-      {settingsOpen && (
-        <section
-          aria-label="导出设置"
-          className="w-full shrink-0 border-t border-border bg-card px-3 py-2.5 text-xs shadow-[0_-4px_16px_rgba(0,0,0,0.06)]"
-        >
-          <div className="mb-2 flex items-center justify-between">
-            <span className="font-semibold text-foreground">导出设置</span>
-            <button
-              type="button"
-              onClick={() => setSettingsOpen(false)}
-              className="cursor-pointer rounded-md px-1.5 py-0.5 text-muted-foreground hover:bg-secondary hover:text-foreground"
-              aria-label="关闭导出设置"
-            >
-              ✕
-            </button>
-          </div>
-
-          <div className="space-y-2.5">
-            {/* Split mode segmented control */}
-            <div className="space-y-1">
-              <div className="text-[11px] text-muted-foreground">文件组织方式</div>
-              <div className="grid grid-cols-2 gap-1 rounded-full bg-muted p-0.5">
-                <button
-                  type="button"
-                  onClick={() => updateSettings({ splitMode: "single" })}
-                  className={`cursor-pointer rounded-full px-2.5 py-1 text-[11.5px] font-medium transition-all ${
-                    settings.splitMode === "single"
-                      ? "bg-tab-active text-foreground shadow-xs ring-1 ring-border"
-                      : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  合并单文件
-                </button>
-                <button
-                  type="button"
-                  onClick={() => updateSettings({ splitMode: "per-message" })}
-                  className={`cursor-pointer rounded-full px-2.5 py-1 text-[11.5px] font-medium transition-all ${
-                    settings.splitMode === "per-message"
-                      ? "bg-tab-active text-foreground shadow-xs ring-1 ring-border"
-                      : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  每条消息独立文件
-                </button>
-              </div>
-            </div>
-
-            {settings.splitMode === "per-message" && (
-              <div className="space-y-2 rounded-xl border border-border bg-background/60 p-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="shrink-0 text-[11px] text-muted-foreground">文件命名</span>
-                  <Select
-                    className="h-7 rounded-lg pl-2.5 pr-7 text-xs"
-                    value={settings.perMessageNaming}
-                    onChange={(event) => updateSettings({ perMessageNaming: event.target.value as PerMessageNaming })}
-                    aria-label="分文件命名规则"
-                  >
-                    <option value="index-title">序号 + 标题（01-标题）</option>
-                    <option value="index-role">序号 + 角色（01-ChatGPT）</option>
-                    <option value="title-only">仅标题</option>
-                  </Select>
-                </div>
-                <label className="flex cursor-pointer items-center justify-between gap-2">
-                  <span className="text-[11.5px] text-foreground">生成目录索引页</span>
-                  <Checkbox
-                    checked={settings.includeIndex}
-                    onChange={(event) => updateSettings({ includeIndex: event.target.checked })}
-                  />
-                </label>
+        {/* MODE 2: Global Source Library & Collapsible Batch Collectors */}
+        {panelMode === "library" && (
+          <section aria-label="全局素材库" className="flex min-h-0 w-full flex-1 flex-col overflow-y-auto bg-background p-3 space-y-3">
+            {libraryNotice && (
+              <div className="rounded-xl border border-border bg-secondary/70 px-3 py-2 text-xs text-foreground">
+                {libraryNotice}
               </div>
             )}
 
-            <div className="space-y-1.5 pt-0.5">
-              <label className="flex cursor-pointer items-center justify-between gap-2">
-                <span className="text-[11.5px] text-foreground">预览显示块级裁剪控件</span>
-                <Checkbox
-                  checked={settings.showBlockTrimControls}
-                  onChange={(event) => updateSettings({ showBlockTrimControls: event.target.checked })}
-                />
-              </label>
-              <label className="flex cursor-pointer items-center justify-between gap-2">
-                <span className="text-[11.5px] text-foreground">预览中隐藏已排除的内容块</span>
-                <Checkbox
-                  checked={settings.hideExcludedBlocks}
-                  onChange={(event) => updateSettings({ hideExcludedBlocks: event.target.checked })}
-                />
-              </label>
-              <label className="flex cursor-pointer items-center justify-between gap-2">
-                <span className="text-[11.5px] text-foreground">导出完成后自动重置选择</span>
-                <Checkbox
-                  checked={settings.resetSelectionAfterExport}
-                  onChange={(event) => updateSettings({ resetSelectionAfterExport: event.target.checked })}
-                />
-              </label>
+            {/* Saved Sources List */}
+            <div className="rounded-2xl border border-border bg-card p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-foreground">已采集会话 ({savedSources.length})</span>
+                <span className="text-[10.5px] text-muted-foreground">存入素材库后可在 Studio 自由编排教材</span>
+              </div>
+              {savedSources.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-border py-7 text-center text-xs text-muted-foreground">
+                  <p>素材库暂无会话</p>
+                  <p className="mt-1 text-[11px]">在「当前会话」勾选消息点「+ 存入素材库」，或展开下方批量采集工具</p>
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  {savedSources.map((src) => (
+                    <div
+                      key={src.id}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-border/70 bg-background px-2.5 py-2 text-xs"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate font-medium text-foreground">{src.document.title || src.id}</div>
+                        <div className="mt-0.5 text-[10.5px] text-muted-foreground">
+                          共 {src.document.messages.length} 条原文
+                          {src.selectedMessageIds?.length ? ` · 已勾选 ${src.selectedMessageIds.length} 条` : ""}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => { void removeSource(src.id); }}
+                        title="移出素材库"
+                        aria-label={`移除 ${src.document.title || src.id}`}
+                        className="cursor-pointer rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                      >
+                        <Trash2 className="size-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
+
+            {/* Collapsible Batch Tool 1: Scan Open ChatGPT Tabs */}
+            <div className="rounded-2xl border border-border bg-card">
+              <button
+                type="button"
+                onClick={() => setTabsPanelOpen((v) => !v)}
+                className="flex w-full cursor-pointer items-center justify-between px-3 py-2.5 text-xs font-semibold text-foreground"
+              >
+                <span className="flex items-center gap-1.5">
+                  {tabsPanelOpen ? <ChevronDown className="size-3.5 text-muted-foreground" /> : <ChevronRight className="size-3.5 text-muted-foreground" />}
+                  <Layers className="size-3.5 text-muted-foreground" />
+                  <span>批量采集已打开的 ChatGPT 标签页</span>
+                </span>
+                <span className="text-[11px] font-normal text-muted-foreground">扫描当前窗口</span>
+              </button>
+              {tabsPanelOpen && (
+                <div className="space-y-2 border-t border-border/70 p-3">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <label className="flex cursor-pointer items-center gap-1.5 text-muted-foreground">
+                      <Checkbox checked={batchAssistantOnly} onChange={(e) => setBatchAssistantOnly(e.target.checked)} />
+                      <span>默认仅勾选助手回复</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => { void refreshOpenChatTabs(); }}
+                      className="cursor-pointer text-muted-foreground hover:text-foreground"
+                    >
+                      重新扫描
+                    </button>
+                  </div>
+                  {openChatTabs.length === 0 ? (
+                    <p className="py-2 text-center text-[11px] text-muted-foreground">未检测到已打开的 ChatGPT 会话标签页</p>
+                  ) : (
+                    <>
+                      <div className="max-h-36 space-y-1 overflow-y-auto">
+                        {openChatTabs.map((tab) => (
+                          <label key={tab.id} className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-xs hover:bg-muted/60">
+                            <Checkbox
+                              checked={selectedTabIds.includes(tab.id)}
+                              onChange={() => setSelectedTabIds((cur) =>
+                                cur.includes(tab.id) ? cur.filter((id) => id !== tab.id) : [...cur, tab.id]
+                              )}
+                            />
+                            <span className="truncate text-foreground">{tab.title}</span>
+                          </label>
+                        ))}
+                      </div>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        className="w-full rounded-full"
+                        disabled={isExporting || !selectedTabIds.length}
+                        onClick={() => { void collectSelectedTabsToLibrary(); }}
+                      >
+                        采集所选 {selectedTabIds.length} 个标签页存入素材库
+                      </Button>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Collapsible Batch Tool 2: Paste Multiple URLs */}
+            <div className="rounded-2xl border border-border bg-card">
+              <button
+                type="button"
+                onClick={() => setUrlsPanelOpen((v) => !v)}
+                className="flex w-full cursor-pointer items-center justify-between px-3 py-2.5 text-xs font-semibold text-foreground"
+              >
+                <span className="flex items-center gap-1.5">
+                  {urlsPanelOpen ? <ChevronDown className="size-3.5 text-muted-foreground" /> : <ChevronRight className="size-3.5 text-muted-foreground" />}
+                  <Link2 className="size-3.5 text-muted-foreground" />
+                  <span>粘贴多个会话链接批量抓取</span>
+                </span>
+                <span className="text-[11px] font-normal text-muted-foreground">复用登录态</span>
+              </button>
+              {urlsPanelOpen && (
+                <div className="space-y-2 border-t border-border/70 p-3">
+                  <textarea
+                    value={batchUrlsText}
+                    onChange={(e) => setBatchUrlsText(e.target.value)}
+                    rows={3}
+                    placeholder={"每行一条链接：\nhttps://chatgpt.com/c/xxxx\nhttps://chatgpt.com/c/yyyy"}
+                    className="w-full resize-none rounded-xl border border-input bg-background p-2 font-mono text-[11px] text-foreground outline-none focus:ring-2 focus:ring-ring"
+                  />
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    className="w-full rounded-full"
+                    disabled={isExporting || !batchUrlsText.trim()}
+                    onClick={() => { void collectUrlsToLibrary(); }}
+                  >
+                    抓取链接并存入素材库
+                  </Button>
+                </div>
+              )}
+            </div>
+          </section>
+        )}
+      </main>
+
+      {/* Collapsible Export Settings Drawer (Current Mode only) */}
+      {panelMode === "current" && settingsOpen && (
+        <section aria-label="导出设置" className="w-full shrink-0 border-t border-border bg-card px-3 py-2.5 text-xs shadow-[0_-4px_16px_rgba(0,0,0,0.06)]">
+          <div className="mb-2 flex items-center justify-between">
+            <span className="font-semibold text-foreground">单页快捷导出设置</span>
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(false)}
+              className="cursor-pointer rounded-md p-1 text-muted-foreground hover:bg-secondary"
+              aria-label="关闭导出设置"
+            >
+              <X className="size-3.5" />
+            </button>
+          </div>
+          <div className="space-y-2">
+            <div className="grid grid-cols-2 gap-1 rounded-full bg-muted p-0.5">
+              <button
+                type="button"
+                onClick={() => updateSettings({ splitMode: "single" })}
+                className={`cursor-pointer rounded-full px-2 py-1 text-[11.5px] font-medium ${
+                  settings.splitMode === "single" ? "bg-tab-active text-foreground shadow-xs" : "text-muted-foreground"
+                }`}
+              >
+                合并单文件
+              </button>
+              <button
+                type="button"
+                onClick={() => updateSettings({ splitMode: "per-message" })}
+                className={`cursor-pointer rounded-full px-2 py-1 text-[11.5px] font-medium ${
+                  settings.splitMode === "per-message" ? "bg-tab-active text-foreground shadow-xs" : "text-muted-foreground"
+                }`}
+              >
+                每条独立文件
+              </button>
+            </div>
+            {settings.splitMode === "per-message" && (
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-background/60 p-2">
+                <Select
+                  className="h-7 flex-1 rounded-lg pl-2 pr-6 text-xs"
+                  value={settings.perMessageNaming}
+                  onChange={(e) => updateSettings({ perMessageNaming: e.target.value as PerMessageNaming })}
+                >
+                  <option value="index-title">序号 + 标题</option>
+                  <option value="index-role">序号 + 角色</option>
+                  <option value="title-only">仅标题</option>
+                </Select>
+                <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-[11px]">
+                  <Checkbox checked={settings.includeIndex} onChange={(e) => updateSettings({ includeIndex: e.target.checked })} />
+                  <span>目录页</span>
+                </label>
+              </div>
+            )}
+            <label className="flex cursor-pointer items-center justify-between gap-2">
+              <span className="text-[11.5px] text-foreground">导出完成后自动重置选择</span>
+              <Checkbox checked={settings.resetSelectionAfterExport} onChange={(e) => updateSettings({ resetSelectionAfterExport: e.target.checked })} />
+            </label>
           </div>
         </section>
       )}
 
-      {/* Fixed bottom export footer with live progress bar */}
-      <footer className="w-full shrink-0 border-t border-border bg-card px-3 py-2.5">
+      {/* Mode-Aware Uncluttered Footer */}
+      <footer className="w-full shrink-0 border-t border-border bg-card px-3 py-2.5 space-y-2">
         {exportProgress && (
-          <div className="mb-2 space-y-1" role="status" aria-live="polite">
+          <div className="space-y-1" role="status" aria-live="polite">
             <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
               <span className="truncate">{exportProgress.label}</span>
               <span className="shrink-0 font-mono">{progressPercent}%</span>
             </div>
             <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-              <div
-                className="h-full rounded-full bg-primary transition-[width] duration-200"
-                style={{ width: `${progressPercent}%` }}
-              />
+              <div className="h-full rounded-full bg-primary transition-[width] duration-200" style={{ width: `${progressPercent}%` }} />
             </div>
           </div>
         )}
-        <div className="flex min-w-0 items-center gap-1.5">
-          <Select
-            className="min-w-0 flex-1 rounded-full pl-3.5 pr-9"
-            value={format}
-            disabled={isExporting}
-            onChange={(event) => setFormat(event.target.value as ExportFormat)}
-            aria-label="导出格式"
-          >
-            <option value="html-package">HTML 资源包</option>
-            <option value="mdx-package">MDX 资源包</option>
-            <option value="markdown-package">Markdown 资源包</option>
-            <option value="markdown">Markdown</option>
-          </Select>
-          <Button
-            variant={settingsOpen || settings.splitMode === "per-message" ? "secondary" : "outline"}
-            size="md"
-            className="shrink-0 gap-1 rounded-full px-3 text-xs"
-            disabled={isExporting}
-            onClick={() => setSettingsOpen((open) => !open)}
-            aria-expanded={settingsOpen}
-            title="展开/收起导出设置"
-          >
-            <svg
-              className="size-3.5 shrink-0"
-              viewBox="0 0 16 16"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
+
+        {panelMode === "current" ? (
+          <div className="space-y-2">
+            {/* Row 1: Primary multi-session action (spacious, full width) */}
+            <Button
+              variant="default"
+              className="w-full gap-1.5 rounded-full"
+              disabled={pageBlocked || !selected.length || isExporting}
+              onClick={() => { void saveCurrentToSourceLibrary(); }}
             >
-              <path d="M2.5 4h11M2.5 8h11M2.5 12h11" />
-              <circle cx="5.5" cy="4" r="1.4" fill="currentColor" />
-              <circle cx="10.5" cy="8" r="1.4" fill="currentColor" />
-              <circle cx="6.5" cy="12" r="1.4" fill="currentColor" />
-            </svg>
-            <span>{settings.splitMode === "per-message" ? "分文件" : "设置"}</span>
-          </Button>
-          <Button
-            className="shrink-0 rounded-full px-4"
-            disabled={pageBlocked || !selected.length || isExporting}
-            onClick={download}
-          >
-            {isExporting ? "导出中…" : `导出${selected.length > 0 ? ` (${selected.length})` : ""}`}
-          </Button>
-        </div>
+              <FolderPlus className="size-3.5" />
+              <span>{isExporting ? "处理中…" : `存入素材库${selected.length > 0 ? `（已选 ${selected.length} 条）` : ""}`}</span>
+            </Button>
+
+            {/* Row 2: Quick single-page direct export */}
+            <div className="flex min-w-0 items-center gap-1.5">
+              <Select
+                className="min-w-0 flex-1 rounded-full pl-3 pr-8 text-xs"
+                value={format}
+                disabled={isExporting}
+                onChange={(e) => setFormat(e.target.value as ExportFormat)}
+                aria-label="单页导出格式"
+              >
+                <option value="html-package">HTML 资源包</option>
+                <option value="markdown-package">Markdown 资源包</option>
+                <option value="mdx-package">MDX 资源包</option>
+                <option value="markdown">Markdown</option>
+                <option value="source-package">原始素材包 (-source.zip)</option>
+              </Select>
+              <Button
+                variant={settingsOpen || settings.splitMode === "per-message" ? "secondary" : "outline"}
+                size="md"
+                className="shrink-0 rounded-full px-2.5 text-xs"
+                disabled={isExporting}
+                onClick={() => setSettingsOpen((v) => !v)}
+                title="单页导出设置"
+                aria-label="单页导出设置"
+              >
+                <Settings2 className="size-3.5" />
+              </Button>
+              <Button
+                variant="outline"
+                size="md"
+                className="shrink-0 gap-1 rounded-full px-3.5 text-xs"
+                disabled={pageBlocked || !selected.length || isExporting}
+                onClick={download}
+              >
+                <Download className="size-3.5" />
+                <span>导出</span>
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-2">
+            <Button
+              variant="default"
+              className="w-full gap-1.5 rounded-full"
+              disabled={isExporting}
+              onClick={openStudioTab}
+            >
+              <span>在 Studio 工作台编排与导出</span>
+              <ArrowRight className="size-3.5" />
+            </Button>
+            <div className="flex items-center gap-1.5">
+              <Button
+                variant="outline"
+                size="sm"
+                className="flex-1 gap-1.5 rounded-full"
+                disabled={isExporting || savedSources.length === 0}
+                onClick={() => { void exportLibrarySourcesZip(); }}
+              >
+                <Archive className="size-3.5" />
+                <span>导出素材源包 (-source.zip)</span>
+              </Button>
+              {savedSources.length > 0 && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="gap-1 rounded-full text-destructive hover:text-destructive"
+                  disabled={isExporting}
+                  onClick={() => { void clearLibrary(); }}
+                >
+                  <Trash2 className="size-3.5" />
+                  <span>清空</span>
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
       </footer>
     </div>
   );

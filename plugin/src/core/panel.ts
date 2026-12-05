@@ -19,8 +19,13 @@ export type ConversationTabState = {
 export function normalizeExportSettings(raw: unknown): ExportSettings {
   if (!raw || typeof raw !== "object") return { ...DEFAULT_EXPORT_SETTINGS };
   const record = raw as Record<string, unknown>;
+  const splitMode = record.splitMode === "per-message"
+    || record.splitMode === "per-lesson"
+    || record.splitMode === "per-chapter"
+    ? record.splitMode
+    : "single";
   return {
-    splitMode: record.splitMode === "per-message" ? "per-message" : "single",
+    splitMode,
     perMessageNaming: record.perMessageNaming === "index-role" || record.perMessageNaming === "title-only"
       ? record.perMessageNaming
       : "index-title",

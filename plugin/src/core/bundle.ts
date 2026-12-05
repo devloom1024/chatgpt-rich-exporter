@@ -33,6 +33,7 @@ export type PerMessageFileDescriptor = {
   excerpt: string;
   filename: string;
   path: string;
+  chapterTitle?: string;
 };
 
 function roleDisplayName(role: MessageRole): string {
@@ -109,6 +110,7 @@ function extractPlainExcerpt(message: Message, splitMarkdown?: string, maxLen = 
 }
 
 export function extractMessageTitle(message: Message, splitMarkdown?: string): string {
+  if (message.customTitle?.trim()) return message.customTitle.trim();
   const headingCandidates: Array<string | undefined> = [
     splitMarkdown,
     message.interactive?.fallbackMarkdown
@@ -163,7 +165,8 @@ export function buildPerMessageFileDescriptors(
       title: rawTitle,
       excerpt,
       filename,
-      path: `messages/${filename}`
+      path: `messages/${filename}`,
+      ...(message.chapterTitle ? { chapterTitle: message.chapterTitle } : {})
     };
   });
 }
@@ -258,6 +261,11 @@ function encodeRelHref(path: string): string {
   return path.split("/").map((seg) => encodeURIComponent(seg)).join("/");
 }
 
+function hasMultipleChapters(descriptors: PerMessageFileDescriptor[]): boolean {
+  const names = new Set(descriptors.map((d) => d.chapterTitle).filter(Boolean));
+  return names.size >= 2;
+}
+
 function buildMarkdownIndex(title: string, descriptors: PerMessageFileDescriptor[]): string {
   const lines = [
     `# ${title || "ChatGPT 对话导出"}`,
@@ -265,7 +273,14 @@ function buildMarkdownIndex(title: string, descriptors: PerMessageFileDescriptor
     `共导出 ${descriptors.length} 条消息（每条消息独立文件）：`,
     ""
   ];
+  const groupByChapter = hasMultipleChapters(descriptors);
+  let lastChapter: string | undefined;
   descriptors.forEach((item, index) => {
+    if (groupByChapter && item.chapterTitle && item.chapterTitle !== lastChapter) {
+      if (lastChapter !== undefined) lines.push("");
+      lines.push(`## ${item.chapterTitle}`, "");
+      lastChapter = item.chapterTitle;
+    }
     const label = `${index + 1}. [${roleDisplayName(item.role)}] ${item.title}`;
     lines.push(`- [${label}](./${encodeRelHref(item.path)})`);
   });
@@ -508,6 +523,8 @@ function buildHtmlIndexPage(
   descriptors: PerMessageFileDescriptor[]
 ): string {
   const safeTitle = escapeHtml(title || "ChatGPT 对话导出");
+  const groupByChapter = hasMultipleChapters(descriptors);
+  let lastChapter: string | undefined;
   const cards = descriptors.map((item, index) => {
     const roleText = escapeHtml(roleDisplayName(item.role));
     const roleClass = item.role === "assistant" ? "is-assistant" : "is-user";
@@ -515,7 +532,11 @@ function buildHtmlIndexPage(
     const safeExcerpt = item.excerpt && item.excerpt !== item.title
       ? `<p class="index-card-excerpt">${escapeHtml(item.excerpt)}</p>`
       : "";
+    const chapterHeading = groupByChapter && item.chapterTitle && item.chapterTitle !== lastChapter
+      ? (lastChapter = item.chapterTitle, `<h2 class="index-chapter-heading">${escapeHtml(item.chapterTitle)}</h2>`)
+      : "";
     return [
+      chapterHeading,
       `<a class="index-card" href="./${encodeRelHref(item.path)}">`,
       `  <div class="index-card-meta">`,
       `    <span class="index-card-num">#${index + 1}</span>`,
@@ -529,6 +550,8 @@ function buildHtmlIndexPage(
 
   const indexCss = `
 .index-list { display: flex; flex-direction: column; gap: 12px; }
+.index-chapter-heading { margin: 18px 0 4px; font-size: 16px; font-weight: 700; color: var(--dil-title); padding-bottom: 6px; border-bottom: 1px solid var(--dil-border); }
+.index-chapter-heading:first-child { margin-top: 4px; }
 .index-card { display: block; padding: 14px 16px; border-radius: 14px; border: 1px solid var(--dil-border); background: var(--dil-card-bg); text-decoration: none; color: inherit; transition: border-color 0.15s ease, transform 0.15s ease; }
 .index-card:hover { border-color: var(--dil-title); transform: translateY(-1px); }
 .index-card-meta { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 12px; }
@@ -777,11 +800,18 @@ export function createMdxBundle(
       "",
       "## 直接预览方式",
       "- **VS Code**：安装 `MDX Preview` 插件并打开此文件夹（确认信任工作区 / Trusted Mode），直接预览 `messages/` 下任意 `.mdx` 文件即可，无需 `npm install`。",
-      "- **本项目 mdx-preview**：直接将导出的 `.zip` 拖入预览页面即可。"
+      "- **ChatGPT Export Studio**：直接将导出的 `.zip` 拖入 Studio 页面即可预览、合并多会话或再编辑。"
     ];
     if (includeIndex) {
       readmeLines.push("", "## 消息索引", "");
+      const groupByChapter = hasMultipleChapters(descriptors);
+      let lastChapter: string | undefined;
       descriptors.forEach((item, index) => {
+        if (groupByChapter && item.chapterTitle && item.chapterTitle !== lastChapter) {
+          if (lastChapter !== undefined) readmeLines.push("");
+          readmeLines.push(`### ${item.chapterTitle}`, "");
+          lastChapter = item.chapterTitle;
+        }
         readmeLines.push(`- [${index + 1}. [${roleDisplayName(item.role)}] ${item.title}](./${encodeRelHref(item.path)})`);
       });
     }
@@ -877,7 +907,7 @@ export function createMdxBundle(
         "",
         "## 直接预览方式",
         "- **VS Code**：安装 `MDX Preview` 插件并打开此文件夹（确认信任工作区 / Trusted Mode），直接预览 `conversation.mdx` 即可渲染图集与交互组件，无需 `npm install`。",
-        "- **本项目 mdx-preview**：直接将导出的 `.zip` 拖入预览页面即可。",
+        "- **ChatGPT Export Studio**：直接将导出的 `.zip` 拖入 Studio 页面即可预览、合并多会话或再编辑。",
         "- **Obsidian**：Obsidian 原生不支持 `.mdx`，如需导入 Obsidian 笔记库，建议使用插件的「Markdown 资源包」导出格式。"
       ].join("\n") + "\n"
     },

@@ -2,8 +2,8 @@
 
 English | [简体中文](./README.md)
 
-A Chrome Manifest V3 extension and local MDX preview workbench for exporting rich, interactive ChatGPT conversations.  
-Supports **regular chats (`/c/*`), Projects / GPTs (`/g/*/c/*`), temporary chats, and shared links (`/share/*`)**—faithfully preserving **interactive widgets, bar charts, flowcharts, timelines, SVG diagrams, Bento image galleries, and offline full-resolution images** into ready-to-use **HTML, VS Code MDX, and Obsidian Markdown** bundles.
+A Chrome Manifest V3 extension and pure-local static web tutorial studio (**ChatGPT Export Studio**) for exporting and organizing rich, interactive ChatGPT conversations.  
+Supports **regular chats (`/c/*`), Projects / GPTs (`/g/*/c/*`), temporary chats, and shared links (`/share/*`)**—with multi-session staging, batch tab/URL collection, lossless source packages (`*-source.zip`), and offline **HTML, VS Code MDX, and Obsidian Markdown** bundles.
 
 ---
 
@@ -26,9 +26,10 @@ Supports **regular chats (`/c/*`), Projects / GPTs (`/g/*/c/*`), temporary chats
 
 | Format | Filename | Best For | How to Open |
 | :--- | :--- | :--- | :--- |
+| **Source Package** | `<title>-source.zip` | Lossless backup, multi-session merging, and editing outside the extension | Drag into standalone or extension-embedded **ChatGPT Export Studio** |
 | **HTML Bundle** | `<title>-html.zip` | 100% offline archival & sharing with full interactivity | Unzip and double-click `index.html` |
-| **MDX Bundle** | `<title>-mdx.zip` | VS Code MDX Preview, Next.js / Astro / Docusaurus docs | Open folder in VS Code with `MDX Preview` (Trusted Mode), or drop `.zip` into `mdx-preview` |
-| **Markdown Bundle** | `<title>-markdown.zip` | Obsidian / Typora offline knowledge base | Unzip into your Obsidian Vault and open `conversation.md` |
+| **MDX Bundle** | `<title>-mdx.zip` | VS Code MDX Preview, Next.js / Astro / Docusaurus docs | Open folder in VS Code with `MDX Preview` (Trusted Mode), or drop `.zip` into **ChatGPT Export Studio** |
+| **Markdown Bundle** | `<title>-markdown.zip` | Obsidian / Typora offline knowledge base | Unzip into your Obsidian Vault and open `conversation.md` / `index.md` |
 | **Markdown** | `<title>.md` | Quick plain-text / lightweight archival | Any Markdown editor |
 
 ---
@@ -49,13 +50,13 @@ npm run build:plugin
 
 Load `plugin/.output/chrome-mv3` in `chrome://extensions`.
 
-### Launch Local MDX Preview Workbench
+### Launch Local Static Web Studio
 
 ```bash
-npm run dev:mdx
+npm run dev:studio
 ```
 
-Open `http://127.0.0.1:4175/` and drag-and-drop any exported `*-mdx.zip`, `.mdx`, or `conversation-data.json`.
+Open `http://127.0.0.1:4175/` and drag-and-drop one or more exported `*-source.zip`, `*-mdx.zip`, `*-html.zip`, `.json`, or `.mdx` files—or click **Studio** directly inside the extension Side Panel.
 
 ---
 

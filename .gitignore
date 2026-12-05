@@ -4,4 +4,5 @@ coverage/
 .wxt/
 .runtime-dist/
 dist/
+plugin/public/studio-sandbox/
 .DS_Store
