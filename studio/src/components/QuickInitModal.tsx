@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { ArrowDown, ArrowUp, Sparkles, X } from "lucide-react";
 import type { LessonInitStrategy, SourceConversation, SourceSortOrder } from "@core/contracts";
 import { sortSources } from "@core/textbook";
 import { Button } from "./ui";
@@ -62,13 +63,16 @@ export function QuickInitModal({
       >
         <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
           <div>
-            <h2 className="text-sm font-semibold text-foreground">⚡ 从素材库快速生成章节</h2>
+            <h2 className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
+              <Sparkles className="size-4" />
+              <span>从素材库快速生成章节</span>
+            </h2>
             <p className="mt-0.5 text-[11px] text-muted-foreground">
               选定会话顺序与建讲方式，一键铺出初始章节目录，后续可任意拖拽拆分与精修
             </p>
           </div>
-          <button type="button" onClick={onClose} className="cursor-pointer rounded-lg px-2 py-1 text-xs text-muted-foreground hover:bg-secondary">
-            ✕
+          <button type="button" onClick={onClose} aria-label="关闭" className="cursor-pointer rounded-lg p-1 text-muted-foreground hover:bg-secondary">
+            <X className="size-4" />
           </button>
         </div>
 
@@ -125,17 +129,19 @@ export function QuickInitModal({
                         type="button"
                         disabled={idx === 0}
                         onClick={() => moveSource(idx, -1)}
-                        className="cursor-pointer rounded px-1.5 py-0.5 text-[10.5px] text-muted-foreground hover:bg-background hover:text-foreground disabled:opacity-30"
+                        aria-label="上移"
+                        className="cursor-pointer rounded p-1 text-muted-foreground hover:bg-background hover:text-foreground disabled:opacity-30"
                       >
-                        ↑
+                        <ArrowUp className="size-3.5" />
                       </button>
                       <button
                         type="button"
                         disabled={idx === displayedSources.length - 1}
                         onClick={() => moveSource(idx, 1)}
-                        className="cursor-pointer rounded px-1.5 py-0.5 text-[10.5px] text-muted-foreground hover:bg-background hover:text-foreground disabled:opacity-30"
+                        aria-label="下移"
+                        className="cursor-pointer rounded p-1 text-muted-foreground hover:bg-background hover:text-foreground disabled:opacity-30"
                       >
-                        ↓
+                        <ArrowDown className="size-3.5" />
                       </button>
                     </div>
                   </div>

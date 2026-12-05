@@ -1,5 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  BookOpen,
+  ChevronDown,
+  Download,
+  Library,
+  PanelLeft,
+  PanelLeftClose,
+  Plus,
+  Sparkles,
+  Trash2,
+  Upload,
+  X
+} from "lucide-react";
+import {
   DEFAULT_EXPORT_SETTINGS,
   type Block,
   type ExportFormat,
@@ -206,7 +219,7 @@ export function App() {
         setRightDrawerTab("sources");
         flashBanner(
           `已将 ${addedSources.length} 个会话存入全局素材库（未修改当前教材目录）`,
-          "⚡ 立即转为章节",
+          "立即转为章节",
           () => {
             setQuickInitInitialIds(addedIds);
             setQuickInitOpen(true);
@@ -348,8 +361,9 @@ export function App() {
               className="h-7 w-7 px-0"
               onClick={() => setSidebarOpen((v) => !v)}
               title={sidebarOpen ? "收起目录" : "展开目录"}
+              aria-label={sidebarOpen ? "收起目录" : "展开目录"}
             >
-              ☰
+              {sidebarOpen ? <PanelLeftClose className="size-4" /> : <PanelLeft className="size-4" />}
             </Button>
 
             <div className="relative">
@@ -357,10 +371,11 @@ export function App() {
                 variant="secondary"
                 size="sm"
                 onClick={() => setBookMenuOpen((v) => !v)}
-                className="gap-1"
+                className="gap-1.5"
               >
+                <BookOpen className="size-3.5" />
                 <span>教材库</span>
-                <span className="text-[10px] text-muted-foreground">▾</span>
+                <ChevronDown className="size-3 text-muted-foreground" />
               </Button>
               {bookMenuOpen && (
                 <>
@@ -368,8 +383,9 @@ export function App() {
                   <div className="absolute left-0 top-9 z-40 w-72 overflow-hidden rounded-2xl border border-border bg-card p-2 shadow-xl">
                     <div className="flex items-center justify-between px-2 py-1.5">
                       <span className="text-[11px] font-semibold text-muted-foreground">本地教材 ({books.length})</span>
-                      <Button size="sm" variant="default" className="h-6 px-2.5 text-[11px]" onClick={handleCreateNewBook}>
-                        + 新建空白教材
+                      <Button size="sm" variant="default" className="h-6 gap-1 px-2.5 text-[11px]" onClick={handleCreateNewBook}>
+                        <Plus className="size-3" />
+                        <span>新建空白教材</span>
                       </Button>
                     </div>
                     <div className="mt-1 max-h-60 space-y-0.5 overflow-y-auto">
@@ -397,9 +413,11 @@ export function App() {
                                   e.stopPropagation();
                                   void handleDeleteBook(b.id);
                                 }}
-                                className="cursor-pointer rounded px-1.5 py-0.5 text-[10.5px] text-muted-foreground opacity-0 hover:bg-destructive/10 hover:text-destructive group-hover:opacity-100"
+                                title="删除教材"
+                                aria-label={`删除教材 ${b.title}`}
+                                className="cursor-pointer rounded p-1 text-muted-foreground opacity-0 hover:bg-destructive/10 hover:text-destructive group-hover:opacity-100"
                               >
-                                删
+                                <Trash2 className="size-3.5" />
                               </button>
                             </div>
                           );
@@ -454,23 +472,28 @@ export function App() {
                 e.target.value = "";
               }}
             />
-            <Button variant="outline" size="sm" onClick={() => fileInputRef.current?.click()}>
-              + 导入素材
+            <Button variant="outline" size="sm" className="gap-1.5" onClick={() => fileInputRef.current?.click()}>
+              <Upload className="size-3.5" />
+              <span>导入素材</span>
             </Button>
             <Button
               variant={rightDrawerOpen ? "secondary" : "outline"}
               size="sm"
+              className="gap-1.5"
               onClick={() => setRightDrawerOpen((v) => !v)}
             >
-              素材库 ({sourcesList.length})
+              <Library className="size-3.5" />
+              <span>素材库 ({sourcesList.length})</span>
             </Button>
             <Button
               variant="default"
               size="sm"
+              className="gap-1.5"
               disabled={stats.includedLessons === 0}
               onClick={() => setExportModalOpen(true)}
             >
-              导出 ▾
+              <Download className="size-3.5" />
+              <span>导出</span>
             </Button>
           </div>
         </header>
@@ -488,8 +511,9 @@ export function App() {
             <span>{error || statusBanner?.message}</span>
             <div className="flex items-center gap-2">
               {!error && statusBanner?.actionLabel && statusBanner.onAction && (
-                <Button size="sm" variant="default" className="h-6 px-2.5 text-[11px]" onClick={statusBanner.onAction}>
-                  {statusBanner.actionLabel}
+                <Button size="sm" variant="default" className="h-6 gap-1 px-2.5 text-[11px]" onClick={statusBanner.onAction}>
+                  <Sparkles className="size-3" />
+                  <span>{statusBanner.actionLabel}</span>
                 </Button>
               )}
               <button
@@ -498,9 +522,10 @@ export function App() {
                   setError("");
                   setStatusBanner(null);
                 }}
-                className="cursor-pointer rounded px-1.5 py-0.5 text-[11px] opacity-70 hover:opacity-100"
+                aria-label="关闭提示"
+                className="cursor-pointer rounded p-0.5 opacity-70 hover:opacity-100"
               >
-                ✕
+                <X className="size-3.5" />
               </button>
             </div>
           </div>

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Download, X } from "lucide-react";
 import type { ExportFormat, ExportSettings, ExportSplitMode } from "@core/contracts";
 import { Button } from "./ui";
 
@@ -82,8 +83,8 @@ export function ExportModal({
               当前包含 {chapterCount} 章 · {lessonCount} 讲（已自动应用块级裁剪与正文改写）
             </p>
           </div>
-          <button type="button" onClick={onClose} className="cursor-pointer rounded-lg px-2 py-1 text-xs text-muted-foreground hover:bg-secondary">
-            ✕
+          <button type="button" onClick={onClose} aria-label="关闭" className="cursor-pointer rounded-lg p-1 text-muted-foreground hover:bg-secondary">
+            <X className="size-4" />
           </button>
         </div>
 
@@ -158,7 +159,10 @@ export function ExportModal({
 
         <div className="flex items-center justify-end gap-2 border-t border-border px-5 py-3">
           <Button variant="ghost" onClick={onClose}>取消</Button>
-          <Button onClick={handleConfirm}>开始导出</Button>
+          <Button className="gap-1.5" onClick={handleConfirm}>
+            <Download className="size-3.5" />
+            <span>开始导出</span>
+          </Button>
         </div>
       </div>
     </div>

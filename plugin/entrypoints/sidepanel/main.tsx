@@ -1,5 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import {
+  Archive,
+  ArrowLeft,
+  ArrowRight,
+  ChevronDown,
+  ChevronRight,
+  Download,
+  ExternalLink,
+  FolderPlus,
+  Layers,
+  Link2,
+  RefreshCw,
+  Scissors,
+  Settings2,
+  Trash2,
+  X
+} from "lucide-react";
 import { Button, Checkbox, Select } from "../../src/components/ui";
 import { localizeDocumentImages, type AssetProgress } from "../../src/core/assets";
 import {
@@ -1163,8 +1180,9 @@ function App() {
               disabled={loading}
               onClick={refresh}
               title="刷新"
+              aria-label="刷新当前对话"
             >
-              ↻
+              <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} />
             </Button>
             <Button
               variant="default"
@@ -1179,7 +1197,7 @@ function App() {
                   {savedSources.length}
                 </span>
               )}
-              <span className="text-[10px]">↗</span>
+              <ExternalLink className="size-3" />
             </Button>
           </div>
         </div>
@@ -1259,9 +1277,11 @@ function App() {
                 <button
                   type="button"
                   onClick={() => updateSubView("preview")}
-                  className="cursor-pointer rounded-full border border-border bg-secondary px-2.5 py-0.5 text-[11px] font-medium text-foreground hover:bg-accent lg:hidden"
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border bg-secondary px-2.5 py-0.5 text-[11px] font-medium text-foreground hover:bg-accent lg:hidden"
                 >
-                  预览裁剪 {selected.length > 0 ? `(${selected.length})` : ""} →
+                  <Scissors className="size-3" />
+                  <span>预览裁剪 {selected.length > 0 ? `(${selected.length})` : ""}</span>
+                  <ArrowRight className="size-3" />
                 </button>
               </div>
 
@@ -1364,9 +1384,10 @@ function App() {
               <button
                 type="button"
                 onClick={() => updateSubView("messages")}
-                className="cursor-pointer rounded-full border border-border bg-secondary px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-accent lg:hidden"
+                className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border bg-secondary px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-accent lg:hidden"
               >
-                ← 返回列表
+                <ArrowLeft className="size-3" />
+                <span>返回列表</span>
               </button>
               <span className="truncate text-xs font-medium text-foreground">预览裁剪</span>
               {selectedExcludedCount > 0 && (
@@ -1449,9 +1470,11 @@ function App() {
                       <button
                         type="button"
                         onClick={() => { void removeSource(src.id); }}
-                        className="cursor-pointer rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                        title="移出素材库"
+                        aria-label={`移除 ${src.document.title || src.id}`}
+                        className="cursor-pointer rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                       >
-                        移除
+                        <Trash2 className="size-3.5" />
                       </button>
                     </div>
                   ))}
@@ -1466,7 +1489,11 @@ function App() {
                 onClick={() => setTabsPanelOpen((v) => !v)}
                 className="flex w-full cursor-pointer items-center justify-between px-3 py-2.5 text-xs font-semibold text-foreground"
               >
-                <span>{tabsPanelOpen ? "▾" : "▸"} 批量采集已打开的 ChatGPT 标签页</span>
+                <span className="flex items-center gap-1.5">
+                  {tabsPanelOpen ? <ChevronDown className="size-3.5 text-muted-foreground" /> : <ChevronRight className="size-3.5 text-muted-foreground" />}
+                  <Layers className="size-3.5 text-muted-foreground" />
+                  <span>批量采集已打开的 ChatGPT 标签页</span>
+                </span>
                 <span className="text-[11px] font-normal text-muted-foreground">扫描当前窗口</span>
               </button>
               {tabsPanelOpen && (
@@ -1523,7 +1550,11 @@ function App() {
                 onClick={() => setUrlsPanelOpen((v) => !v)}
                 className="flex w-full cursor-pointer items-center justify-between px-3 py-2.5 text-xs font-semibold text-foreground"
               >
-                <span>{urlsPanelOpen ? "▾" : "▸"} 粘贴多个会话链接批量抓取</span>
+                <span className="flex items-center gap-1.5">
+                  {urlsPanelOpen ? <ChevronDown className="size-3.5 text-muted-foreground" /> : <ChevronRight className="size-3.5 text-muted-foreground" />}
+                  <Link2 className="size-3.5 text-muted-foreground" />
+                  <span>粘贴多个会话链接批量抓取</span>
+                </span>
                 <span className="text-[11px] font-normal text-muted-foreground">复用登录态</span>
               </button>
               {urlsPanelOpen && (
@@ -1559,10 +1590,10 @@ function App() {
             <button
               type="button"
               onClick={() => setSettingsOpen(false)}
-              className="cursor-pointer rounded-md px-1.5 py-0.5 text-muted-foreground hover:bg-secondary"
+              className="cursor-pointer rounded-md p-1 text-muted-foreground hover:bg-secondary"
               aria-label="关闭导出设置"
             >
-              ✕
+              <X className="size-3.5" />
             </button>
           </div>
           <div className="space-y-2">
@@ -1630,11 +1661,12 @@ function App() {
             {/* Row 1: Primary multi-session action (spacious, full width) */}
             <Button
               variant="default"
-              className="w-full rounded-full"
+              className="w-full gap-1.5 rounded-full"
               disabled={pageBlocked || !selected.length || isExporting}
               onClick={() => { void saveCurrentToSourceLibrary(); }}
             >
-              {isExporting ? "处理中…" : `+ 存入素材库${selected.length > 0 ? `（已选 ${selected.length} 条）` : ""}`}
+              <FolderPlus className="size-3.5" />
+              <span>{isExporting ? "处理中…" : `存入素材库${selected.length > 0 ? `（已选 ${selected.length} 条）` : ""}`}</span>
             </Button>
 
             {/* Row 2: Quick single-page direct export */}
@@ -1659,17 +1691,19 @@ function App() {
                 disabled={isExporting}
                 onClick={() => setSettingsOpen((v) => !v)}
                 title="单页导出设置"
+                aria-label="单页导出设置"
               >
-                ⚙
+                <Settings2 className="size-3.5" />
               </Button>
               <Button
                 variant="outline"
                 size="md"
-                className="shrink-0 rounded-full px-3.5 text-xs"
+                className="shrink-0 gap-1 rounded-full px-3.5 text-xs"
                 disabled={pageBlocked || !selected.length || isExporting}
                 onClick={download}
               >
-                直接导出
+                <Download className="size-3.5" />
+                <span>导出</span>
               </Button>
             </div>
           </div>
@@ -1677,31 +1711,34 @@ function App() {
           <div className="space-y-2">
             <Button
               variant="default"
-              className="w-full rounded-full"
+              className="w-full gap-1.5 rounded-full"
               disabled={isExporting}
               onClick={openStudioTab}
             >
-              在 Studio 工作台编排与导出 →
+              <span>在 Studio 工作台编排与导出</span>
+              <ArrowRight className="size-3.5" />
             </Button>
             <div className="flex items-center gap-1.5">
               <Button
                 variant="outline"
                 size="sm"
-                className="flex-1 rounded-full"
+                className="flex-1 gap-1.5 rounded-full"
                 disabled={isExporting || savedSources.length === 0}
                 onClick={() => { void exportLibrarySourcesZip(); }}
               >
-                导出素材源包 (-source.zip)
+                <Archive className="size-3.5" />
+                <span>导出素材源包 (-source.zip)</span>
               </Button>
               {savedSources.length > 0 && (
                 <Button
                   variant="ghost"
                   size="sm"
-                  className="rounded-full text-destructive hover:text-destructive"
+                  className="gap-1 rounded-full text-destructive hover:text-destructive"
                   disabled={isExporting}
                   onClick={() => { void clearLibrary(); }}
                 >
-                  清空
+                  <Trash2 className="size-3.5" />
+                  <span>清空</span>
                 </Button>
               )}
             </div>

@@ -1,4 +1,18 @@
 import { useMemo } from "react";
+import {
+  ArrowDown,
+  ArrowUp,
+  BookOpen,
+  Eye,
+  EyeOff,
+  FilePlus2,
+  Library,
+  Pencil,
+  Plus,
+  Sparkles,
+  Trash2,
+  Upload
+} from "lucide-react";
 import type {
   LessonBlock,
   SourceConversation,
@@ -83,8 +97,8 @@ export function LessonCanvas({
     return (
       <section className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-6 py-16 text-center">
         <div className="max-w-lg space-y-4">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-border bg-card text-xl shadow-xs">
-            📘
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-border bg-card text-foreground shadow-xs">
+            <BookOpen className="size-6 stroke-[1.6]" />
           </div>
           <h2 className="text-lg font-semibold text-foreground">
             开始编排《{book.title || "未命名教材"}》
@@ -96,14 +110,29 @@ export function LessonCanvas({
           <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
             {sourceList.length > 0 ? (
               <>
-                <Button onClick={onOpenQuickInit}>⚡ 从素材库快速生成目录</Button>
-                <Button variant="outline" onClick={onAddFirstChapter}>+ 手动新建第 1 章 / 第 1 讲</Button>
-                <Button variant="ghost" onClick={onOpenSourcesDrawer}>浏览素材库 ({sourceList.length})</Button>
+                <Button className="gap-1.5" onClick={onOpenQuickInit}>
+                  <Sparkles className="size-3.5" />
+                  <span>从素材库快速生成目录</span>
+                </Button>
+                <Button variant="outline" className="gap-1.5" onClick={onAddFirstChapter}>
+                  <Plus className="size-3.5" />
+                  <span>手动新建第 1 章 / 第 1 讲</span>
+                </Button>
+                <Button variant="ghost" className="gap-1.5" onClick={onOpenSourcesDrawer}>
+                  <Library className="size-3.5" />
+                  <span>浏览素材库 ({sourceList.length})</span>
+                </Button>
               </>
             ) : (
               <>
-                <Button onClick={onTriggerImport}>+ 导入会话源包 (-source.zip)</Button>
-                <Button variant="outline" onClick={onAddFirstChapter}>+ 手动新建空白章节</Button>
+                <Button className="gap-1.5" onClick={onTriggerImport}>
+                  <Upload className="size-3.5" />
+                  <span>导入会话源包 (-source.zip)</span>
+                </Button>
+                <Button variant="outline" className="gap-1.5" onClick={onAddFirstChapter}>
+                  <Plus className="size-3.5" />
+                  <span>手动新建空白章节</span>
+                </Button>
               </>
             )}
           </div>
@@ -198,15 +227,18 @@ export function LessonCanvas({
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
             {(totalExcludedInLesson > 0 || hideExcludedBlocks) && (
-              <Button variant="outline" size="sm" onClick={onToggleHideExcluded}>
-                {hideExcludedBlocks ? "显示已排除" : `隐藏已排除 (${totalExcludedInLesson})`}
+              <Button variant="outline" size="sm" className="gap-1.5" onClick={onToggleHideExcluded}>
+                {hideExcludedBlocks ? <Eye className="size-3.5" /> : <EyeOff className="size-3.5" />}
+                <span>{hideExcludedBlocks ? "显示已排除" : `隐藏已排除 (${totalExcludedInLesson})`}</span>
               </Button>
             )}
-            <Button variant="secondary" size="sm" onClick={() => onAddNoteToLesson(activeLesson.id)}>
-              + 插入笔记
+            <Button variant="secondary" size="sm" className="gap-1.5" onClick={() => onAddNoteToLesson(activeLesson.id)}>
+              <FilePlus2 className="size-3.5" />
+              <span>插入笔记</span>
             </Button>
-            <Button variant="outline" size="sm" onClick={onOpenSourcesDrawer}>
-              + 从素材库引用
+            <Button variant="outline" size="sm" className="gap-1.5" onClick={onOpenSourcesDrawer}>
+              <Library className="size-3.5" />
+              <span>从素材库引用</span>
             </Button>
           </div>
         </div>
@@ -295,9 +327,9 @@ export function LessonCanvas({
                           type="button"
                           onClick={() => onReorderBlock(activeLesson.id, blockIdx, blockIdx - 1)}
                           title="上移此块"
-                          className="cursor-pointer rounded px-1.5 py-0.5 text-muted-foreground hover:bg-secondary hover:text-foreground"
+                          className="cursor-pointer rounded p-1 text-muted-foreground hover:bg-secondary hover:text-foreground"
                         >
-                          ↑
+                          <ArrowUp className="size-3.5" />
                         </button>
                       )}
                       {blockIdx < activeLesson.blocks.length - 1 && (
@@ -305,29 +337,30 @@ export function LessonCanvas({
                           type="button"
                           onClick={() => onReorderBlock(activeLesson.id, blockIdx, blockIdx + 1)}
                           title="下移此块"
-                          className="cursor-pointer rounded px-1.5 py-0.5 text-muted-foreground hover:bg-secondary hover:text-foreground"
+                          className="cursor-pointer rounded p-1 text-muted-foreground hover:bg-secondary hover:text-foreground"
                         >
-                          ↓
+                          <ArrowDown className="size-3.5" />
                         </button>
                       )}
                       <button
                         type="button"
                         onClick={() => onEditBlock(activeLesson.id, block.id)}
-                        className={`cursor-pointer rounded px-2 py-0.5 font-medium transition-colors ${
+                        className={`inline-flex cursor-pointer items-center gap-1 rounded px-2 py-0.5 font-medium transition-colors ${
                           isSelectedForEdit
                             ? "bg-primary text-primary-foreground"
                             : "text-muted-foreground hover:bg-secondary hover:text-foreground"
                         }`}
                       >
-                        {isSelectedForEdit ? "编辑中" : "编辑"}
+                        <Pencil className="size-3" />
+                        <span>{isSelectedForEdit ? "编辑中" : "编辑"}</span>
                       </button>
                       <button
                         type="button"
                         onClick={() => onRemoveBlock(activeLesson.id, block.id)}
                         title="从此讲移出（不影响素材库原消息）"
-                        className="cursor-pointer rounded px-1.5 py-0.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                        className="cursor-pointer rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                       >
-                        移除
+                        <Trash2 className="size-3.5" />
                       </button>
                     </div>
                   </div>

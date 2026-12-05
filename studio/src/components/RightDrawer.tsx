@@ -1,4 +1,17 @@
 import { useMemo, useState } from "react";
+import {
+  Archive,
+  ChevronDown,
+  ChevronRight,
+  FilePlus2,
+  Plus,
+  RotateCcw,
+  Search,
+  Sparkles,
+  Trash2,
+  Upload,
+  X
+} from "lucide-react";
 import type {
   Block,
   LessonBlock,
@@ -138,9 +151,10 @@ export function RightDrawer({
           type="button"
           onClick={onClose}
           title="收起右侧抽屉"
-          className="cursor-pointer rounded-lg px-2 py-1 text-xs text-muted-foreground hover:bg-secondary hover:text-foreground"
+          aria-label="收起右侧抽屉"
+          className="cursor-pointer rounded-lg p-1 text-muted-foreground hover:bg-secondary hover:text-foreground"
         >
-          ✕
+          <X className="size-4" />
         </button>
       </div>
 
@@ -148,22 +162,27 @@ export function RightDrawer({
       {tab === "sources" && (
         <div className="flex min-h-0 flex-1 flex-col">
           <div className="shrink-0 space-y-2 border-b border-border p-3">
-            <Input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="搜索素材会话或消息标题…"
-              className="w-full"
-            />
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2.5 top-2 size-3.5 text-muted-foreground" />
+              <Input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="搜索素材会话或消息标题…"
+                className="w-full pl-8"
+              />
+            </div>
             <div className="flex items-center gap-1.5">
-              <Button variant="default" size="sm" className="flex-1" onClick={onTriggerImport}>
-                + 导入会话
+              <Button variant="default" size="sm" className="flex-1 gap-1" onClick={onTriggerImport}>
+                <Upload className="size-3.5" />
+                <span>导入会话</span>
               </Button>
-              <Button variant="secondary" size="sm" className="flex-1" disabled={!sources.length} onClick={onOpenQuickInit}>
-                ⚡ 批量生成
+              <Button variant="secondary" size="sm" className="flex-1 gap-1" disabled={!sources.length} onClick={onOpenQuickInit}>
+                <Sparkles className="size-3.5" />
+                <span>批量生成</span>
               </Button>
               {sources.length > 0 && (
-                <Button variant="outline" size="sm" onClick={onExportSourcesPack} title="备份导出全局素材库为源包">
-                  备份
+                <Button variant="outline" size="sm" className="gap-1 px-2.5" onClick={onExportSourcesPack} title="备份导出全局素材库为源包">
+                  <Archive className="size-3.5" />
                 </Button>
               )}
             </div>
@@ -192,7 +211,9 @@ export function RightDrawer({
                           className="min-w-0 flex-1 cursor-pointer text-left"
                         >
                           <div className="flex items-center gap-1.5">
-                            <span className="text-[10px] text-muted-foreground">{expanded ? "▾" : "▸"}</span>
+                            <span className="text-muted-foreground">
+                              {expanded ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+                            </span>
                             <span className="truncate text-xs font-semibold text-foreground">
                               {src.document.title || src.id}
                             </span>
@@ -217,16 +238,18 @@ export function RightDrawer({
                         <Button
                           variant="outline"
                           size="sm"
-                          className="h-6 px-2 text-[11px]"
+                          className="h-6 gap-1 px-2 text-[11px]"
                           onClick={() => onQuickCreateChapterFromSource(src)}
                           title="将此会话一键生成为当前教材的新章节"
                         >
-                          ⚡ 转为新章
+                          <Sparkles className="size-3" />
+                          <span>转为新章</span>
                         </Button>
                         <Button
                           variant="ghost"
                           size="sm"
-                          className="h-6 px-2 text-[11px] text-destructive hover:bg-destructive/10 hover:text-destructive"
+                          className="h-6 px-1.5 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                          title="删除此素材"
                           onClick={() => {
                             if (refBooks > 0 && !window.confirm(`此会话正被 ${refBooks} 本教材引用，删除后对应引用块将失效，确定删除吗？`)) {
                               return;
@@ -234,7 +257,7 @@ export function RightDrawer({
                             onDeleteSource(src.id);
                           }}
                         >
-                          删
+                          <Trash2 className="size-3.5" />
                         </Button>
                       </div>
                     </div>
@@ -270,20 +293,22 @@ export function RightDrawer({
                                 <Button
                                   variant="secondary"
                                   size="sm"
-                                  className="h-6 flex-1 px-2 text-[10.5px]"
+                                  className="h-6 flex-1 gap-1 px-2 text-[10.5px]"
                                   disabled={!activeLessonId}
                                   onClick={() => onAddMessageToCurrentLesson(src, msg.id)}
                                   title={activeLessonId ? "将此消息追加为当前讲的一个内容块" : "请先在左侧选择或新建一讲"}
                                 >
-                                  + 加入本讲
+                                  <Plus className="size-3" />
+                                  <span>加入本讲</span>
                                 </Button>
                                 <Button
                                   variant="outline"
                                   size="sm"
-                                  className="h-6 flex-1 px-2 text-[10.5px]"
+                                  className="h-6 flex-1 gap-1 px-2 text-[10.5px]"
                                   onClick={() => onAddMessageAsNewLesson(src, msg.id)}
                                 >
-                                  + 独立建讲
+                                  <FilePlus2 className="size-3" />
+                                  <span>独立建讲</span>
                                 </Button>
                               </div>
                             </div>
@@ -362,10 +387,11 @@ export function RightDrawer({
                     <Button
                       variant="outline"
                       size="sm"
-                      className="h-6 px-2 text-[11px]"
+                      className="h-6 gap-1 px-2 text-[11px]"
                       onClick={() => onResetBlockExclusions(editingBlock.lessonId, editingBlock.block.id)}
                     >
-                      恢复裁剪
+                      <RotateCcw className="size-3" />
+                      <span>恢复裁剪</span>
                     </Button>
                   </div>
                 )}
@@ -385,10 +411,11 @@ export function RightDrawer({
                       <Button
                         variant="outline"
                         size="sm"
-                        className="h-6 px-2 text-[11px]"
+                        className="h-6 gap-1 px-2 text-[11px]"
                         onClick={() => onUpdateMessageRefBlocks(editingBlock.lessonId, editingBlock.block.id, undefined)}
                       >
-                        恢复原文
+                        <RotateCcw className="size-3" />
+                        <span>恢复原文</span>
                       </Button>
                     )}
                   </div>

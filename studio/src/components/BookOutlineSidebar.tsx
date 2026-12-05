@@ -1,4 +1,19 @@
 import { useState } from "react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpToLine,
+  ChevronDown,
+  ChevronRight,
+  Eye,
+  EyeOff,
+  GripVertical,
+  Pencil,
+  Plus,
+  Sparkles,
+  Trash2,
+  X
+} from "lucide-react";
 import type { TextbookDocument } from "@core/contracts";
 import { Button, Input } from "./ui";
 
@@ -73,12 +88,14 @@ export function BookOutlineSidebar({
               手动新建章节，或从右侧素材库快速生成初始骨架
             </p>
             <div className="mt-3 flex flex-col gap-1.5">
-              <Button size="sm" variant="default" onClick={() => onAddChapter("第 1 章")}>
-                + 新建第 1 章
+              <Button size="sm" variant="default" className="gap-1.5" onClick={() => onAddChapter("第 1 章")}>
+                <Plus className="size-3.5" />
+                <span>新建第 1 章</span>
               </Button>
               {sourceCount > 0 && (
-                <Button size="sm" variant="outline" onClick={onOpenQuickInit}>
-                  ⚡ 从素材库快速生成
+                <Button size="sm" variant="outline" className="gap-1.5" onClick={onOpenQuickInit}>
+                  <Sparkles className="size-3.5" />
+                  <span>从素材库快速生成</span>
                 </Button>
               )}
             </div>
@@ -109,10 +126,10 @@ export function BookOutlineSidebar({
                   <button
                     type="button"
                     onClick={() => onToggleChapterCollapsed(chapter.id)}
-                    className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded text-[10px] text-muted-foreground hover:bg-accent hover:text-foreground"
+                    className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
                     aria-label={chapter.collapsed ? "展开章节" : "折叠章节"}
                   >
-                    {chapter.collapsed ? "▸" : "▾"}
+                    {chapter.collapsed ? <ChevronRight className="size-3.5" /> : <ChevronDown className="size-3.5" />}
                   </button>
 
                   {editingChapterId === chapter.id ? (
@@ -147,18 +164,18 @@ export function BookOutlineSidebar({
                       type="button"
                       onClick={() => onAddLesson(chapter.id)}
                       title="在本章新建一讲"
-                      className="cursor-pointer rounded px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground hover:bg-background hover:text-foreground"
+                      className="cursor-pointer rounded p-1 text-muted-foreground hover:bg-background hover:text-foreground"
                     >
-                      +
+                      <Plus className="size-3" />
                     </button>
                     {chIdx > 0 && (
                       <button
                         type="button"
                         onClick={() => onReorderChapter(chIdx, chIdx - 1)}
                         title="章上移"
-                        className="cursor-pointer rounded px-1 py-0.5 text-[10px] text-muted-foreground hover:bg-background hover:text-foreground"
+                        className="cursor-pointer rounded p-1 text-muted-foreground hover:bg-background hover:text-foreground"
                       >
-                        ↑
+                        <ArrowUp className="size-3" />
                       </button>
                     )}
                     {chIdx < book.chapters.length - 1 && (
@@ -166,9 +183,9 @@ export function BookOutlineSidebar({
                         type="button"
                         onClick={() => onReorderChapter(chIdx, chIdx + 1)}
                         title="章下移"
-                        className="cursor-pointer rounded px-1 py-0.5 text-[10px] text-muted-foreground hover:bg-background hover:text-foreground"
+                        className="cursor-pointer rounded p-1 text-muted-foreground hover:bg-background hover:text-foreground"
                       >
-                        ↓
+                        <ArrowDown className="size-3" />
                       </button>
                     )}
                     <button
@@ -178,18 +195,18 @@ export function BookOutlineSidebar({
                         setChapterDraft(chapter.title);
                       }}
                       title="重命名章"
-                      className="cursor-pointer rounded px-1 py-0.5 text-[10px] text-muted-foreground hover:bg-background hover:text-foreground"
+                      className="cursor-pointer rounded p-1 text-muted-foreground hover:bg-background hover:text-foreground"
                     >
-                      ✎
+                      <Pencil className="size-3" />
                     </button>
                     {book.chapters.length > 1 && (
                       <button
                         type="button"
                         onClick={() => onDeleteChapter(chapter.id)}
                         title="删除此章（章内各讲将移到首章）"
-                        className="cursor-pointer rounded px-1 py-0.5 text-[10px] text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                        className="cursor-pointer rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                       >
-                        ✕
+                        <Trash2 className="size-3" />
                       </button>
                     )}
                   </div>
@@ -249,8 +266,8 @@ export function BookOutlineSidebar({
                                 : "text-foreground/85 hover:bg-secondary/60"
                             } ${!included ? "opacity-45 line-through" : ""}`}
                           >
-                            <span className="cursor-grab select-none text-[10px] text-muted-foreground/60 active:cursor-grabbing">
-                              ⋮⋮
+                            <span className="cursor-grab select-none text-muted-foreground/60 active:cursor-grabbing">
+                              <GripVertical className="size-3.5" />
                             </span>
 
                             {editingLessonId === lesson.id ? (
@@ -293,9 +310,9 @@ export function BookOutlineSidebar({
                                     onMergeLessonIntoPrev(lesson.id);
                                   }}
                                   title="将本讲所有内容块合并到上一讲"
-                                  className="cursor-pointer rounded px-1 py-0.5 text-[10px] text-muted-foreground hover:bg-background hover:text-foreground"
+                                  className="cursor-pointer rounded p-1 text-muted-foreground hover:bg-background hover:text-foreground"
                                 >
-                                  ⤒
+                                  <ArrowUpToLine className="size-3" />
                                 </button>
                               )}
                               <button
@@ -305,9 +322,9 @@ export function BookOutlineSidebar({
                                   onToggleLessonIncluded(lesson.id);
                                 }}
                                 title={included ? "导出时跳过本讲" : "恢复导出本讲"}
-                                className="cursor-pointer rounded px-1 py-0.5 text-[10px] text-muted-foreground hover:bg-background hover:text-foreground"
+                                className="cursor-pointer rounded p-1 text-muted-foreground hover:bg-background hover:text-foreground"
                               >
-                                {included ? "👁" : "⊘"}
+                                {included ? <Eye className="size-3" /> : <EyeOff className="size-3" />}
                               </button>
                               <button
                                 type="button"
@@ -316,9 +333,9 @@ export function BookOutlineSidebar({
                                   onDeleteLesson(lesson.id);
                                 }}
                                 title="删除此讲（原始素材仍保留在素材库）"
-                                className="cursor-pointer rounded px-1 py-0.5 text-[10px] text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                                className="cursor-pointer rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                               >
-                                ✕
+                                <X className="size-3" />
                               </button>
                             </div>
                           </div>
@@ -338,20 +355,22 @@ export function BookOutlineSidebar({
         <Button
           variant="secondary"
           size="sm"
-          className="flex-1"
+          className="flex-1 gap-1"
           onClick={() => onAddChapter(`第 ${book.chapters.length + 1} 章`)}
         >
-          + 新建章
+          <Plus className="size-3.5" />
+          <span>新建章</span>
         </Button>
         <Button
           variant="outline"
           size="sm"
-          className="flex-1"
+          className="flex-1 gap-1"
           disabled={sourceCount === 0}
           onClick={onOpenQuickInit}
           title={sourceCount === 0 ? "请先导入会话到素材库" : "从素材库批量快速生成章与讲"}
         >
-          ⚡ 快速生成
+          <Sparkles className="size-3.5" />
+          <span>快速生成</span>
         </Button>
       </div>
     </aside>
