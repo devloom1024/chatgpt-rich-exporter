@@ -14,6 +14,8 @@ import {
   packBundleBytes
 } from "@core/textbook-export";
 import {
+  getStudioApiBaseUrl,
+  getStudioAuthToken,
   getStudioBackendMode,
   packZipOnBackend,
   type BackendZipRequest
@@ -181,6 +183,26 @@ export async function triggerStudioDownload(output: StudioExportOutput): Promise
     const buf = new Uint8Array(await output.blob.arrayBuffer());
     const handled = await window.__STUDIO_NATIVE_SAVE__(output.filename, buf);
     if (handled) return;
+  }
+
+  // Wails v3 desktop WebView native Save File dialog
+  if (getStudioBackendMode() === "desktop" && typeof fetch !== "undefined") {
+    try {
+      const token = getStudioAuthToken();
+      const base = getStudioApiBaseUrl();
+      const buf = new Uint8Array(await output.blob.arrayBuffer());
+      const res = await fetch(`${base}/api/desktop/save-file?filename=${encodeURIComponent(output.filename)}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": output.mime || "application/octet-stream",
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        },
+        body: buf
+      });
+      if (res.ok) return;
+    } catch {
+      // Fall back to standard browser download if desktop endpoint is unavailable.
+    }
   }
 
   const url = URL.createObjectURL(output.blob);
