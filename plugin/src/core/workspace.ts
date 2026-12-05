@@ -423,3 +423,267 @@ export function createWorkspaceChapter(
     items: []
   };
 }
+
+function collectUsedItemIds(workspace: WorkspaceDocument): Set<string> {
+  const ids = new Set<string>();
+  for (const ch of workspace.chapters) {
+    for (const item of ch.items) ids.add(item.id);
+  }
+  return ids;
+}
+
+export function addChapterToWorkspace(
+  workspace: WorkspaceDocument,
+  title: string
+): { workspace: WorkspaceDocument; chapter: WorkspaceChapter } {
+  const usedIds = new Set(workspace.chapters.map((ch) => ch.id));
+  const chapter = createWorkspaceChapter(title, usedIds);
+  return {
+    chapter,
+    workspace: {
+      ...workspace,
+      updatedAt: new Date().toISOString(),
+      chapters: [...workspace.chapters, chapter]
+    }
+  };
+}
+
+export function renameChapterInWorkspace(
+  workspace: WorkspaceDocument,
+  chapterId: string,
+  title: string
+): WorkspaceDocument {
+  const trimmed = title.trim();
+  if (!trimmed) return workspace;
+  return {
+    ...workspace,
+    updatedAt: new Date().toISOString(),
+    chapters: workspace.chapters.map((ch) => (ch.id === chapterId ? { ...ch, title: trimmed } : ch))
+  };
+}
+
+export function reorderChaptersInWorkspace(
+  workspace: WorkspaceDocument,
+  fromIndex: number,
+  toIndex: number
+): WorkspaceDocument {
+  if (
+    fromIndex < 0
+    || toIndex < 0
+    || fromIndex >= workspace.chapters.length
+    || toIndex >= workspace.chapters.length
+    || fromIndex === toIndex
+  ) {
+    return workspace;
+  }
+  const chapters = [...workspace.chapters];
+  const [moved] = chapters.splice(fromIndex, 1);
+  if (!moved) return workspace;
+  chapters.splice(toIndex, 0, moved);
+  return {
+    ...workspace,
+    updatedAt: new Date().toISOString(),
+    chapters
+  };
+}
+
+export function deleteChapterFromWorkspace(
+  workspace: WorkspaceDocument,
+  chapterId: string,
+  options: { preserveItems?: boolean } = {}
+): WorkspaceDocument {
+  const target = workspace.chapters.find((ch) => ch.id === chapterId);
+  if (!target) return workspace;
+  const remaining = workspace.chapters.filter((ch) => ch.id !== chapterId);
+
+  if (options.preserveItems && target.items.length > 0 && remaining.length > 0) {
+    remaining[0] = {
+      ...remaining[0]!,
+      items: [...remaining[0]!.items, ...target.items]
+    };
+  }
+
+  return {
+    ...workspace,
+    updatedAt: new Date().toISOString(),
+    chapters: remaining
+  };
+}
+
+export function moveItemInWorkspace(
+  workspace: WorkspaceDocument,
+  itemId: string,
+  targetChapterId: string,
+  targetIndex?: number
+): WorkspaceDocument {
+  let movingItem: WorkspaceItem | undefined;
+  let sourceChapterId = "";
+  let sourceIndex = -1;
+
+  for (const ch of workspace.chapters) {
+    const idx = ch.items.findIndex((item) => item.id === itemId);
+    if (idx !== -1) {
+      movingItem = ch.items[idx];
+      sourceChapterId = ch.id;
+      sourceIndex = idx;
+      break;
+    }
+  }
+  if (!movingItem) return workspace;
+  if (!workspace.chapters.some((ch) => ch.id === targetChapterId)) return workspace;
+
+  const chaptersWithout = workspace.chapters.map((ch) =>
+    ch.id === sourceChapterId
+      ? { ...ch, items: ch.items.filter((item) => item.id !== itemId) }
+      : ch
+  );
+
+  const nextChapters = chaptersWithout.map((ch) => {
+    if (ch.id !== targetChapterId) return ch;
+    const nextItems = [...ch.items];
+    let insertAt = targetIndex ?? nextItems.length;
+    if (sourceChapterId === targetChapterId && targetIndex !== undefined && sourceIndex < targetIndex) {
+      insertAt = Math.max(0, insertAt - 1);
+    }
+    insertAt = Math.max(0, Math.min(insertAt, nextItems.length));
+    nextItems.splice(insertAt, 0, movingItem!);
+    return { ...ch, items: nextItems };
+  });
+
+  return {
+    ...workspace,
+    updatedAt: new Date().toISOString(),
+    chapters: nextChapters
+  };
+}
+
+export function toggleItemIncludedInWorkspace(
+  workspace: WorkspaceDocument,
+  itemId: string
+): WorkspaceDocument {
+  return {
+    ...workspace,
+    updatedAt: new Date().toISOString(),
+    chapters: workspace.chapters.map((ch) => ({
+      ...ch,
+      items: ch.items.map((item) =>
+        item.id === itemId
+          ? { ...item, included: item.included === false ? true : false }
+          : item
+      )
+    }))
+  };
+}
+
+export function removeItemFromWorkspace(
+  workspace: WorkspaceDocument,
+  itemId: string
+): WorkspaceDocument {
+  return {
+    ...workspace,
+    updatedAt: new Date().toISOString(),
+    chapters: workspace.chapters.map((ch) => ({
+      ...ch,
+      items: ch.items.filter((item) => item.id !== itemId)
+    }))
+  };
+}
+
+export function addMessageFromSourceToChapter(
+  workspace: WorkspaceDocument,
+  conversationId: string,
+  messageId: string,
+  targetChapterId?: string
+): { workspace: WorkspaceDocument; itemId?: string } {
+  const conv = workspace.conversations[conversationId];
+  const msg = conv?.messages.find((m) => m.id === messageId);
+  if (!conv || !msg) return { workspace };
+
+  const usedItemIds = collectUsedItemIds(workspace);
+  const newItem: WorkspaceMessageItem = {
+    kind: "message",
+    id: uniqueId(shortId("item", `${conversationId}::${messageId}`), usedItemIds),
+    conversationId,
+    messageId,
+    included: true
+  };
+
+  let chapters = workspace.chapters;
+  let chapterId = targetChapterId;
+  if (!chapterId || !chapters.some((ch) => ch.id === chapterId)) {
+    if (chapters.length === 0) {
+      const created = createWorkspaceChapter(conv.title || "默认章节");
+      chapters = [created];
+      chapterId = created.id;
+    } else {
+      chapterId = chapters[chapters.length - 1]!.id;
+    }
+  }
+
+  return {
+    itemId: newItem.id,
+    workspace: {
+      ...workspace,
+      updatedAt: new Date().toISOString(),
+      chapters: chapters.map((ch) =>
+        ch.id === chapterId ? { ...ch, items: [...ch.items, newItem] } : ch
+      )
+    }
+  };
+}
+
+export function addCustomNoteToChapter(
+  workspace: WorkspaceDocument,
+  chapterId: string | undefined,
+  title: string,
+  markdown: string,
+  insertIndex?: number
+): { workspace: WorkspaceDocument; item: WorkspaceMarkdownItem } {
+  const usedItemIds = collectUsedItemIds(workspace);
+  const note = createCustomMarkdownItem(markdown, title, usedItemIds);
+
+  let chapters = workspace.chapters;
+  let targetId = chapterId;
+  if (!targetId || !chapters.some((ch) => ch.id === targetId)) {
+    if (chapters.length === 0) {
+      const created = createWorkspaceChapter("笔记");
+      chapters = [created];
+      targetId = created.id;
+    } else {
+      targetId = chapters[0]!.id;
+    }
+  }
+
+  return {
+    item: note,
+    workspace: {
+      ...workspace,
+      updatedAt: new Date().toISOString(),
+      chapters: chapters.map((ch) => {
+        if (ch.id !== targetId) return ch;
+        const nextItems = [...ch.items];
+        const idx = insertIndex !== undefined
+          ? Math.max(0, Math.min(insertIndex, nextItems.length))
+          : nextItems.length;
+        nextItems.splice(idx, 0, note);
+        return { ...ch, items: nextItems };
+      })
+    }
+  };
+}
+
+export function updateWorkspaceItem(
+  workspace: WorkspaceDocument,
+  itemId: string,
+  updater: (item: WorkspaceItem) => WorkspaceItem
+): WorkspaceDocument {
+  return {
+    ...workspace,
+    updatedAt: new Date().toISOString(),
+    chapters: workspace.chapters.map((ch) => ({
+      ...ch,
+      items: ch.items.map((item) => (item.id === itemId ? updater(item) : item))
+    }))
+  };
+}
+

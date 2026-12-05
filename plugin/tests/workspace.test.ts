@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { strToU8, unzipSync, zipSync } from "fflate";
+import { createHtmlBundle, createMarkdownBundle, createMdxBundle } from "../src/core/bundle";
 import type { ConversationDocument } from "../src/core/contracts";
 import { buildExportFilename } from "../src/core/export";
 import {
@@ -10,12 +11,22 @@ import {
   parseSourceZipFiles
 } from "../src/core/source-bundle";
 import {
+  addChapterToWorkspace,
+  addCustomNoteToChapter,
+  addMessageFromSourceToChapter,
   createCustomMarkdownItem,
   createEmptyWorkspace,
   createWorkspaceFromConversation,
+  deleteChapterFromWorkspace,
   getWorkspaceExclusions,
   materializeWorkspaceDocument,
-  mergeWorkspaceDocuments
+  mergeWorkspaceDocuments,
+  moveItemInWorkspace,
+  removeItemFromWorkspace,
+  renameChapterInWorkspace,
+  reorderChaptersInWorkspace,
+  toggleItemIncludedInWorkspace,
+  updateWorkspaceItem
 } from "../src/core/workspace";
 
 const makeConversation = (id: string, title: string, url: string, imgPath?: string): ConversationDocument => ({
@@ -185,5 +196,86 @@ describe("WorkspaceDocument 与原始数据包 (source-package)", () => {
       documentTitle: "半导体课程合集",
       format: "source-package"
     })).toBe("半导体课程合集-source.zip");
+  });
+
+  it("支持章节管理、跨章节拖拽排序、会话池补加与自定义正文覆写", () => {
+    const convA = makeConversation("conv-a", "会话 A", "https://chatgpt.com/c/aaa");
+    const convB = makeConversation("conv-b", "会话 B", "https://chatgpt.com/c/bbb");
+    let ws = mergeWorkspaceDocuments(
+      createWorkspaceFromConversation(convA, { selectedIds: ["msg-2"], chapterTitle: "第一章：概念" }),
+      createWorkspaceFromConversation(convB, { selectedIds: ["msg-2"], chapterTitle: "第二章：实践" })
+    );
+
+    // Add a 3rd chapter and rename it
+    const addedCh = addChapterToWorkspace(ws, "临时章");
+    ws = renameChapterInWorkspace(addedCh.workspace, addedCh.chapter.id, "第三章：总结");
+    expect(ws.chapters[2]?.title).toBe("第三章：总结");
+
+    // Reorder chapters: move chapter 2 to index 0
+    ws = reorderChaptersInWorkspace(ws, 2, 0);
+    expect(ws.chapters[0]?.title).toBe("第三章：总结");
+
+    // Add custom note to chapter 0
+    const noteRes = addCustomNoteToChapter(ws, ws.chapters[0]!.id, "总结导读", "## 本章总结");
+    ws = noteRes.workspace;
+    expect(ws.chapters[0]?.items).toHaveLength(1);
+
+    // Move item from chapter 1 into chapter 2 at index 0
+    const itemFromCh1 = ws.chapters[1]!.items[0]!.id;
+    ws = moveItemInWorkspace(ws, itemFromCh1, ws.chapters[2]!.id, 0);
+    expect(ws.chapters[1]?.items).toHaveLength(0);
+    expect(ws.chapters[2]?.items[0]?.id).toBe(itemFromCh1);
+
+    // Add unselected msg-1 from conv-a back into chapter 1
+    const restoredMsg = addMessageFromSourceToChapter(ws, "conv-a", "msg-1", ws.chapters[1]!.id);
+    ws = restoredMsg.workspace;
+    expect(ws.chapters[1]?.items).toHaveLength(1);
+
+    // Toggle item off & back on
+    ws = toggleItemIncludedInWorkspace(ws, restoredMsg.itemId!);
+    expect(materializeWorkspaceDocument(ws).messages.some((m) => m.id === restoredMsg.itemId)).toBe(false);
+    ws = toggleItemIncludedInWorkspace(ws, restoredMsg.itemId!);
+    expect(materializeWorkspaceDocument(ws).messages.some((m) => m.id === restoredMsg.itemId)).toBe(true);
+
+    // Override blocks on message item
+    ws = updateWorkspaceItem(ws, itemFromCh1, (item) =>
+      item.kind === "message" ? { ...item, editedBlocks: [{ type: "markdown", value: "# 改写后的正文" }] } : item
+    );
+    const mat = materializeWorkspaceDocument(ws);
+    const edited = mat.messages.find((m) => m.id === itemFromCh1);
+    expect(edited?.blocks[0]).toEqual({ type: "markdown", value: "# 改写后的正文" });
+
+    // Remove item & delete chapter preserving items
+    ws = removeItemFromWorkspace(ws, restoredMsg.itemId!);
+    ws = deleteChapterFromWorkspace(ws, ws.chapters[2]!.id, { preserveItems: true });
+    expect(ws.chapters).toHaveLength(2);
+    expect(ws.chapters[0]?.items.some((i) => i.id === itemFromCh1)).toBe(true);
+  });
+
+  it("多章节分文件导出时在 HTML/Markdown/MDX 目录页按章节分组", () => {
+    const convA = makeConversation("conv-a", "会话 A", "https://chatgpt.com/c/aaa");
+    const convB = makeConversation("conv-b", "会话 B", "https://chatgpt.com/c/bbb");
+    const ws = mergeWorkspaceDocuments(
+      createWorkspaceFromConversation(convA, { selectedIds: ["msg-2"], chapterTitle: "第一章：基础" }),
+      createWorkspaceFromConversation(convB, { selectedIds: ["msg-2"], chapterTitle: "第二章：进阶" })
+    );
+    const doc = materializeWorkspaceDocument(ws);
+    const ids = doc.messages.map((m) => m.id);
+
+    const htmlBundle = createHtmlBundle(doc, ids, { splitMode: "per-message", includeIndex: true });
+    const indexHtml = htmlBundle.files.find((f) => f.path === "index.html")?.content as string;
+    expect(indexHtml).toContain("index-chapter-heading");
+    expect(indexHtml).toContain("第一章：基础");
+    expect(indexHtml).toContain("第二章：进阶");
+
+    const mdBundle = createMarkdownBundle(doc, ids, undefined, { splitMode: "per-message", includeIndex: true });
+    const indexMd = mdBundle.files.find((f) => f.path === "index.md")?.content as string;
+    expect(indexMd).toContain("## 第一章：基础");
+    expect(indexMd).toContain("## 第二章：进阶");
+
+    const mdxBundle = createMdxBundle(doc, ids, undefined, { splitMode: "per-message", includeIndex: true });
+    const readmeMd = mdxBundle.files.find((f) => f.path === "README.md")?.content as string;
+    expect(readmeMd).toContain("### 第一章：基础");
+    expect(readmeMd).toContain("### 第二章：进阶");
   });
 });

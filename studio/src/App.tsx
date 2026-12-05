@@ -2,22 +2,38 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ComponentType } from "react";
 import {
   DEFAULT_EXPORT_SETTINGS,
+  type Block,
   type ExportFormat,
   type ExportSettings,
   type InteractiveData,
-  type WorkspaceDocument
+  type PerMessageNaming,
+  type WorkspaceDocument,
+  type WorkspaceItem
 } from "@core/contracts";
 import { DIL_RUNTIME_CSS } from "@core/dil-runtime";
 import { KATEX_INLINE_CSS } from "@core/generated-katex-css";
+import { countExcludedSegments } from "@core/segments";
 import {
+  addChapterToWorkspace,
+  addCustomNoteToChapter,
+  addMessageFromSourceToChapter,
   countWorkspaceStats,
   createEmptyWorkspace,
+  deleteChapterFromWorkspace,
   getWorkspaceExclusions,
   materializeWorkspaceDocument,
-  mergeWorkspaceDocuments
+  mergeWorkspaceDocuments,
+  moveItemInWorkspace,
+  removeItemFromWorkspace,
+  renameChapterInWorkspace,
+  reorderChaptersInWorkspace,
+  toggleItemIncludedInWorkspace,
+  updateWorkspaceItem
 } from "@core/workspace";
 import { ConversationPreview, EXPORT_PAGE_CSS } from "@runtime/ConversationPreview";
+import { ItemEditorPanel } from "./components/ItemEditorPanel";
 import { AssetUrlContext, InteractiveDilContext } from "./components/MdxComponents";
+import { OutlineSidebar } from "./components/OutlineSidebar";
 import { Badge, Button, FileInput, Input, Select, Textarea } from "./components/ui";
 import {
   buildAssetUrlMapFromAssets,
@@ -30,12 +46,21 @@ import {
   triggerStudioDownload
 } from "./loaders/exporter";
 import { compileMdx } from "./loaders/mdx";
+import {
+  deleteWorkspaceFromDb,
+  getLastActiveWorkspaceId,
+  listSavedWorkspaces,
+  loadWorkspaceFromDb,
+  saveWorkspaceToDb,
+  setLastActiveWorkspaceId,
+  type SavedWorkspaceSummary
+} from "./storage/workspace-db";
 
-type ViewMode = "preview" | "split" | "source" | "sources";
+type ViewMode = "studio" | "split" | "source";
 
 const sampleMdx = `# ChatGPT Export Studio 已就绪
 
-点击右上角 **导入 / 追加** 或直接将导出的文件拖入窗口即可开始整理教程：
+点击右上角 **导入文件** 或直接将导出的文件拖入窗口即可开始整理多会话教程：
 
 | 支持的文件 | 说明 |
 | --- | --- |
@@ -43,32 +68,107 @@ const sampleMdx = `# ChatGPT Export Studio 已就绪
 | **MDX / HTML 资源包（\`.zip\`）** | 兼容导入历史导出包，可直接合并并重新导出为其他格式 |
 | **JSON / MDX（\`.json\` / \`.mdx\`）** | 导入结构化会话数据或直接实时编辑 MDX 源码 |`;
 
+function findWorkspaceItem(workspace: WorkspaceDocument, itemId: string | null): WorkspaceItem | undefined {
+  if (!itemId) return undefined;
+  for (const ch of workspace.chapters) {
+    const found = ch.items.find((item) => item.id === itemId);
+    if (found) return found;
+  }
+  return undefined;
+}
+
 export function App() {
   const [workspace, setWorkspace] = useState<WorkspaceDocument>(() => createEmptyWorkspace("未命名教程工程"));
+  const [dbInitialized, setDbInitialized] = useState(false);
+  const [savedProjects, setSavedProjects] = useState<SavedWorkspaceSummary[]>([]);
+  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved">("idle");
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
+  const [editingItemId, setEditingItemId] = useState<string | null>(null);
+
   const [standaloneMdxMode, setStandaloneMdxMode] = useState(false);
   const [interactiveMap, setInteractiveMap] = useState<Record<string, InteractiveData>>({});
   const [assetUrlMap, setAssetUrlMap] = useState<Record<string, string>>({});
   const [source, setSource] = useState(sampleMdx);
   const [mdxComponent, setMdxComponent] = useState<ComponentType | null>(null);
-  const [viewMode, setViewMode] = useState<ViewMode>("split");
+  const [viewMode, setViewMode] = useState<ViewMode>("studio");
   const [exportFormat, setExportFormat] = useState<ExportFormat>("html-package");
   const [exportSettings, setExportSettings] = useState<ExportSettings>({ ...DEFAULT_EXPORT_SETTINGS });
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [error, setError] = useState("");
   const [statusMessage, setStatusMessage] = useState("");
   const [dragging, setDragging] = useState(false);
   const [copied, setCopied] = useState(false);
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const replaceInputRef = useRef<HTMLInputElement | null>(null);
+  const previewScrollRef = useRef<HTMLDivElement | null>(null);
 
   const stats = useMemo(() => countWorkspaceStats(workspace), [workspace]);
   const hasWorkspaceContent = stats.conversations > 0 || stats.totalItems > 0;
+
+  const editingItem = useMemo(
+    () => findWorkspaceItem(workspace, editingItemId),
+    [workspace, editingItemId]
+  );
+
+  // Load saved projects from IndexedDB on initial mount
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        const list = await listSavedWorkspaces();
+        if (!active) return;
+        setSavedProjects(list);
+        const lastId = getLastActiveWorkspaceId();
+        const targetId = (lastId && list.some((p) => p.id === lastId) ? lastId : list[0]?.id) || null;
+        if (targetId) {
+          const loaded = await loadWorkspaceFromDb(targetId);
+          if (active && loaded) {
+            setWorkspace(loaded);
+            if (loaded.exportSettings) setExportSettings(loaded.exportSettings);
+            setSaveState("saved");
+          }
+        }
+      } catch {
+        // IndexedDB may be disabled in restricted browsing contexts.
+      } finally {
+        if (active) setDbInitialized(true);
+      }
+    })();
+    return () => { active = false; };
+  }, []);
+
+  // Debounced auto-save to IndexedDB whenever workspace changes
+  useEffect(() => {
+    if (!dbInitialized) return;
+    if (!hasWorkspaceContent && !savedProjects.some((p) => p.id === workspace.id)) return;
+    setSaveState("saving");
+    const timer = setTimeout(() => {
+      const toSave: WorkspaceDocument = {
+        ...workspace,
+        exportSettings
+      };
+      void saveWorkspaceToDb(toSave)
+        .then(() => {
+          setLastActiveWorkspaceId(toSave.id);
+          return listSavedWorkspaces();
+        })
+        .then((list) => {
+          setSavedProjects(list);
+          setSaveState("saved");
+        })
+        .catch(() => {
+          setSaveState("idle");
+        });
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [workspace, exportSettings, dbInitialized, hasWorkspaceContent]);
 
   const workspaceAssetUrlMap = useMemo(
     () => buildAssetUrlMapFromAssets(workspace.assets),
     [workspace.assets]
   );
 
-  // Materialized ConversationDocument (non-destructive exclusions kept separate so preview shows trim controls!)
   const previewDocument = useMemo(() => {
     if (!hasWorkspaceContent) return null;
     const materialized = materializeWorkspaceDocument(workspace, { applyExclusions: false });
@@ -76,8 +176,11 @@ export function App() {
   }, [workspace, hasWorkspaceContent, workspaceAssetUrlMap]);
 
   const workspaceExclusions = useMemo(() => getWorkspaceExclusions(workspace), [workspace]);
+  const totalExcludedCount = useMemo(
+    () => countExcludedSegments(workspaceExclusions),
+    [workspaceExclusions]
+  );
 
-  // Keep MDX source synchronized whenever workspace changes (unless in standalone .mdx edit mode)
   useEffect(() => {
     if (standaloneMdxMode) return;
     if (!hasWorkspaceContent) {
@@ -150,7 +253,7 @@ export function App() {
         if (nextWorkspace.exportSettings) {
           setExportSettings(nextWorkspace.exportSettings);
         }
-        setViewMode((current) => (current === "split" && !hasWorkspaceContent ? "preview" : current));
+        setViewMode("studio");
         const nextStats = countWorkspaceStats(nextWorkspace);
         flashStatus(
           mode === "replace"
@@ -161,42 +264,135 @@ export function App() {
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "文件加载失败，请确认文件为导出的 .zip / .json / .mdx");
     }
-  }, [workspace, hasWorkspaceContent, flashStatus]);
+  }, [workspace, flashStatus]);
+
+  const handleSelectProject = useCallback(async (id: string) => {
+    const loaded = await loadWorkspaceFromDb(id);
+    if (!loaded) return;
+    setStandaloneMdxMode(false);
+    setWorkspace(loaded);
+    setSelectedItemId(null);
+    setEditingItemId(null);
+    setLastActiveWorkspaceId(loaded.id);
+    if (loaded.exportSettings) setExportSettings(loaded.exportSettings);
+    flashStatus(`已切换工程：${loaded.title}`);
+  }, [flashStatus]);
+
+  const handleCreateProject = useCallback(() => {
+    const fresh = createEmptyWorkspace("未命名教程工程");
+    setStandaloneMdxMode(false);
+    setWorkspace(fresh);
+    setSelectedItemId(null);
+    setEditingItemId(null);
+    setSaveState("idle");
+    setLastActiveWorkspaceId(null);
+    flashStatus("已新建空白工程，可拖入多个会话源包开始整理");
+  }, [flashStatus]);
+
+  const handleDeleteProject = useCallback(async (id: string) => {
+    await deleteWorkspaceFromDb(id);
+    const list = await listSavedWorkspaces();
+    setSavedProjects(list);
+    if (list.length > 0) {
+      const next = await loadWorkspaceFromDb(list[0]!.id);
+      if (next) {
+        setWorkspace(next);
+        setLastActiveWorkspaceId(next.id);
+        setSelectedItemId(null);
+        setEditingItemId(null);
+        flashStatus("已删除工程并切换到最近工程");
+        return;
+      }
+    }
+    handleCreateProject();
+  }, [handleCreateProject, flashStatus]);
+
+  const scrollToItem = useCallback((itemId: string) => {
+    setSelectedItemId(itemId);
+    setViewMode("studio");
+    setTimeout(() => {
+      const container = previewScrollRef.current;
+      if (!container) return;
+      const escaped = typeof CSS !== "undefined" && typeof CSS.escape === "function"
+        ? CSS.escape(itemId)
+        : itemId.replace(/["\\]/g, "\\$&");
+      const target = container.querySelector(`[data-message-id="${escaped}"]`);
+      if (target && "scrollIntoView" in target) {
+        target.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    }, 30);
+  }, []);
 
   const onToggleSegment = useCallback((itemId: string, segmentIndex: number) => {
-    setWorkspace((prev) => ({
-      ...prev,
-      updatedAt: new Date().toISOString(),
-      chapters: prev.chapters.map((chapter) => ({
-        ...chapter,
-        items: chapter.items.map((item) => {
-          if (item.kind !== "message" || item.id !== itemId) return item;
-          const current = item.excludedSegments || [];
-          const next = current.includes(segmentIndex)
-            ? current.filter((idx) => idx !== segmentIndex)
-            : [...current, segmentIndex].sort((a, b) => a - b);
-          return {
-            ...item,
-            excludedSegments: next.length ? next : undefined
-          };
-        })
-      }))
+    setWorkspace((prev) => updateWorkspaceItem(prev, itemId, (item) => {
+      if (item.kind !== "message") return item;
+      const current = item.excludedSegments || [];
+      const next = current.includes(segmentIndex)
+        ? current.filter((idx) => idx !== segmentIndex)
+        : [...current, segmentIndex].sort((a, b) => a - b);
+      return { ...item, excludedSegments: next.length ? next : undefined };
     }));
   }, []);
 
   const onResetMessageExclusions = useCallback((itemId: string) => {
+    setWorkspace((prev) => updateWorkspaceItem(prev, itemId, (item) =>
+      item.kind === "message" ? { ...item, excludedSegments: undefined } : item
+    ));
+  }, []);
+
+  const onResetAllExclusions = useCallback(() => {
     setWorkspace((prev) => ({
       ...prev,
       updatedAt: new Date().toISOString(),
-      chapters: prev.chapters.map((chapter) => ({
-        ...chapter,
-        items: chapter.items.map((item) =>
-          item.kind === "message" && item.id === itemId
-            ? { ...item, excludedSegments: undefined }
-            : item
+      chapters: prev.chapters.map((ch) => ({
+        ...ch,
+        items: ch.items.map((item) =>
+          item.kind === "message" ? { ...item, excludedSegments: undefined } : item
         )
       }))
     }));
+  }, []);
+
+  const handleSaveItemTitle = useCallback((itemId: string, title: string | undefined) => {
+    setWorkspace((prev) => updateWorkspaceItem(prev, itemId, (item) =>
+      item.kind === "message"
+        ? { ...item, customTitle: title }
+        : { ...item, title }
+    ));
+    flashStatus("已保存标题更改");
+  }, [flashStatus]);
+
+  const handleSaveCustomMarkdown = useCallback((itemId: string, title: string | undefined, markdown: string) => {
+    setWorkspace((prev) => updateWorkspaceItem(prev, itemId, (item) =>
+      item.kind === "custom-markdown"
+        ? { ...item, title, markdown }
+        : item
+    ));
+    flashStatus("已保存笔记内容");
+  }, [flashStatus]);
+
+  const handleSaveEditedBlocks = useCallback((itemId: string, blocks: Block[] | undefined) => {
+    setWorkspace((prev) => updateWorkspaceItem(prev, itemId, (item) =>
+      item.kind === "message"
+        ? { ...item, editedBlocks: blocks }
+        : item
+    ));
+    flashStatus(blocks ? "已保存正文更改" : "已恢复为原始消息内容");
+  }, [flashStatus]);
+
+  const handleAddCustomNote = useCallback((chapterId: string) => {
+    setWorkspace((prev) => {
+      const { workspace: next, item } = addCustomNoteToChapter(
+        prev,
+        chapterId,
+        "章节导读",
+        "## 章节导读\n\n在此补充本节背景说明或过渡内容。"
+      );
+      setSelectedItemId(item.id);
+      setEditingItemId(item.id);
+      setViewMode("studio");
+      return next;
+    });
   }, []);
 
   const removeConversationSource = useCallback((conversationId: string) => {
@@ -215,6 +411,7 @@ export function App() {
         chapters
       };
     });
+    setEditingItemId(null);
   }, []);
 
   const handleExport = () => {
@@ -237,17 +434,6 @@ export function App() {
     } catch {
       // Clipboard API may be unavailable in insecure contexts.
     }
-  };
-
-  const resetWorkspace = () => {
-    setStandaloneMdxMode(false);
-    setWorkspace(createEmptyWorkspace("未命名教程工程"));
-    setInteractiveMap({});
-    setAssetUrlMap({});
-    setSource(sampleMdx);
-    setViewMode("split");
-    setError("");
-    setStatusMessage("");
   };
 
   return (
@@ -273,26 +459,31 @@ export function App() {
         >
           {/* Fixed compact top bar */}
           <header className="flex min-h-13 w-full shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/70 px-4 py-2">
-            <div className="flex min-w-0 flex-1 items-center gap-2.5">
-              {hasWorkspaceContent ? (
-                <Input
-                  value={workspace.title}
-                  onChange={(event) => setWorkspace((prev) => ({
-                    ...prev,
-                    title: event.target.value,
-                    updatedAt: new Date().toISOString()
-                  }))}
-                  aria-label="工程标题"
-                  className="max-w-xs border-transparent bg-transparent px-1.5 text-sm font-semibold hover:border-border focus:border-input focus:bg-background"
-                />
-              ) : (
-                <h1 className="truncate text-sm font-semibold text-foreground">ChatGPT Export Studio</h1>
-              )}
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 px-2 text-xs"
+                onClick={() => setSidebarOpen((open) => !open)}
+                title={sidebarOpen ? "收起大纲侧边栏" : "展开大纲侧边栏"}
+              >
+                {sidebarOpen ? "◧" : "◨"}
+              </Button>
+              <Input
+                value={workspace.title}
+                onChange={(event) => setWorkspace((prev) => ({
+                  ...prev,
+                  title: event.target.value,
+                  updatedAt: new Date().toISOString()
+                }))}
+                aria-label="工程标题"
+                className="max-w-xs border-transparent bg-transparent px-1.5 text-sm font-semibold hover:border-border focus:border-input focus:bg-background"
+              />
               {hasWorkspaceContent && (
-                <div className="hidden shrink-0 items-center gap-1.5 sm:flex">
-                  <Badge>{stats.conversations} 个会话</Badge>
-                  <Badge>{stats.includedItems} 条消息</Badge>
-                  {stats.assets > 0 && <Badge>{stats.assets} 个资源</Badge>}
+                <div className="hidden shrink-0 items-center gap-1.5 xl:flex">
+                  <Badge>{stats.conversations} 会话</Badge>
+                  <Badge>{stats.chapters} 章节</Badge>
+                  <Badge>{stats.includedItems} 条</Badge>
                 </div>
               )}
             </div>
@@ -300,8 +491,7 @@ export function App() {
             {/* View mode segmented switcher */}
             <nav className="flex shrink-0 items-center gap-0.5 rounded-full border border-border bg-background/80 p-0.5" aria-label="视图模式">
               {([
-                ["preview", "预览与裁剪"],
-                ["sources", "来源会话"],
+                ["studio", "编排与预览"],
                 ["split", "MDX 分栏"],
                 ["source", "MDX 源码"]
               ] as const).map(([mode, label]) => (
@@ -332,16 +522,6 @@ export function App() {
                   event.target.value = "";
                 }}
               />
-              <FileInput
-                ref={replaceInputRef}
-                aria-label="新建并替换工程"
-                multiple
-                accept=".json,.mdx,.zip,application/json,application/zip,text/mdx"
-                onChange={(event) => {
-                  if (event.target.files?.length) void handleFiles(event.target.files, "replace");
-                  event.target.value = "";
-                }}
-              />
               <Button variant="outline" onClick={() => fileInputRef.current?.click()}>
                 {hasWorkspaceContent ? "+ 追加合并" : "导入文件"}
               </Button>
@@ -360,14 +540,11 @@ export function App() {
                   </Select>
                   {exportFormat !== "source-package" && (
                     <Button
-                      variant={exportSettings.splitMode === "per-message" ? "secondary" : "outline"}
-                      onClick={() => setExportSettings((prev) => ({
-                        ...prev,
-                        splitMode: prev.splitMode === "single" ? "per-message" : "single"
-                      }))}
-                      title="切换合并单文件或每条消息独立文件"
+                      variant={settingsOpen || exportSettings.splitMode === "per-message" ? "secondary" : "outline"}
+                      onClick={() => setSettingsOpen((open) => !open)}
+                      title="配置单文件/分文件与章节索引选项"
                     >
-                      {exportSettings.splitMode === "per-message" ? "分文件" : "单文件"}
+                      {exportSettings.splitMode === "per-message" ? "分文件" : "设置"}
                     </Button>
                   )}
                   <Button variant="default" onClick={handleExport}>
@@ -380,13 +557,57 @@ export function App() {
                   {copied ? "已复制" : "复制 MDX"}
                 </Button>
               )}
-              {hasWorkspaceContent && (
-                <Button variant="ghost" onClick={resetWorkspace} title="清空当前工程">
-                  重置
-                </Button>
-              )}
             </div>
           </header>
+
+          {/* Collapsible Export Settings Bar */}
+          {settingsOpen && hasWorkspaceContent && exportFormat !== "source-package" && (
+            <div className="flex shrink-0 flex-wrap items-center justify-end gap-4 border-b border-border bg-card px-4 py-2 text-xs">
+              <label className="flex items-center gap-1.5">
+                <span className="text-muted-foreground">组织方式</span>
+                <Select
+                  className="h-7 rounded-lg px-2 text-xs"
+                  value={exportSettings.splitMode}
+                  onChange={(e) => setExportSettings((prev) => ({
+                    ...prev,
+                    splitMode: e.target.value as ExportSettings["splitMode"]
+                  }))}
+                >
+                  <option value="single">合并单文件</option>
+                  <option value="per-message">每条独立文件（按章节分组目录）</option>
+                </Select>
+              </label>
+              {exportSettings.splitMode === "per-message" && (
+                <>
+                  <label className="flex items-center gap-1.5">
+                    <span className="text-muted-foreground">命名</span>
+                    <Select
+                      className="h-7 rounded-lg px-2 text-xs"
+                      value={exportSettings.perMessageNaming}
+                      onChange={(e) => setExportSettings((prev) => ({
+                        ...prev,
+                        perMessageNaming: e.target.value as PerMessageNaming
+                      }))}
+                    >
+                      <option value="index-title">序号 + 标题</option>
+                      <option value="index-role">序号 + 角色</option>
+                      <option value="title-only">仅标题</option>
+                    </Select>
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-1.5">
+                    <input
+                      type="checkbox"
+                      checked={exportSettings.includeIndex}
+                      onChange={(e) => setExportSettings((prev) => ({ ...prev, includeIndex: e.target.checked }))}
+                      className="accent-primary"
+                    />
+                    <span>生成目录索引页</span>
+                  </label>
+                </>
+              )}
+              <Button variant="ghost" size="sm" onClick={() => setSettingsOpen(false)}>完成</Button>
+            </div>
+          )}
 
           {/* Status & Error Banners */}
           {(statusMessage || error) && (
@@ -399,102 +620,133 @@ export function App() {
             </div>
           )}
 
-          {/* Main workspace */}
+          {/* Main body: Left Outline Sidebar + Right Workspace */}
           <main className="flex min-h-0 flex-1 overflow-hidden">
-            {/* High-fidelity ConversationPreview with interactive block trimming */}
-            {viewMode === "preview" && (
-              <section aria-label="高保真预览" className="min-h-0 flex-1 overflow-y-auto bg-background">
-                {previewDocument && previewDocument.messages.length > 0 ? (
-                  <ConversationPreview
-                    doc={previewDocument}
-                    trimConfig={{
-                      enabled: true,
-                      hideExcluded: exportSettings.hideExcludedBlocks,
-                      exclusions: workspaceExclusions,
-                      onToggleSegment,
-                      onResetMessage: onResetMessageExclusions
-                    }}
-                  />
-                ) : (
-                  <div className="mx-auto flex max-w-xl flex-col items-center justify-center px-6 py-24 text-center">
-                    <p className="text-base font-semibold text-foreground">拖入一个或多个原始数据包开始编辑</p>
-                    <p className="mt-2 text-xs leading-6 text-muted-foreground">
-                      在插件中选择「原始数据包（Studio 编辑）」导出 `*-source.zip`，支持一次或多次拖入多个会话包自动合并整理。
-                    </p>
-                    <Button className="mt-5" onClick={() => fileInputRef.current?.click()}>
-                      选择文件导入
-                    </Button>
-                  </div>
-                )}
-              </section>
+            {sidebarOpen && (
+              <OutlineSidebar
+                workspace={workspace}
+                savedProjects={savedProjects}
+                saveState={saveState}
+                selectedItemId={selectedItemId}
+                onSelectProject={(id) => { void handleSelectProject(id); }}
+                onCreateProject={handleCreateProject}
+                onDeleteProject={(id) => { void handleDeleteProject(id); }}
+                onSelectItem={scrollToItem}
+                onEditItem={(itemId) => {
+                  setSelectedItemId(itemId);
+                  setEditingItemId((cur) => (cur === itemId ? null : itemId));
+                  setViewMode("studio");
+                }}
+                onToggleItem={(itemId) => setWorkspace((prev) => toggleItemIncludedInWorkspace(prev, itemId))}
+                onRemoveItem={(itemId) => {
+                  setWorkspace((prev) => removeItemFromWorkspace(prev, itemId));
+                  if (editingItemId === itemId) setEditingItemId(null);
+                  if (selectedItemId === itemId) setSelectedItemId(null);
+                }}
+                onMoveItem={(itemId, targetChapterId, targetIndex) =>
+                  setWorkspace((prev) => moveItemInWorkspace(prev, itemId, targetChapterId, targetIndex))
+                }
+                onAddChapter={(title) => setWorkspace((prev) => addChapterToWorkspace(prev, title).workspace)}
+                onRenameChapter={(chapterId, title) => setWorkspace((prev) => renameChapterInWorkspace(prev, chapterId, title))}
+                onDeleteChapter={(chapterId) => setWorkspace((prev) => deleteChapterFromWorkspace(prev, chapterId, { preserveItems: true }))}
+                onReorderChapter={(from, to) => setWorkspace((prev) => reorderChaptersInWorkspace(prev, from, to))}
+                onAddCustomNote={handleAddCustomNote}
+                onAddMessageFromSource={(convId, msgId, chapterId) => {
+                  setWorkspace((prev) => {
+                    const { workspace: next, itemId } = addMessageFromSourceToChapter(prev, convId, msgId, chapterId);
+                    if (itemId) setSelectedItemId(itemId);
+                    return next;
+                  });
+                  flashStatus("已从会话池添加到大纲");
+                }}
+                onRemoveConversationSource={removeConversationSource}
+                onTriggerImport={() => fileInputRef.current?.click()}
+              />
             )}
 
-            {/* Source Conversations Management */}
-            {viewMode === "sources" && (
-              <section aria-label="来源会话" className="min-h-0 flex-1 overflow-y-auto bg-background">
-                <div className="mx-auto w-full max-w-4xl space-y-5 px-6 py-8">
-                  <div className="flex items-center justify-between gap-3">
-                    <div>
-                      <h2 className="text-base font-semibold text-foreground">已合并的来源会话</h2>
-                      <p className="mt-0.5 text-xs text-muted-foreground">
-                        当前工程包含 {stats.conversations} 个会话、{stats.chapters} 个章节、{stats.includedItems} 条待导出消息。
-                      </p>
+            {/* Studio Preview & Inline Editor View */}
+            {viewMode === "studio" && (
+              <section aria-label="编排与高保真预览" className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
+                {/* Preview utility bar */}
+                {hasWorkspaceContent && (
+                  <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-card/50 px-4 py-1.5 text-xs">
+                    <div className="flex items-center gap-2 text-muted-foreground">
+                      <span>可视化预览 · 悬停内容块可点击剔除</span>
+                      {totalExcludedCount > 0 && (
+                        <span className="rounded-full bg-destructive/10 px-2 py-0.5 text-[10.5px] font-medium text-destructive">
+                          已排除 {totalExcludedCount} 块
+                        </span>
+                      )}
                     </div>
-                    <div className="flex items-center gap-2">
-                      <Button variant="outline" onClick={() => fileInputRef.current?.click()}>
-                        + 追加更多会话包
-                      </Button>
-                      <Button variant="ghost" onClick={() => replaceInputRef.current?.click()}>
-                        打开新工程
-                      </Button>
+                    <div className="flex items-center gap-1.5">
+                      {(totalExcludedCount > 0 || exportSettings.hideExcludedBlocks) && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="h-6 px-2.5 text-[11px]"
+                          onClick={() => setExportSettings((prev) => ({
+                            ...prev,
+                            hideExcludedBlocks: !prev.hideExcludedBlocks
+                          }))}
+                        >
+                          {exportSettings.hideExcludedBlocks ? "显示已排除" : "隐藏已排除"}
+                        </Button>
+                      )}
+                      {totalExcludedCount > 0 && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-6 px-2.5 text-[11px]"
+                          onClick={onResetAllExclusions}
+                        >
+                          恢复全部裁剪
+                        </Button>
+                      )}
                     </div>
                   </div>
+                )}
 
-                  {Object.keys(workspace.conversations).length === 0 ? (
-                    <div className="rounded-2xl border border-dashed border-border py-16 text-center text-xs text-muted-foreground">
-                      暂无来源会话，请点击「+ 追加更多会话包」或直接拖入 `*-source.zip` / `*-mdx.zip` / `*-html.zip`。
-                    </div>
+                {/* Collapsible Item Inline Editor */}
+                {editingItem && (
+                  <ItemEditorPanel
+                    workspace={workspace}
+                    item={editingItem}
+                    onSaveTitle={handleSaveItemTitle}
+                    onSaveCustomMarkdown={handleSaveCustomMarkdown}
+                    onSaveEditedBlocks={handleSaveEditedBlocks}
+                    onResetExclusions={onResetMessageExclusions}
+                    onSwitchToMdx={() => setViewMode("split")}
+                    onClose={() => setEditingItemId(null)}
+                  />
+                )}
+
+                {/* Main preview scroll pane */}
+                <div ref={previewScrollRef} className="min-h-0 flex-1 overflow-y-auto">
+                  {previewDocument && previewDocument.messages.length > 0 ? (
+                    <ConversationPreview
+                      doc={previewDocument}
+                      trimConfig={{
+                        enabled: true,
+                        hideExcluded: exportSettings.hideExcludedBlocks,
+                        exclusions: workspaceExclusions,
+                        onToggleSegment,
+                        onResetMessage: onResetMessageExclusions
+                      }}
+                    />
                   ) : (
-                    <div className="space-y-3">
-                      {Object.values(workspace.conversations).map((conv) => {
-                        const usedCount = workspace.chapters.reduce(
-                          (acc, ch) => acc + ch.items.filter((i) => i.kind === "message" && i.conversationId === conv.id && i.included !== false).length,
-                          0
-                        );
-                        return (
-                          <div
-                            key={conv.id}
-                            className="flex items-start justify-between gap-4 rounded-2xl border border-border bg-card p-4"
-                          >
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-2">
-                                <h3 className="truncate text-sm font-semibold text-foreground">{conv.title || conv.id}</h3>
-                                <Badge>已纳入 {usedCount} / {conv.messages.length} 条</Badge>
-                              </div>
-                              {conv.sourceUrl && (
-                                <a
-                                  href={conv.sourceUrl}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="mt-1 block truncate text-xs text-muted-foreground hover:underline"
-                                >
-                                  {conv.sourceUrl}
-                                </a>
-                              )}
-                              <div className="mt-1.5 text-[11px] text-muted-foreground">
-                                ID: {conv.id} {conv.metadata?.capturedAt ? `· 采集于 ${new Date(conv.metadata.capturedAt).toLocaleString()}` : ""}
-                              </div>
-                            </div>
-                            <Button
-                              variant="destructive"
-                              size="sm"
-                              onClick={() => removeConversationSource(conv.id)}
-                            >
-                              移出工程
-                            </Button>
-                          </div>
-                        );
-                      })}
+                    <div className="mx-auto flex max-w-xl flex-col items-center justify-center px-6 py-24 text-center">
+                      <p className="text-base font-semibold text-foreground">欢迎使用 ChatGPT Export Studio</p>
+                      <p className="mt-2 text-xs leading-6 text-muted-foreground">
+                        在浏览器插件中选择「原始数据包（Studio 编辑）」导出 `*-source.zip`，将多个会话的源包拖入此处即可按章节编排、拖拽排序、裁剪冗余段落、插入导语笔记，并一键导出离线 HTML / VS Code MDX / Obsidian Markdown。
+                      </p>
+                      <div className="mt-5 flex items-center gap-2">
+                        <Button onClick={() => fileInputRef.current?.click()}>
+                          导入 / 追加会话包
+                        </Button>
+                        <Button variant="outline" onClick={() => setViewMode("split")}>
+                          查看 MDX 分栏示例
+                        </Button>
+                      </div>
                     </div>
                   )}
                 </div>
