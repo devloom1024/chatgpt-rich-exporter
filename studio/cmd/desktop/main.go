@@ -82,13 +82,19 @@ func main() {
 			Handler: assetHandler,
 			Middleware: func(next http.Handler) http.Handler {
 				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					// Native OS Save File dialog endpoint (desktop WebView only)
+					// Requests arriving through Wails Assets.Middleware come strictly from the
+					// in-process desktop WebView (unreachable over TCP), so we trust them directly
+					// without requiring token bootstrap or showing any remote connection UI.
 					if r.Method == http.MethodPost && r.URL.Path == "/api/desktop/save-file" {
-						handleDesktopSaveFile(w, r, app, mainWindow, srv.LocalSessionToken())
+						handleDesktopSaveFile(w, r, app, mainWindow)
 						return
 					}
 					if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/api" {
-						srv.API().ServeHTTP(w, r)
+						r2 := r.Clone(r.Context())
+						r2.Host = fmt.Sprintf("127.0.0.1:%d", srv.Port())
+						r2.RemoteAddr = "127.0.0.1:0"
+						r2.Header.Set("Authorization", "Bearer "+srv.LocalSessionToken())
+						srv.API().ServeHTTP(w, r2)
 						return
 					}
 					next.ServeHTTP(w, r)
@@ -154,14 +160,7 @@ func handleDesktopSaveFile(
 	r *http.Request,
 	app *application.App,
 	win *application.WebviewWindow,
-	expectedToken string,
 ) {
-	auth := strings.TrimSpace(r.Header.Get("Authorization"))
-	if expectedToken == "" || !strings.EqualFold(auth, "Bearer "+expectedToken) {
-		writeDesktopJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "unauthorized"})
-		return
-	}
-
 	filename := filepath.Base(strings.TrimSpace(r.URL.Query().Get("filename")))
 	if filename == "" || filename == "." || filename == "/" {
 		filename = "studio-export.zip"

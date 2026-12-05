@@ -132,8 +132,11 @@ async function detectAndBootstrapBackend(): Promise<StudioBackendMode> {
       cachedHealth = health;
       detectedMode = health.mode || "local";
 
-      // Bootstrap per-process local session token when running locally/desktop
-      if (detectedMode !== "remote" && !getStudioAuthToken()) {
+      // Desktop Wails WebView authenticates in-process via Middleware (no token needed).
+      // Local HTTP dev mode bootstraps a per-process session token (ignoring stale remote tokens).
+      if (detectedMode === "desktop") {
+        cachedToken = null;
+      } else if (detectedMode === "local") {
         const sessRes = await fetch(`${base}/api/session/local`, { method: "GET" });
         if (sessRes.ok) {
           const sess = (await sessRes.json()) as { token?: string };
@@ -162,8 +165,11 @@ export class StudioUnauthorizedError extends Error {
 async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
   const base = getStudioApiBaseUrl();
   const headers = new Headers(init.headers || {});
-  const token = getStudioAuthToken();
-  if (token) headers.set("Authorization", `Bearer ${token}`);
+  // In desktop mode, Wails Assets.Middleware authenticates in-process WebView calls directly.
+  if (detectedMode !== "desktop") {
+    const token = getStudioAuthToken();
+    if (token) headers.set("Authorization", `Bearer ${token}`);
+  }
   const res = await fetch(`${base}${path}`, { ...init, headers });
   if (res.status === 401) {
     throw new StudioUnauthorizedError();

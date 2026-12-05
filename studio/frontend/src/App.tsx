@@ -151,7 +151,7 @@ export function App() {
         }
       }
     } catch (err) {
-      if (err instanceof StudioUnauthorizedError) {
+      if (err instanceof StudioUnauthorizedError && getStudioBackendMode() === "remote") {
         setNeedsRemoteToken(true);
       }
     } finally {
@@ -572,8 +572,8 @@ export function App() {
           </div>
         </header>
 
-        {/* Remote Studio Bearer Token authentication bar */}
-        {needsRemoteToken && (
+        {/* Remote Studio Bearer Token authentication bar (remote server deployment only) */}
+        {needsRemoteToken && getStudioBackendMode() === "remote" && (
           <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border bg-secondary px-4 py-2 text-xs">
             <span className="font-medium text-foreground">远程 Studio 需要 API Token 认证：</span>
             <div className="flex items-center gap-2">
