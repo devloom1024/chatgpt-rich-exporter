@@ -7,10 +7,14 @@
     "jsx": "react-jsx",
     "noEmit": true,
     "baseUrl": ".",
-    "paths": { "@/*": ["./src/*"] },
+    "paths": {
+      "@/*": ["./src/*"],
+      "@core/*": ["../plugin/src/core/*"],
+      "@runtime/*": ["../plugin/src/runtime/*"]
+    },
     "skipLibCheck": true,
     "lib": ["ES2022", "DOM"],
     "allowImportingTsExtensions": true
   },
-  "include": ["src", "vite.config.ts", "tests", "../plugin/src/core/contracts.ts"]
+  "include": ["src", "vite.config.ts", "tests", "../plugin/src/core", "../plugin/src/runtime"]
 }

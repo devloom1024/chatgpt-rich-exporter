@@ -58,8 +58,8 @@ jobs:
             CHANGED_FILES="$(git diff --name-only HEAD~1 HEAD)"
             echo "Changed files:"
             echo "${CHANGED_FILES}"
-            if ! echo "${CHANGED_FILES}" | grep -qE '^(plugin/|mdx-preview/|package\.json|package-lock\.json)'; then
-              echo "Skipping release because no plugin/mdx-preview code changed."
+            if ! echo "${CHANGED_FILES}" | grep -qE '^(plugin/|studio/|package\.json|package-lock\.json)'; then
+              echo "Skipping release because no plugin/studio code changed."
               echo "should_release=false" >> "$GITHUB_OUTPUT"
               exit 0
             fi
@@ -109,7 +109,7 @@ jobs:
       - name: Run unit tests
         run: npm test
 
-      - name: Build plugin and mdx-preview
+      - name: Build plugin and studio
         run: npm run build
 
       - name: Package release ZIPs
@@ -117,7 +117,7 @@ jobs:
           TAG="${{ needs.determine-release.outputs.tag }}"
           mkdir -p release-assets
           (cd plugin/.output/chrome-mv3 && zip -r "../../../release-assets/chatgpt-rich-exporter-${TAG}-chrome-mv3.zip" .)
-          (cd mdx-preview/dist && zip -r "../../release-assets/chatgpt-rich-exporter-${TAG}-mdx-preview.zip" .)
+          (cd studio/dist && zip -r "../../release-assets/chatgpt-rich-exporter-${TAG}-studio.zip" .)
           ls -lh release-assets/
 
       - name: Publish GitHub Release

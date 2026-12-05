@@ -5,19 +5,19 @@
   "private": true,
   "workspaces": [
     "plugin",
-    "mdx-preview"
+    "studio"
   ],
   "scripts": {
-    "test": "npm run test:plugin && npm run test:mdx",
+    "test": "npm run test:plugin && npm run test:studio",
     "test:plugin": "npm --workspace plugin run test",
-    "test:mdx": "npm --workspace mdx-preview run test",
-    "typecheck": "npm run typecheck:plugin && npm run typecheck:mdx",
+    "test:studio": "npm --workspace studio run test",
+    "typecheck": "npm run typecheck:plugin && npm run typecheck:studio",
     "typecheck:plugin": "npm --workspace plugin run typecheck",
-    "typecheck:mdx": "npm --workspace mdx-preview run typecheck",
-    "build": "npm run build:plugin && npm run build:mdx",
+    "typecheck:studio": "npm --workspace studio run typecheck",
+    "build": "npm run build:plugin && npm run build:studio",
     "build:plugin": "npm --workspace plugin run build",
-    "build:mdx": "npm --workspace mdx-preview run build",
+    "build:studio": "npm --workspace studio run build",
     "dev:plugin": "npm --workspace plugin run dev",
-    "dev:mdx": "npm --workspace mdx-preview run dev"
+    "dev:studio": "npm --workspace studio run dev"
   }
 }

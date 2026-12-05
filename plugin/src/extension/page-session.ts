@@ -107,6 +107,9 @@ function resolveExportRequest(
   const requestedFormat = typeof request.format === "string" ? request.format : "";
   const title = parsed.title || document.title || "ChatGPT 对话导出";
   const conversation = createConversationDocument(url, title, parsed);
+  if (request.type === "EXPORT_PREVIEW" && requestedFormat === "full-document") {
+    return { ok: true, document: conversation };
+  }
   if (request.type === "EXPORT_PREVIEW" && requestedFormat === "document") {
     if (!ids.length) return { ok: false, errorCode: "NO_SELECTION", message: "请先选择消息" };
     return { ok: true, document: selectMessages(conversation, ids) };

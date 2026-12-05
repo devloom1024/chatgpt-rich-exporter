@@ -109,6 +109,7 @@ function extractPlainExcerpt(message: Message, splitMarkdown?: string, maxLen = 
 }
 
 export function extractMessageTitle(message: Message, splitMarkdown?: string): string {
+  if (message.customTitle?.trim()) return message.customTitle.trim();
   const headingCandidates: Array<string | undefined> = [
     splitMarkdown,
     message.interactive?.fallbackMarkdown
@@ -777,7 +778,7 @@ export function createMdxBundle(
       "",
       "## 直接预览方式",
       "- **VS Code**：安装 `MDX Preview` 插件并打开此文件夹（确认信任工作区 / Trusted Mode），直接预览 `messages/` 下任意 `.mdx` 文件即可，无需 `npm install`。",
-      "- **本项目 mdx-preview**：直接将导出的 `.zip` 拖入预览页面即可。"
+      "- **ChatGPT Export Studio**：直接将导出的 `.zip` 拖入 Studio 页面即可预览、合并多会话或再编辑。"
     ];
     if (includeIndex) {
       readmeLines.push("", "## 消息索引", "");
@@ -877,7 +878,7 @@ export function createMdxBundle(
         "",
         "## 直接预览方式",
         "- **VS Code**：安装 `MDX Preview` 插件并打开此文件夹（确认信任工作区 / Trusted Mode），直接预览 `conversation.mdx` 即可渲染图集与交互组件，无需 `npm install`。",
-        "- **本项目 mdx-preview**：直接将导出的 `.zip` 拖入预览页面即可。",
+        "- **ChatGPT Export Studio**：直接将导出的 `.zip` 拖入 Studio 页面即可预览、合并多会话或再编辑。",
         "- **Obsidian**：Obsidian 原生不支持 `.mdx`，如需导入 Obsidian 笔记库，建议使用插件的「Markdown 资源包」导出格式。"
       ].join("\n") + "\n"
     },

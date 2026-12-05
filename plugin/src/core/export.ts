@@ -175,6 +175,7 @@ function extractHeadingFromMarkdown(text?: string): string {
 
 export function extractSingleMessageTitle(message?: Message, splitMarkdown?: string): string | undefined {
   if (!message) return undefined;
+  if (message.customTitle?.trim()) return message.customTitle.trim();
   const candidates: Array<string | undefined> = [
     splitMarkdown,
     message.interactive?.fallbackMarkdown
@@ -207,6 +208,8 @@ export function buildExportFilename(options: {
     .slice(0, 80) || "chatgpt-conversation";
 
   switch (options.format) {
+    case "source-package":
+      return `${base}-source.zip`;
     case "html-package":
       return `${base}-html.zip`;
     case "mdx-package":

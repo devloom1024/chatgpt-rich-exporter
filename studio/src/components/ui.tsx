@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, ComponentProps, HTMLAttributes, TextareaHTMLAttributes } from "react";
+import type { ButtonHTMLAttributes, ComponentProps, HTMLAttributes, InputHTMLAttributes, SelectHTMLAttributes, TextareaHTMLAttributes } from "react";
 import { cn } from "../lib/utils";
 
 export function Button({
@@ -7,7 +7,7 @@ export function Button({
   size = "md",
   ...props
 }: ButtonHTMLAttributes<HTMLButtonElement> & {
-  variant?: "default" | "secondary" | "outline" | "ghost";
+  variant?: "default" | "secondary" | "outline" | "ghost" | "destructive";
   size?: "sm" | "md";
 }) {
   return <button className={cn(
@@ -17,6 +17,21 @@ export function Button({
     variant === "secondary" && "bg-secondary text-secondary-foreground hover:bg-accent",
     variant === "outline" && "border border-input bg-transparent text-foreground hover:bg-secondary",
     variant === "ghost" && "text-muted-foreground hover:bg-secondary hover:text-foreground",
+    variant === "destructive" && "border border-destructive/30 bg-destructive/10 text-destructive hover:bg-destructive/20",
+    className,
+  )} {...props} />;
+}
+
+export function Select({ className, ...props }: SelectHTMLAttributes<HTMLSelectElement>) {
+  return <select className={cn(
+    "h-8 cursor-pointer rounded-full border border-input bg-background px-3 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-45",
+    className,
+  )} {...props} />;
+}
+
+export function Input({ className, ...props }: InputHTMLAttributes<HTMLInputElement>) {
+  return <input className={cn(
+    "h-8 rounded-lg border border-input bg-background px-2.5 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring",
     className,
   )} {...props} />;
 }

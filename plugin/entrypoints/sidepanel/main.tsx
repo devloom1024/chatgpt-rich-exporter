@@ -11,6 +11,8 @@ import {
   type BundleExportOptions
 } from "../../src/core/bundle";
 import { buildExportFilename, exportDocumentSelected, packBundleToZipBytes } from "../../src/core/export";
+import { packWorkspaceToSourceZipBytes } from "../../src/core/source-bundle";
+import { createWorkspaceFromConversation } from "../../src/core/workspace";
 import type { MdxSplitResult, SplitTarget } from "../../src/core/mdx-splitter";
 import {
   DEFAULT_EXPORT_SETTINGS,
@@ -669,6 +671,66 @@ function App() {
     setExportProgress({ stage: "fetching", completed: 0, total: 1, failed: 0, label: "正在获取会话数据…" });
 
     try {
+      if (format === "source-package") {
+        const { value: fullValue } = await activeTabMessage({
+          type: "EXPORT_PREVIEW",
+          selectedIds: orderedIds,
+          format: "full-document"
+        });
+        if (isErrorResponse(fullValue)) {
+          setNotice(fullValue.errorCode);
+          setExportProgress(null);
+          return;
+        }
+        if (!fullValue || typeof fullValue !== "object" || !("document" in fullValue)) {
+          setNotice("DOWNLOAD_FAILED");
+          setExportProgress(null);
+          return;
+        }
+
+        const fullDoc = (fullValue as { document: ConversationDocument }).document;
+        let failedCount = 0;
+        const localizedFullDoc = await localizeDocumentImages(fullDoc, {
+          messageIds: orderedIds,
+          onProgress: (progress: AssetProgress) => {
+            failedCount = progress.failed;
+            setExportProgress({
+              stage: "downloading",
+              completed: progress.completed,
+              total: progress.total,
+              failed: progress.failed,
+              label: `正在下载原始图片 (${progress.completed}/${progress.total})…`
+            });
+          }
+        });
+
+        setExportProgress({ stage: "packing", completed: 1, total: 1, failed: failedCount, label: "正在打包原始数据包…" });
+        await new Promise((resolve) => setTimeout(resolve, 20));
+
+        const workspace = createWorkspaceFromConversation(localizedFullDoc, {
+          selectedIds: orderedIds,
+          exclusions: excludedRef.current,
+          exportSettings: currentSettings
+        });
+        const zipBytes = packWorkspaceToSourceZipBytes(workspace);
+        const blob = new Blob([zipBytes as unknown as BlobPart], { type: "application/zip" });
+        const selectedMessages = localizedFullDoc.messages.filter((m) => orderedIds.includes(m.id));
+        await triggerBlobDownload(
+          blob,
+          buildExportFilename({
+            documentTitle: localizedFullDoc.title || response?.title,
+            selectedMessages,
+            format: "source-package",
+            splitMode: currentSettings.splitMode
+          })
+        );
+        const doneLabel = failedCount > 0
+          ? `原始数据包已导出（${failedCount} 张图片下载失败，已保留原链接）`
+          : "原始数据包导出完成（可拖入 Studio 编辑）";
+        finalizeSuccessfulExport(doneLabel, failedCount);
+        return;
+      }
+
       const { value } = await activeTabMessage({
         type: "EXPORT_PREVIEW",
         selectedIds: orderedIds,
@@ -1199,6 +1261,7 @@ function App() {
             onChange={(event) => setFormat(event.target.value as ExportFormat)}
             aria-label="导出格式"
           >
+            <option value="source-package">原始数据包（Studio 编辑）</option>
             <option value="html-package">HTML 资源包</option>
             <option value="mdx-package">MDX 资源包</option>
             <option value="markdown-package">Markdown 资源包</option>

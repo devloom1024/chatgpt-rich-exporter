@@ -1,7 +1,7 @@
 {
-  "name": "@chatgpt-rich-exporter/mdx-preview",
+  "name": "@chatgpt-rich-exporter/studio",
   "version": "0.1.0",
-  "description": "Local React + MDX preview workbench for bundles exported by chatgpt-rich-exporter.",
+  "description": "Local static web studio for organizing, editing, merging multi-session ChatGPT exports, and exporting HTML, MDX, Markdown, and lossless source bundles.",
   "license": "MIT",
   "private": true,
   "type": "module",
@@ -16,6 +16,7 @@
     "@mdx-js/react": "^3.1.0",
     "clsx": "^2.1.1",
     "fflate": "^0.8.3",
+    "katex": "^0.19.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "remark-gfm": "^4.0.1",

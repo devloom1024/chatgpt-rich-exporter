@@ -1,5 +1,11 @@
 import { strFromU8, unzipSync } from "fflate";
-import type { ConversationDocument, InteractiveData } from "../../../plugin/src/core/contracts";
+import type {
+  ConversationDocument,
+  ExportAsset,
+  InteractiveData,
+  WorkspaceDocument
+} from "@core/contracts";
+import { parseAnyZipToWorkspace, parseJsonToWorkspace } from "@core/source-bundle";
 
 export type LoadedMdxFile = {
   path: string;
@@ -9,15 +15,79 @@ export type LoadedMdxFile = {
 
 export type LoadedPreviewBundle = {
   document?: ConversationDocument;
+  workspace?: WorkspaceDocument;
+  sourceKind?: "source" | "legacy-mdx" | "legacy-html" | "json" | "mdx";
   mdx?: string;
   mdxFiles?: LoadedMdxFile[];
   interactiveMap?: Record<string, InteractiveData>;
   assetUrlMap?: Record<string, string>;
 };
 
+export function bytesToDataUrl(mime: string, content: Uint8Array | string): string {
+  if (typeof content === "string") {
+    const bytes = new TextEncoder().encode(content);
+    return bytesToDataUrl(mime, bytes);
+  }
+  let binary = "";
+  for (let offset = 0; offset < content.length; offset += 0x8000) {
+    binary += String.fromCharCode(...content.subarray(offset, offset + 0x8000));
+  }
+  return `data:${mime};base64,${btoa(binary)}`;
+}
+
+export function buildAssetUrlMapFromAssets(assets: ExportAsset[]): Record<string, string> {
+  const map: Record<string, string> = {};
+  for (const asset of assets) {
+    if (!asset.localPath || asset.content == null) continue;
+    const normalized = asset.localPath.replace(/^\.\.?\//, "");
+    const mime = asset.mime || mimeForPath(normalized);
+    const dataUrl = bytesToDataUrl(mime, asset.content);
+    map[normalized] = dataUrl;
+    map[`./${normalized}`] = dataUrl;
+    map[`../${normalized}`] = dataUrl;
+    if (asset.id) map[asset.id] = dataUrl;
+  }
+  return map;
+}
+
+export function hydrateDocumentWithAssetUrls(
+  document: ConversationDocument,
+  assetUrlMap: Record<string, string>
+): ConversationDocument {
+  const entries = Object.entries(assetUrlMap);
+  if (entries.length === 0) return document;
+  const assetUrls = new Map(entries);
+  return withAssetUrls(document, assetUrls);
+}
+
 export async function loadPreviewFile(file: File): Promise<LoadedPreviewBundle> {
-  if (file.name.endsWith(".zip")) {
-    const files = unzipSync(new Uint8Array(await file.arrayBuffer()));
+  if (file.name.toLowerCase().endsWith(".zip")) {
+    const zipBytes = new Uint8Array(await file.arrayBuffer());
+    const files = unzipSync(zipBytes);
+
+    // 1. Native lossless Studio source package (*-source.zip)
+    if (files["workspace.json"]) {
+      const { workspace } = parseAnyZipToWorkspace(zipBytes, file.name.replace(/\.zip$/i, ""));
+      const assetUrlMap = buildAssetUrlMapFromAssets(workspace.assets);
+      return {
+        workspace,
+        sourceKind: "source",
+        assetUrlMap
+      };
+    }
+
+    // 2. Legacy HTML bundle (*-html.zip with data.js)
+    if (!files["conversation-data.json"] && !files["conversation.mdx"] && files["data.js"]) {
+      const { workspace } = parseAnyZipToWorkspace(zipBytes, file.name.replace(/\.zip$/i, ""));
+      const assetUrlMap = buildAssetUrlMapFromAssets(workspace.assets);
+      return {
+        workspace,
+        sourceKind: "legacy-html",
+        assetUrlMap
+      };
+    }
+
+    // 3. MDX bundle (*-mdx.zip)
     const rawDocument = files["conversation-data.json"]
       ? JSON.parse(strFromU8(files["conversation-data.json"])) as ConversationDocument
       : undefined;
@@ -58,6 +128,15 @@ export async function loadPreviewFile(file: File): Promise<LoadedPreviewBundle> 
       }
     }
 
+    let workspace: WorkspaceDocument | undefined;
+    if (rawDocument) {
+      try {
+        workspace = parseAnyZipToWorkspace(zipBytes, file.name.replace(/\.zip$/i, "")).workspace;
+      } catch {
+        // Keep raw document/MDX loading even if workspace conversion fails.
+      }
+    }
+
     // Preserve clean relative asset paths (assets/images/*, assets/svg/*) in MDX source!
     let mdx = files["conversation.mdx"] ? strFromU8(files["conversation.mdx"]) : undefined;
     let mdxFiles: LoadedMdxFile[] | undefined;
@@ -81,9 +160,13 @@ export async function loadPreviewFile(file: File): Promise<LoadedPreviewBundle> 
         mdx = combinePerMessageMdx(mdxFiles.map((f) => f.content));
       }
     }
-    if (!document && !mdx) throw new Error("资源包缺少 conversation-data.json 或 conversation.mdx");
+    if (!document && !mdx && !workspace) {
+      throw new Error("资源包缺少 workspace.json、conversation-data.json 或 conversation.mdx");
+    }
     return {
       document,
+      workspace,
+      sourceKind: "legacy-mdx",
       mdx,
       ...(mdxFiles ? { mdxFiles } : {}),
       interactiveMap,
@@ -92,15 +175,26 @@ export async function loadPreviewFile(file: File): Promise<LoadedPreviewBundle> 
   }
 
   const content = await file.text();
-  if (file.name.endsWith(".mdx")) return { mdx: content };
-  const document = JSON.parse(content) as ConversationDocument;
+  if (file.name.toLowerCase().endsWith(".mdx")) {
+    return { mdx: content, sourceKind: "mdx" };
+  }
+  const rawJson = JSON.parse(content) as unknown;
+  const workspace = parseJsonToWorkspace(rawJson, file.name.replace(/\.json$/i, ""));
+  const firstConv = Object.values(workspace.conversations)[0];
   const interactiveMap: Record<string, InteractiveData> = {};
-  for (const message of document.messages || []) {
-    if (message.interactive?.kind === "dil" && message.interactive.code) {
-      interactiveMap[message.id] = message.interactive;
+  for (const conv of Object.values(workspace.conversations)) {
+    for (const message of conv.messages || []) {
+      if (message.interactive?.kind === "dil" && message.interactive.code) {
+        interactiveMap[message.id] = message.interactive;
+      }
     }
   }
-  return { document, interactiveMap };
+  return {
+    document: firstConv,
+    workspace,
+    sourceKind: "json",
+    interactiveMap
+  };
 }
 
 function rewriteInteractiveAssetUrls(
@@ -161,7 +255,13 @@ function withAssetUrls(document: ConversationDocument, assetUrls: Map<string, st
 
 function replaceAssetReferences(value: string, assetUrls: Map<string, string>): string {
   let result = value;
-  for (const [path, url] of assetUrls) result = result.split(path).join(url);
+  for (const [path, url] of assetUrls) {
+    if (path.startsWith("assets/")) {
+      result = result.split(`./${path}`).join(url);
+      result = result.split(`../${path}`).join(url);
+      result = result.split(path).join(url);
+    }
+  }
   return result;
 }
 
@@ -214,10 +314,5 @@ function combinePerMessageMdx(sources: string[]): string {
 }
 
 function bytesToPreviewUrl(path: string, content: Uint8Array): string {
-  const mime = mimeForPath(path);
-  let binary = "";
-  for (let offset = 0; offset < content.length; offset += 0x8000) {
-    binary += String.fromCharCode(...content.subarray(offset, offset + 0x8000));
-  }
-  return `data:${mime};base64,${btoa(binary)}`;
+  return bytesToDataUrl(mimeForPath(path), content);
 }
