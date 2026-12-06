@@ -1,10 +1,10 @@
-import type { MessagesErrorResponse, MessagesResponse, ParseResult } from "../core/contracts";
-import { createConversationDocument, selectMessages } from "../core/document";
-import { exportDocumentSelected } from "../core/export";
-import { parseConversationPayload, parsePage } from "../core/parser";
-import { identifyPage } from "../core/page";
-import { getMessagesResponse } from "../core/panel";
-import { renderSnapshotHtml } from "../core/snapshot";
+import type { MessagesErrorResponse, MessagesResponse, ParseResult } from "@core/contracts";
+import { createConversationDocument, selectMessages } from "@core/document";
+import { exportDocumentSelected } from "@core/export";
+import { parseConversationPayload, parsePage } from "@core/parser";
+import { identifyPage } from "@core/page";
+import { getMessagesResponse } from "@core/panel";
+import { renderSnapshotHtml } from "@core/snapshot";
 import { fetchConversationPayload, type FetchLike } from "./chatgpt-api";
 
 export type PageResponse = MessagesResponse | MessagesErrorResponse;

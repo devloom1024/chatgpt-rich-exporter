@@ -7,8 +7,13 @@
     "jsx": "react-jsx",
     "noEmit": true,
     "baseUrl": ".",
-    "paths": { "@/*": ["./src/*"] },
+    "paths": {
+      "@/*": ["./src/*"],
+      "@core/*": ["../packages/core/src/core/*"],
+      "@runtime/*": ["../packages/core/src/runtime/*"]
+    },
     "types": ["vitest/globals", "node"],
+    "skipLibCheck": true,
     "lib": ["ES2022", "DOM"]
   },
   "include": ["src", "entrypoints", "tests", "vitest.config.ts", "wxt.config.ts"]

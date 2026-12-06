@@ -4,20 +4,27 @@
   "license": "MIT",
   "private": true,
   "workspaces": [
+    "packages/core",
     "plugin",
-    "studio"
+    "studio/frontend"
   ],
   "scripts": {
-    "test": "npm run test:plugin && npm run test:studio",
+    "build:runtime": "npm --workspace packages/core run build:runtime",
+    "test": "npm run test:core && npm run test:plugin && npm run test:studio",
+    "test:core": "npm --workspace packages/core run test",
     "test:plugin": "npm --workspace plugin run test",
-    "test:studio": "npm --workspace studio run test",
-    "typecheck": "npm run typecheck:plugin && npm run typecheck:studio",
+    "test:studio": "npm --workspace studio/frontend run test",
+    "test:go": "cd studio && go test ./internal/... ./cmd/server/...",
+    "typecheck": "npm run typecheck:core && npm run typecheck:plugin && npm run typecheck:studio",
+    "typecheck:core": "npm --workspace packages/core run typecheck",
     "typecheck:plugin": "npm --workspace plugin run typecheck",
-    "typecheck:studio": "npm --workspace studio run typecheck",
-    "build": "npm run build:studio && npm run build:plugin",
+    "typecheck:studio": "npm --workspace studio/frontend run typecheck",
+    "build": "npm run build:runtime && npm run build:studio && npm run build:plugin",
     "build:plugin": "npm --workspace plugin run build",
-    "build:studio": "npm --workspace studio run build",
+    "build:studio": "npm --workspace studio/frontend run build",
+    "build:desktop": "npm run build:runtime && npm run build:studio && (cd studio && go build -tags embed_webui -o bin/chatgpt-export-studio ./cmd/desktop)",
+    "build:server": "npm run build:runtime && npm run build:studio && (cd studio && go build -tags embed_webui -o bin/chatgpt-export-studio-server ./cmd/server)",
     "dev:plugin": "npm --workspace plugin run dev",
-    "dev:studio": "npm --workspace studio run dev"
+    "dev:studio": "npm --workspace studio/frontend run dev"
   }
 }

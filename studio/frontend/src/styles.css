@@ -1,0 +1,79 @@
+@import "tailwindcss";
+
+@theme {
+  --color-background: #f8f9fa;
+  --color-foreground: #0f172a;
+  --color-card: #ffffff;
+  --color-card-foreground: #0f172a;
+  --color-primary: #111827;
+  --color-primary-foreground: #ffffff;
+  --color-secondary: #f1f5f9;
+  --color-secondary-foreground: #0f172a;
+  --color-muted: #f3f4f6;
+  --color-muted-foreground: #64748b;
+  --color-accent: #e2e8f0;
+  --color-accent-foreground: #0f172a;
+  --color-input: rgba(15, 23, 42, 0.14);
+  --color-border: rgba(15, 23, 42, 0.08);
+  --color-ring: #111827;
+  --color-destructive: #dc2626;
+  --color-destructive-foreground: #ffffff;
+}
+
+:root {
+  color-scheme: light dark;
+  color: var(--color-foreground);
+  background: var(--color-background);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-background: #0d0e11;
+    --color-foreground: #f1f5f9;
+    --color-card: #15171c;
+    --color-card-foreground: #f1f5f9;
+    --color-primary: #f8fafc;
+    --color-primary-foreground: #0f172a;
+    --color-secondary: #1e2128;
+    --color-secondary-foreground: #f1f5f9;
+    --color-muted: #17191f;
+    --color-muted-foreground: #94a3b8;
+    --color-accent: #262a34;
+    --color-accent-foreground: #f8fafc;
+    --color-input: rgba(255, 255, 255, 0.14);
+    --color-border: rgba(255, 255, 255, 0.09);
+    --color-ring: #f8fafc;
+    --color-destructive: #f87171;
+    --color-destructive-foreground: #0f172a;
+  }
+}
+
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; width: 100%; margin: 0; overflow: hidden; background: var(--color-background); color: var(--color-foreground); }
+button, input, textarea, select { font: inherit; }
+
+/* Override exported page chrome padding when embedded inside Studio lesson block cards */
+.studio-block-preview .export-page {
+  max-width: none;
+  margin: 0;
+  padding: 0;
+}
+.studio-block-preview .export-header {
+  display: none;
+}
+.studio-block-preview .export-message {
+  padding: 0;
+  border-bottom: 0;
+}
+
+/* Wails v3 macOS HiddenInset draggable titlebar region */
+.wails-drag-bar {
+  --wails-draggable: drag;
+}
+.wails-drag-bar button,
+.wails-drag-bar input,
+.wails-drag-bar nav,
+.wails-drag-bar a {
+  --wails-draggable: no-drag;
+}

@@ -4,5 +4,10 @@ coverage/
 .wxt/
 .runtime-dist/
 dist/
-plugin/public/studio-sandbox/
+studio/bin/
+studio/data/
+studio/frontend/dist/
+*.db
+*.db-wal
+*.db-shm
 .DS_Store

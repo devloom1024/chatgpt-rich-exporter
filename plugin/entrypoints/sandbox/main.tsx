@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
-import type { ConversationDocument, MessageExclusions } from "../../src/core/contracts";
-import { DIL_RUNTIME_CSS } from "../../src/core/dil-runtime";
-import { splitDilToIdiomaticMdx, type MdxSplitResult, type SplitTarget } from "../../src/core/mdx-splitter";
-import { clearMessageExclusions, toggleMessageExclusion } from "../../src/core/segments";
-import { ConversationPreview, EXPORT_PAGE_CSS, type PreviewTrimConfig } from "../../src/runtime/ConversationPreview";
+import type { ConversationDocument, MessageExclusions } from "@core/contracts";
+import { DIL_RUNTIME_CSS } from "@core/dil-runtime";
+import { splitDilToIdiomaticMdx, type MdxSplitResult, type SplitTarget } from "@core/mdx-splitter";
+import { clearMessageExclusions, toggleMessageExclusion } from "@core/segments";
+import { ConversationPreview, EXPORT_PAGE_CSS, type PreviewTrimConfig } from "@runtime/ConversationPreview";
 
 type SandboxMessage =
   | {

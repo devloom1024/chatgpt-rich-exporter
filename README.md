@@ -2,8 +2,8 @@
 
 [English](./README_EN.md) | 简体中文
 
-一个面向 ChatGPT 富媒体与交互式内容的 Chrome Manifest V3 扩展与纯本地静态 Web 教程工作台（**ChatGPT Export Studio**）。  
-支持从 **普通会话 (`/c/*`)、项目 / GPTs 会话 (`/g/*/c/*`)、临时会话与共享链接 (`/share/*`)** 中单会话快速导出，或通过**多会话合集暂存篮 / 批量标签页与链接采集**汇集多个会话，完整保留 **交互实验、柱状图、流程图、时间轴、SVG 图解、Bento 图集与离线原始高清图片**，一键输出 **无损原始数据包（`*-source.zip`）、离线 HTML、VS Code MDX 与 Obsidian 知识库** 标准资源包。
+一个面向 ChatGPT 富媒体与交互式内容的 **瘦 Chrome Manifest V3 采集扩展** 与独立 **ChatGPT Export Studio（Wails v3 桌面端 / Go 远程自托管服务端 + SQLite）**。  
+Chrome 插件专注轻量采集（支持普通会话 `/c/*`、项目 / GPTs 会话 `/g/*/c/*`、共享链接 `/share/*`、批量标签页与链接抓取）与单会话快速导出，并可**自动发现本地 Studio 或连接远程 Studio**；复杂的多会话素材库、FTS5 全文检索、教材编排（Book → Chapter → Lesson → Block）与流式打包导出均由独立 Studio 承载，完整保留 **交互实验、柱状图、流程图、时间轴、SVG 图解、Bento 图集与离线原始高清图片**，一键输出 **无损原始数据包（`*-source.zip`）、离线 HTML、VS Code MDX 与 Obsidian 知识库** 标准资源包。
 
 ---
 
@@ -19,10 +19,10 @@
   复用同一套拆解引擎，导出零 JSX、零私有占位符的纯净 `.md` 文档：LaTeX 公式使用 `$...$` / `$$...$$`、SVG 外置为独立 `.svg`、多图网格与柱状图转为标准 GFM 表格、交互卡片优雅降级为 Obsidian Callout（`> [!note]`），放入 Vault 零插件完美阅读。
 - **原始高清图离线打包与实时进度**  
   自动优先下载原始高清图（`content_url`），失败时自动回退备用地址并保留外链；Side Panel 内置实时下载与打包进度条，并按导出格式自动生成带格式后缀与单条主标题的文件名（如 `第 03 讲：导体、绝缘体与半导体-mdx.zip`）。
-- **全局素材库与无损原始数据包（`*-source.zip`）**  
-  插件侧边栏提供「当前会话 / 素材库」双模式：可将多个会话跨页面存入全局素材库，也支持折叠式批量采集已打开的 ChatGPT 标签页或粘贴多条链接批量抓取；导出的 `*-source.zip` 无损保留原文、交互元数据与离线原图，导入 Studio 时仅入素材库而不破坏当前教材结构。
-- **独立纯本地静态 Web 教材工作台（`studio/`）与扩展内一键直达**  
-  采用「**全局素材库（Sources）+ 独立教材（Book → Chapter → Lesson → Block）**」架构与极简三栏工作台：支持空白新建或按 3 种策略从素材库一键初始化章节、按讲聚焦编排、跨会话引用拼装到同一讲、块级可视化裁剪、右侧实时 Markdown 改写，以及 **按讲分文件 / 按章分文件 / 整本单文件** 三档导出。
+- **瘦插件 + 本地自动发现 & 远程连接**  
+  Chrome 插件负责当前会话选择/预览裁剪/单会话导出与批量采集，所有网络通信统一经 Background Service Worker 代理：自动探测本地 Studio（`127.0.0.1:18475-18479`）并支持一键配对；连接远程 Studio 时通过 `optional_host_permissions` 按需申请单域名权限并使用 Bearer Token 认证，离线时自动回退导出 `*-source.zip`。
+- **独立 Studio（Wails v3 桌面端 + Go 远程服务端 + SQLite/FTS5）**  
+  采用「**共享 TS 核心 (`packages/core`) + 纯 Go 后端 (`studio/internal`) + React 工作台 (`studio/frontend`)**」分离架构：Go 后端严格只做数据持久化（SQLite WAL + FTS5 全文搜索）、SHA-256 磁盘 Blob 资源去重、REST API、鉴权配对与通用流式 ZIP 打包，不介入任何前端渲染逻辑；同一内核可分别构建为 **Wails v3 桌面应用（含系统托盘与原生保存对话框）** 或 **单二进制 / Docker 远程自托管服务**。
 - **Chrome MV3 沙箱安全预览与自动重连**  
   侧边栏内置独立 MV3 Sandbox 预览页面，扩展重载或切换标签页后自动注入并重连内容脚本。
 
@@ -86,28 +86,58 @@ plugin/.output/chrome-mv3
 
 ---
 
-## 本地静态 Web 工作台（ChatGPT Export Studio）
+## 独立 Studio（Wails v3 桌面端 / 远程自托管服务端）
 
-仓库内置独立的纯静态 React 教材编排工作台（`studio/`），无需任何后端服务，支持全局素材库、章→讲→块三级教材编排、按讲聚焦编辑、块级裁剪与按讲/按章/整本多格式导出：
+### 方式一：构建并运行 Wails v3 本地桌面应用（推荐）
+
+要求：Node.js 20+、Go 1.26+。
 
 ```bash
-npm run dev:studio
+# 构建嵌入式前端 + Wails v3 桌面端单文件二进制
+npm run build:desktop
+
+# 启动本地桌面端（自动监听 127.0.0.1:18475-18479 供 Chrome 扩展自动发现与配对）
+./studio/bin/chatgpt-export-studio
 ```
 
-浏览器打开 `http://127.0.0.1:4175/`，拖入导出的 `*-source.zip`（或历史 `*-mdx.zip` / `*-html.zip` / `.json`）即可存入全局素材库并编排教材；也可运行 `npm run build:studio` 将 `studio/dist` 部署到任意静态托管站点，或在浏览器插件侧边栏点击 **Studio ↗** 按钮直接全屏打开。
+### 方式二：远程自托管服务（单二进制或 Docker）
+
+```bash
+# 构建无头服务端（内嵌前端静态资源）
+npm run build:server
+STUDIO_MODE=remote STUDIO_HOST=0.0.0.0 STUDIO_PORT=18475 STUDIO_AUTH_TOKEN="cgs_your_secret_token" \
+  ./studio/bin/chatgpt-export-studio-server
+
+# 或使用 Docker（在仓库根目录执行）
+docker build -f studio/Dockerfile -t chatgpt-export-studio .
+docker run -d -p 18475:18475 -v studio-data:/data -e STUDIO_AUTH_TOKEN="cgs_your_secret_token" chatgpt-export-studio
+```
+
+### 方式三：本地开发热重载
+
+```bash
+# 终端 1：启动 Go 本地 API 服务
+cd studio && go run ./cmd/server
+
+# 终端 2：启动 React 前端开发服务器（自动代理 /api 到 127.0.0.1:18475）
+npm run dev:studio
+```
 
 ---
 
 ## 开发与校验
 
 ```bash
-# 类型检查（plugin + studio）
+# 类型检查（packages/core + plugin + studio/frontend）
 npm run typecheck
 
-# 运行全部单元测试（Vitest）
+# 运行全部 TypeScript 单元测试（Vitest）
 npm test
 
-# 全量生产构建（Studio 静态包 + HTML/MDX 运行时 + Chrome 扩展）
+# 运行 Go 后端集成测试（SQLite/FTS5 + Blob + 配对鉴权 + 流式 ZIP）
+npm run test:go
+
+# 全量生产构建（运行时 + Studio 前端 + Chrome 扩展）
 npm run build
 ```
 
@@ -115,14 +145,20 @@ npm run build
 
 ```text
 .
-├── plugin/                  # Chrome Manifest V3 扩展（WXT + React 19 + Tailwind v4）
-│   ├── entrypoints/         # background / content / sidepanel / sandbox / studio
-│   ├── scripts/             # HTML & MDX 运行时预打包与 Studio 同步脚本
-│   ├── src/core/            # 解析、Workspace 编排模型、源包打包、DIL 运行时、MDX/Markdown 拆解器、图片本地化
+├── packages/
+│   └── core/                # 共享 TS 核心（契约、ChatGPT 解析、DIL 运行时、MDX/Markdown/HTML 导出生成）
+├── plugin/                  # 瘦身后的 Chrome MV3 扩展（采集、批量抓取、单会话导出、StudioClient）
+│   ├── entrypoints/         # background / content / sidepanel / sandbox
+│   ├── src/extension/       # ChatGPT API 采集与 Studio 自动发现/配对/推送客户端
 │   └── tests/               # Vitest 单元测试
-├── studio/                  # 独立纯本地静态 Web 工作台（多会话合并、大纲编排、编辑与导出）
-├── docs/                    # 设计归档文档
-├── .github/workflows/       # CI（自动构建扩展与 Studio 静态包）与 Release 工作流
+├── studio/                  # 独立 Studio（Wails v3 桌面端 + Go 远程服务端 + React 前端）
+│   ├── cmd/desktop/         # Wails v3 桌面壳（窗口、系统托盘、配对唤醒、原生保存对话框）
+│   ├── cmd/server/          # 远程无头服务端（支持 -tags embed_webui 嵌入前端）
+│   ├── internal/            # 纯 Go 后端（SQLite/FTS5、Blob 磁盘存储、REST API、鉴权、流式 ZIP）
+│   ├── frontend/            # React + Vite 三栏教材工作台（复用 packages/core）
+│   └── Dockerfile           # 远程自托管容器镜像
+├── docs/                    # 架构设计文档（含 studio-wails3-upgrade.md）
+├── .github/workflows/       # CI（TS + Go 测试与构建）与 Release 工作流
 ├── PRIVACY.md               # 隐私政策
 ├── CHANGELOG.md             # 变更日志
 └── LICENSE                  # MIT 开源协议

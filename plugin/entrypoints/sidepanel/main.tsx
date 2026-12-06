@@ -1,24 +1,30 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
-  Archive,
   ArrowLeft,
   ArrowRight,
   ChevronDown,
   ChevronRight,
   Download,
   ExternalLink,
-  FolderPlus,
   Layers,
   Link2,
+  Plus,
   RefreshCw,
   Scissors,
+  Send,
   Settings2,
   Trash2,
   X
 } from "lucide-react";
 import { Button, Checkbox, Select } from "../../src/components/ui";
-import { localizeDocumentImages, type AssetProgress } from "../../src/core/assets";
+import {
+  serializeSourcesForTransport,
+  type PairStartResult,
+  type PushSourcesResult,
+  type StudioConnectionState
+} from "../../src/extension/studio-client";
+import { localizeDocumentImages, type AssetProgress } from "@core/assets";
 import {
   createHtmlBundle,
   createMarkdownBundle,
@@ -26,9 +32,9 @@ import {
   createPlainMarkdownFilesBundle,
   renderSingleMarkdownWithSplits,
   type BundleExportOptions
-} from "../../src/core/bundle";
-import { buildExportFilename, exportDocumentSelected, packBundleToZipBytes } from "../../src/core/export";
-import type { MdxSplitResult, SplitTarget } from "../../src/core/mdx-splitter";
+} from "@core/bundle";
+import { buildExportFilename, exportDocumentSelected, packBundleToZipBytes } from "@core/export";
+import type { MdxSplitResult, SplitTarget } from "@core/mdx-splitter";
 import {
   DEFAULT_EXPORT_SETTINGS,
   type ConversationDocument,
@@ -41,15 +47,9 @@ import {
   type MessagesResponse,
   type PerMessageNaming,
   type SourceConversation
-} from "../../src/core/contracts";
-import { createSourceConversation } from "../../src/core/textbook";
-import { createSourcesOnlyBundle, packBundleBytes } from "../../src/core/textbook-export";
-import {
-  clearAllSourcesInDb,
-  deleteSourceFromDb,
-  listSourcesFromDb,
-  saveSourcesToDb
-} from "../../src/extension/studio-db";
+} from "@core/contracts";
+import { createSourceConversation } from "@core/textbook";
+import { createSourcesOnlyBundle, packBundleBytes } from "@core/textbook-export";
 import {
   conversationSelectionKey,
   normalizeExportSettings,
@@ -59,15 +59,15 @@ import {
   saveConversationState,
   selectAssistantOnly,
   type ConversationTabState
-} from "../../src/core/panel";
-import { identifyPage } from "../../src/core/page";
+} from "@core/panel";
+import { identifyPage } from "@core/page";
 import {
   applyMessageExclusions,
   clearMessageExclusions,
   countExcludedSegments,
   normalizeExclusions,
   toggleMessageExclusion
-} from "../../src/core/segments";
+} from "@core/segments";
 import "../../src/styles.css";
 
 declare const chrome: {
@@ -84,12 +84,16 @@ declare const chrome: {
   runtime: {
     lastError?: { message?: string };
     getURL?: (path: string) => string;
+    sendMessage?(message: unknown, callback: (response: unknown) => void): void;
     onMessage: {
       addListener(listener: (message: unknown, sender?: { tab?: { id?: number } }) => void): void;
       removeListener(listener: (message: unknown, sender?: { tab?: { id?: number } }) => void): void;
     };
   };
   downloads: { download(options: { url: string; filename: string; saveAs: boolean }, callback?: (id?: number) => void): void };
+  permissions?: {
+    request(permissions: { origins: string[] }): Promise<boolean>;
+  };
   scripting?: {
     executeScript(
       injection: { target: { tabId: number }; files: string[] },
@@ -226,10 +230,53 @@ async function activeTabMessage(message: unknown): Promise<{ tabId?: number; val
   return { tabId: id, value: { ok: false, errorCode: "CONTENT_DISCONNECTED", message: attempt.error || errorLabel("CONTENT_DISCONNECTED") } };
 }
 
-function openStudioTab(): void {
-  const url = typeof chrome !== "undefined" && chrome.runtime?.getURL
-    ? chrome.runtime.getURL("studio.html")
-    : "./studio.html";
+function sendBackgroundMessage<T = unknown>(message: unknown): Promise<T | null> {
+  if (typeof chrome === "undefined" || !chrome.runtime?.sendMessage) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    try {
+      chrome.runtime.sendMessage!(message, (response) => {
+        if (chrome.runtime.lastError) {
+          resolve(null);
+          return;
+        }
+        resolve(response as T);
+      });
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function requestOriginPermission(rawUrl: string): Promise<{ ok: boolean; originPattern?: string; error?: string }> {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    return { ok: false, error: "请输入有效的 Studio 地址（如 https://studio.example.com）" };
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    return { ok: false, error: "仅支持 http:// 或 https:// 协议" };
+  }
+  const isLoopback = parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost";
+  if (parsed.protocol === "http:" && !isLoopback) {
+    return { ok: false, error: "远程 Studio 建议使用 https:// 加密连接（仅本地支持 http://）" };
+  }
+  const originPattern = `${parsed.origin}/*`;
+  if (isLoopback) return { ok: true, originPattern };
+  if (typeof chrome === "undefined" || !chrome.permissions?.request) {
+    return { ok: true, originPattern };
+  }
+  try {
+    const granted = await chrome.permissions.request({ origins: [originPattern] });
+    return granted
+      ? { ok: true, originPattern }
+      : { ok: false, error: `未授予访问 ${parsed.origin} 的网络权限` };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "权限申请失败" };
+  }
+}
+
+function openExternalUrl(url: string): void {
   if (typeof chrome !== "undefined" && chrome.tabs?.create) {
     chrome.tabs.create({ url });
   } else if (typeof window !== "undefined") {
@@ -330,8 +377,8 @@ function persistStates(store: Map<string, ConversationTabState>): void {
 }
 
 function App() {
-  // Top-level mode: "current" (single active conversation) vs "library" (Global Source Library)
-  const [panelMode, setPanelMode] = useState<"current" | "library">("current");
+  // Top-level mode: "current" (single active conversation) vs "batch" (multi-tab / URL collector)
+  const [panelMode, setPanelMode] = useState<"current" | "batch">("current");
   const [currentSubView, setCurrentSubView] = useState<"messages" | "preview">("messages");
 
   // Current conversation state
@@ -349,10 +396,20 @@ function App() {
   const [loading, setLoading] = useState(true);
   const [sandboxReady, setSandboxReady] = useState(false);
 
-  // Global Source Library state (shared with Studio via IndexedDB)
-  const [savedSources, setSavedSources] = useState<SourceConversation[]>([]);
-  const [libraryNotice, setLibraryNotice] = useState("");
-  const [tabsPanelOpen, setTabsPanelOpen] = useState(false);
+  // Studio connection, pairing & multi-profile state (proxied via Background SW)
+  const [studioState, setStudioState] = useState<StudioConnectionState | null>(null);
+  const [studioChecking, setStudioChecking] = useState(false);
+  const [activePair, setActivePair] = useState<PairStartResult | null>(null);
+  const [studioBanner, setStudioBanner] = useState("");
+  const [studioPanelOpen, setStudioPanelOpen] = useState(false);
+  const [addingRemote, setAddingRemote] = useState(false);
+  const [remoteName, setRemoteName] = useState("");
+  const [remoteUrl, setRemoteUrl] = useState("");
+  const [remoteToken, setRemoteToken] = useState("");
+
+  // Batch collector state
+  const [batchNotice, setBatchNotice] = useState("");
+  const [tabsPanelOpen, setTabsPanelOpen] = useState(true);
   const [urlsPanelOpen, setUrlsPanelOpen] = useState(false);
   const [openChatTabs, setOpenChatTabs] = useState<Array<{ id: number; url: string; title: string }>>([]);
   const [selectedTabIds, setSelectedTabIds] = useState<number[]>([]);
@@ -373,22 +430,9 @@ function App() {
   const clearProgressTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const messages = useMemo<Message[]>(() => response ? summaryMessages(response) : [], [response]);
 
-  const reloadSources = useCallback(async () => {
-    try {
-      const list = await listSourcesFromDb();
-      setSavedSources(list);
-    } catch {
-      // Ignore IndexedDB errors.
-    }
-  }, []);
-
-  useEffect(() => {
-    void reloadSources();
-  }, [reloadSources]);
-
-  const flashLibraryNotice = useCallback((msg: string) => {
-    setLibraryNotice(msg);
-    setTimeout(() => setLibraryNotice((cur) => (cur === msg ? "" : cur)), 4000);
+  const flashBatchNotice = useCallback((msg: string) => {
+    setBatchNotice(msg);
+    setTimeout(() => setBatchNotice((cur) => (cur === msg ? "" : cur)), 4000);
   }, []);
 
   const updateSettings = useCallback((patch: Partial<ExportSettings>) => {
@@ -648,9 +692,129 @@ function App() {
     });
   }, [applyResponse]);
 
+  const refreshStudioStatus = useCallback(async () => {
+    setStudioChecking(true);
+    try {
+      const res = await sendBackgroundMessage<{ ok?: boolean; state?: StudioConnectionState }>({
+        type: "STUDIO_GET_STATUS"
+      });
+      if (res?.ok && res.state) {
+        setStudioState(res.state);
+      }
+    } finally {
+      setStudioChecking(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshStudioStatus();
+  }, [refreshStudioStatus]);
+
+  useEffect(() => {
+    if (!activePair) return;
+    let alive = true;
+    const timer = setInterval(() => {
+      void sendBackgroundMessage<{
+        ok?: boolean;
+        poll?: { status: string; token?: string };
+      }>({
+        type: "STUDIO_POLL_PAIR",
+        requestId: activePair.requestId
+      }).then((res) => {
+        if (!alive || !res?.ok || !res.poll) return;
+        if (res.poll.status === "approved") {
+          setActivePair(null);
+          setStudioBanner("已成功配对本地 Studio");
+          void refreshStudioStatus();
+        } else if (res.poll.status === "rejected" || res.poll.status === "expired") {
+          setActivePair(null);
+          setStudioBanner(res.poll.status === "rejected" ? "Studio 拒绝了配对请求" : "配对请求已过期，请重试");
+        }
+      });
+    }, 1500);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [activePair, refreshStudioStatus]);
+
+  const startLocalPairing = async () => {
+    setStudioBanner("");
+    const res = await sendBackgroundMessage<{ ok?: boolean; pair?: PairStartResult; error?: string }>({
+      type: "STUDIO_START_PAIR",
+      clientName: "Chrome SidePanel"
+    });
+    if (res?.ok && res.pair) {
+      setActivePair(res.pair);
+      setStudioPanelOpen(false);
+    } else {
+      setStudioBanner(res?.error || "发起配对失败，请确认本地 Studio 已启动");
+    }
+  };
+
+  const selectStudioProfile = async (profileId: string) => {
+    setStudioChecking(true);
+    setStudioBanner("");
+    try {
+      const res = await sendBackgroundMessage<{ ok?: boolean; state?: StudioConnectionState }>({
+        type: "STUDIO_SELECT_PROFILE",
+        profileId
+      });
+      if (res?.ok && res.state) setStudioState(res.state);
+    } finally {
+      setStudioChecking(false);
+    }
+  };
+
+  const saveRemoteProfile = async () => {
+    setStudioBanner("");
+    const perm = await requestOriginPermission(remoteUrl);
+    if (!perm.ok) {
+      setStudioBanner(perm.error || "无效的远程 Studio 配置");
+      return;
+    }
+    setStudioChecking(true);
+    try {
+      const res = await sendBackgroundMessage<{ ok?: boolean; state?: StudioConnectionState; error?: string }>({
+        type: "STUDIO_SAVE_PROFILE",
+        profile: {
+          name: remoteName.trim() || "远程 Studio",
+          kind: "remote",
+          url: remoteUrl.trim(),
+          token: remoteToken.trim() || undefined
+        }
+      });
+      if (res?.ok && res.state) {
+        setStudioState(res.state);
+        setAddingRemote(false);
+        setRemoteName("");
+        setRemoteUrl("");
+        setRemoteToken("");
+        if (res.state.status === "connected") {
+          setStudioBanner(`已连接到远程 Studio：${res.state.activeProfile.name}`);
+        } else if (res.state.error) {
+          setStudioBanner(res.state.error);
+        }
+      } else {
+        setStudioBanner(res?.error || "保存远程配置失败");
+      }
+    } finally {
+      setStudioChecking(false);
+    }
+  };
+
+  const deleteStudioProfile = async (profileId: string) => {
+    const res = await sendBackgroundMessage<{ ok?: boolean; state?: StudioConnectionState }>({
+      type: "STUDIO_DELETE_PROFILE",
+      profileId
+    });
+    if (res?.ok && res.state) setStudioState(res.state);
+  };
+
   const refresh = () => {
     loadMessages("REFRESH_MESSAGES");
-    void reloadSources();
+    void refreshStudioStatus();
+    if (panelMode === "batch") void refreshOpenChatTabs();
   };
 
   useEffect(() => {
@@ -722,11 +886,10 @@ function App() {
   }, []);
 
   useEffect(() => {
-    if (panelMode === "library") {
-      void reloadSources();
-      if (tabsPanelOpen) void refreshOpenChatTabs();
+    if (panelMode === "batch" && tabsPanelOpen) {
+      void refreshOpenChatTabs();
     }
-  }, [panelMode, tabsPanelOpen, reloadSources, refreshOpenChatTabs]);
+  }, [panelMode, tabsPanelOpen, refreshOpenChatTabs]);
 
   const isExporting = Boolean(exportProgress && exportProgress.stage !== "done");
 
@@ -741,18 +904,30 @@ function App() {
     }
   }, [commitCurrentConversationState]);
 
-  // Primary Multi-Session Flow: Save current conversation into shared Global Source Library
-  const saveCurrentToSourceLibrary = async () => {
+  const pushSourcesViaBackground = async (collected: SourceConversation[]): Promise<{ ok: boolean; result?: PushSourcesResult; error?: string }> => {
+    const serialized = serializeSourcesForTransport(collected);
+    const res = await sendBackgroundMessage<{ ok?: boolean; result?: PushSourcesResult; error?: string }>({
+      type: "STUDIO_PUSH_SOURCES",
+      sources: serialized
+    });
+    if (res?.ok && res.result) {
+      return { ok: true, result: res.result };
+    }
+    return { ok: false, error: res?.error || "推送到 Studio 失败" };
+  };
+
+  const sendCurrentToStudio = async () => {
     if (isExporting) return;
     clearTimeout(clearProgressTimerRef.current);
     setNotice("");
+    setStudioBanner("");
     const orderedIds = orderedSelectedIds({ messages, selectedIds: selected });
     if (!orderedIds.length) {
       setNotice("NO_SELECTION");
       return;
     }
 
-    setExportProgress({ stage: "fetching", completed: 0, total: 1, failed: 0, label: "正在采集会话存入素材库…" });
+    setExportProgress({ stage: "fetching", completed: 0, total: 1, failed: 0, label: "正在采集会话准备推送到 Studio…" });
     try {
       const { value: fullValue } = await activeTabMessage({
         type: "EXPORT_PREVIEW",
@@ -781,27 +956,60 @@ function App() {
             completed: progress.completed,
             total: progress.total,
             failed: progress.failed,
-            label: `正在本地化图片 (${progress.completed}/${progress.total})…`
+            label: `正在拉取原始图片 (${progress.completed}/${progress.total})…`
           });
         }
       });
 
+      setExportProgress({ stage: "packing", completed: 1, total: 1, failed: failedCount, label: "正在推送至 Studio…" });
       const sourceItem = createSourceConversation(localized, {
         selectedMessageIds: orderedIds,
         initialExclusions: excludedRef.current
       });
-      await saveSourcesToDb([sourceItem]);
-      await reloadSources();
-      const label = `已存入素材库（保留 ${orderedIds.length} 条勾选与原图）`;
-      flashLibraryNotice(label);
-      finalizeSuccessfulExport(label, failedCount);
+      const pushRes = await pushSourcesViaBackground([sourceItem]);
+      if (!pushRes.ok) {
+        setStudioBanner(pushRes.error || "推送失败");
+        setExportProgress(null);
+        void refreshStudioStatus();
+        return;
+      }
+      const uploadedInfo = pushRes.result && pushRes.result.totalAssets > 0
+        ? `（上传 ${pushRes.result.uploadedAssets}/${pushRes.result.totalAssets} 张新图）`
+        : "";
+      finalizeSuccessfulExport(`已发送至 Studio${uploadedInfo}`, failedCount);
     } catch {
       setNotice("PARSE_FAILED");
       setExportProgress(null);
     }
   };
 
-  const collectSelectedTabsToLibrary = async () => {
+  const exportCollectedSourcesZip = async (collected: SourceConversation[], successMsg: string, failedCount = 0) => {
+    setExportProgress({ stage: "packing", completed: 1, total: 1, failed: failedCount, label: "正在打包素材源包…" });
+    const zipBytes = packBundleBytes(createSourcesOnlyBundle(collected, "ChatGPT-批量采集"));
+    const blob = new Blob([zipBytes as unknown as BlobPart], { type: "application/zip" });
+    await triggerBlobDownload(blob, buildExportFilename({ documentTitle: "ChatGPT-批量采集", format: "source-package" }));
+    flashBatchNotice(successMsg);
+    setExportProgress({ stage: "done", completed: 1, total: 1, failed: failedCount, label: successMsg });
+    clearProgressTimerRef.current = setTimeout(() => setExportProgress(null), 3500);
+  };
+
+  const deliverBatchSources = async (collected: SourceConversation[], failedCount: number, zipSuccessMsg: string) => {
+    if (studioState?.status === "connected") {
+      setExportProgress({ stage: "packing", completed: 1, total: 1, failed: failedCount, label: `正在推送 ${collected.length} 个会话至 Studio…` });
+      const pushRes = await pushSourcesViaBackground(collected);
+      if (pushRes.ok) {
+        const msg = `已推送 ${collected.length} 个会话至 ${studioState.activeProfile.name}`;
+        flashBatchNotice(msg);
+        setExportProgress({ stage: "done", completed: 1, total: 1, failed: failedCount, label: msg });
+        clearProgressTimerRef.current = setTimeout(() => setExportProgress(null), 3500);
+        return;
+      }
+      setStudioBanner(pushRes.error || "推送失败，已回退导出源包");
+    }
+    await exportCollectedSourcesZip(collected, zipSuccessMsg, failedCount);
+  };
+
+  const collectSelectedTabs = async () => {
     if (isExporting || !selectedTabIds.length) return;
     clearTimeout(clearProgressTimerRef.current);
     const targets = openChatTabs.filter((t) => selectedTabIds.includes(t.id));
@@ -836,15 +1044,10 @@ function App() {
       }
 
       if (collected.length > 0) {
-        await saveSourcesToDb(collected);
-        await reloadSources();
-        const msg = `已批量采集 ${collected.length} 个会话存入素材库`;
-        flashLibraryNotice(msg);
-        setExportProgress({ stage: "done", completed: 1, total: 1, failed: failedImages, label: msg });
-        clearProgressTimerRef.current = setTimeout(() => setExportProgress(null), 3000);
+        await deliverBatchSources(collected, failedImages, `已批量采集并导出 ${collected.length} 个会话源包`);
       } else {
         setExportProgress(null);
-        flashLibraryNotice("未读取到有效会话，请确认目标标签页已加载完成");
+        flashBatchNotice("未读取到有效会话，请确认目标标签页已加载完成");
       }
     } catch {
       setExportProgress(null);
@@ -852,14 +1055,14 @@ function App() {
     }
   };
 
-  const collectUrlsToLibrary = async () => {
+  const collectUrls = async () => {
     if (isExporting) return;
     const urls = batchUrlsText
       .split(/\r?\n/)
       .map((line) => line.trim())
       .filter((line) => /^https?:\/\/chatgpt\.com\//i.test(line));
     if (!urls.length) {
-      flashLibraryNotice("请每行粘贴一个有效的 https://chatgpt.com/ 会话链接");
+      flashBatchNotice("请每行粘贴一个有效的 https://chatgpt.com/ 会话链接");
       return;
     }
 
@@ -893,49 +1096,19 @@ function App() {
       }
 
       if (collected.length > 0) {
-        await saveSourcesToDb(collected);
-        await reloadSources();
         setBatchUrlsText("");
         const msg = failedUrls > 0
-          ? `已抓取 ${collected.length} 个会话入库（${failedUrls} 个失败）`
-          : `已抓取 ${collected.length} 个会话存入素材库`;
-        flashLibraryNotice(msg);
-        setExportProgress({ stage: "done", completed: 1, total: 1, failed: failedUrls, label: msg });
-        clearProgressTimerRef.current = setTimeout(() => setExportProgress(null), 3500);
+          ? `已抓取并导出 ${collected.length} 个会话源包（${failedUrls} 个失败）`
+          : `已抓取并导出 ${collected.length} 个会话源包`;
+        await deliverBatchSources(collected, failedUrls, msg);
       } else {
         setExportProgress(null);
-        flashLibraryNotice("未能拉取链接内容，请确保当前标签页已登录 chatgpt.com");
+        flashBatchNotice("未能拉取链接内容，请确保当前标签页已登录 chatgpt.com");
       }
     } catch {
       setExportProgress(null);
       setNotice("PARSE_FAILED");
     }
-  };
-
-  const exportLibrarySourcesZip = async () => {
-    if (isExporting || !savedSources.length) return;
-    setExportProgress({ stage: "packing", completed: 1, total: 1, failed: 0, label: "正在打包素材库源包…" });
-    try {
-      const zipBytes = packBundleBytes(createSourcesOnlyBundle(savedSources, "ChatGPT-素材库"));
-      const blob = new Blob([zipBytes as unknown as BlobPart], { type: "application/zip" });
-      await triggerBlobDownload(blob, buildExportFilename({ documentTitle: "ChatGPT-素材库", format: "source-package" }));
-      setExportProgress({ stage: "done", completed: 1, total: 1, failed: 0, label: "素材源包导出完成" });
-      clearProgressTimerRef.current = setTimeout(() => setExportProgress(null), 3000);
-    } catch {
-      setNotice("DOWNLOAD_FAILED");
-      setExportProgress(null);
-    }
-  };
-
-  const removeSource = async (id: string) => {
-    await deleteSourceFromDb(id).catch(() => undefined);
-    await reloadSources();
-  };
-
-  const clearLibrary = async () => {
-    await clearAllSourcesInDb().catch(() => undefined);
-    await reloadSources();
-    flashLibraryNotice("已清空素材库");
   };
 
   // Single-session direct download
@@ -1164,15 +1337,54 @@ function App() {
         <div className="flex min-w-0 items-center justify-between gap-2">
           <div className="min-w-0 flex-1">
             <h1 className="truncate text-sm font-semibold leading-5 text-foreground">
-              {panelMode === "current" ? (response?.title || "ChatGPT 对话采集") : "全局素材库"}
+              {panelMode === "current" ? (response?.title || "ChatGPT 对话采集") : "批量采集"}
             </h1>
             <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
               {panelMode === "current"
                 ? (response ? `${totalCount} 条消息 · ${sourceLabel(response.source)}` : "打开任意 chatgpt.com 会话即可采集")
-                : `已沉淀 ${savedSources.length} 个原始会话 · 与 Studio 共享`}
+                : "批量采集多个标签页或链接，导出源包供独立 Studio 使用"}
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setStudioPanelOpen((v) => !v)}
+              title={
+                studioState?.status === "connected"
+                  ? `已连接 ${studioState.activeProfile.name} (${studioState.activeProfile.url})，点击管理连接`
+                  : studioState?.status === "needs-pair"
+                    ? "检测到本地 Studio，点击发起配对或管理连接"
+                    : "点击配置本地 / 远程 Studio 连接"
+              }
+              className={`inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium transition-colors ${
+                studioState?.status === "connected"
+                  ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                  : studioState?.status === "needs-pair" || studioState?.status === "unauthorized"
+                    ? "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                    : "border-border bg-secondary text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <span
+                className={`size-1.5 rounded-full ${
+                  studioState?.status === "connected"
+                    ? "bg-emerald-500"
+                    : studioState?.status === "needs-pair" || studioState?.status === "unauthorized"
+                      ? "bg-amber-500"
+                      : "bg-muted-foreground/50"
+                }`}
+              />
+              <span>
+                {studioChecking
+                  ? "探测中…"
+                  : studioState?.status === "connected"
+                    ? (studioState.activeProfile.kind === "remote" ? "远程 Studio" : "本地 Studio")
+                    : studioState?.status === "needs-pair"
+                      ? "配对 Studio"
+                      : studioState?.status === "unauthorized"
+                        ? "Token 无效"
+                        : "Studio 离线"}
+              </span>
+            </button>
             <Button
               variant="outline"
               size="sm"
@@ -1183,21 +1395,6 @@ function App() {
               aria-label="刷新当前对话"
             >
               <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} />
-            </Button>
-            <Button
-              variant="default"
-              size="sm"
-              className="h-7 gap-1 rounded-full px-3 text-xs"
-              onClick={openStudioTab}
-              title="打开全屏 Studio 教材工作台"
-            >
-              <span>Studio</span>
-              {savedSources.length > 0 && (
-                <span className="rounded-full bg-primary-foreground/20 px-1.5 py-0 text-[10px]">
-                  {savedSources.length}
-                </span>
-              )}
-              <ExternalLink className="size-3" />
             </Button>
           </div>
         </div>
@@ -1220,18 +1417,176 @@ function App() {
           <button
             type="button"
             role="tab"
-            aria-selected={panelMode === "library"}
-            onClick={() => setPanelMode("library")}
+            aria-selected={panelMode === "batch"}
+            onClick={() => setPanelMode("batch")}
             className={`cursor-pointer truncate rounded-full px-2.5 py-1.5 text-xs font-medium transition-all ${
-              panelMode === "library"
+              panelMode === "batch"
                 ? "bg-tab-active text-foreground shadow-xs ring-1 ring-border"
                 : "text-muted-foreground hover:text-foreground"
             }`}
           >
-            素材库{savedSources.length > 0 ? ` (${savedSources.length})` : ""}
+            批量采集
           </button>
         </div>
       </header>
+
+      {/* Studio Connection & Multi-Profile Drawer */}
+      {studioPanelOpen && (
+        <section aria-label="Studio 连接配置" className="w-full shrink-0 border-b border-border bg-card px-3 py-2.5 text-xs space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-semibold text-foreground">Studio 连接管理</span>
+            <div className="flex items-center gap-1.5">
+              <Button variant="ghost" size="sm" className="h-6 px-2 text-[11px]" onClick={() => { void refreshStudioStatus(); }}>
+                重新探测
+              </Button>
+              <button
+                type="button"
+                onClick={() => setStudioPanelOpen(false)}
+                className="cursor-pointer rounded p-0.5 text-muted-foreground hover:text-foreground"
+                aria-label="关闭连接配置"
+              >
+                <X className="size-3.5" />
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            {(studioState?.profiles || []).map((prof) => {
+              const isActive = studioState?.activeProfile.id === prof.id;
+              return (
+                <div
+                  key={prof.id}
+                  className={`flex items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 ${
+                    isActive ? "border-primary/50 bg-selected" : "border-border bg-background"
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => { void selectStudioProfile(prof.id); }}
+                    className="min-w-0 flex-1 cursor-pointer text-left"
+                  >
+                    <div className="truncate font-medium text-foreground">
+                      {prof.name}
+                      <span className="ml-1.5 rounded bg-muted px-1 py-0.5 text-[10px] font-normal text-muted-foreground">
+                        {prof.kind === "local" ? "本地" : "远程"}
+                      </span>
+                    </div>
+                    <div className="truncate font-mono text-[10px] text-muted-foreground">{prof.url}</div>
+                  </button>
+                  <div className="flex shrink-0 items-center gap-1">
+                    {isActive && studioState?.status === "connected" && (
+                      <button
+                        type="button"
+                        onClick={() => openExternalUrl(prof.url)}
+                        title="在浏览器标签页打开 Studio"
+                        className="cursor-pointer rounded p-1 text-muted-foreground hover:bg-secondary hover:text-foreground"
+                      >
+                        <ExternalLink className="size-3" />
+                      </button>
+                    )}
+                    {prof.kind === "remote" && (
+                      <button
+                        type="button"
+                        onClick={() => { void deleteStudioProfile(prof.id); }}
+                        title="删除远程配置"
+                        className="cursor-pointer rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                      >
+                        <Trash2 className="size-3" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {studioState?.status === "needs-pair" && studioState.activeProfile.kind === "local" && (
+            <Button variant="default" size="sm" className="w-full rounded-full text-xs" onClick={() => { void startLocalPairing(); }}>
+              一键配对本地 Studio ({studioState.activeProfile.url})
+            </Button>
+          )}
+
+          {addingRemote ? (
+            <div className="space-y-1.5 rounded-xl border border-border bg-background p-2.5">
+              <div className="text-[11px] font-medium text-foreground">添加远程 Studio（按需动态申请单域名权限）</div>
+              <input
+                type="text"
+                value={remoteName}
+                onChange={(e) => setRemoteName(e.target.value)}
+                placeholder="名称（如：我的 NAS Studio）"
+                className="w-full rounded-lg border border-input bg-card px-2 py-1 text-xs outline-none focus:ring-1 focus:ring-ring"
+              />
+              <input
+                type="url"
+                value={remoteUrl}
+                onChange={(e) => setRemoteUrl(e.target.value)}
+                placeholder="https://studio.example.com"
+                className="w-full rounded-lg border border-input bg-card px-2 py-1 font-mono text-xs outline-none focus:ring-1 focus:ring-ring"
+              />
+              <input
+                type="password"
+                value={remoteToken}
+                onChange={(e) => setRemoteToken(e.target.value)}
+                placeholder="Bearer API Token (cgs_...)"
+                className="w-full rounded-lg border border-input bg-card px-2 py-1 font-mono text-xs outline-none focus:ring-1 focus:ring-ring"
+              />
+              <div className="flex items-center justify-end gap-1.5 pt-0.5">
+                <Button variant="ghost" size="sm" className="h-6 px-2 text-[11px]" onClick={() => setAddingRemote(false)}>
+                  取消
+                </Button>
+                <Button
+                  variant="default"
+                  size="sm"
+                  className="h-6 px-3 text-[11px]"
+                  disabled={!remoteUrl.trim() || studioChecking}
+                  onClick={() => { void saveRemoteProfile(); }}
+                >
+                  授权并保存
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setAddingRemote(true)}
+                className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-medium text-primary hover:underline"
+              >
+                <Plus className="size-3" />
+                <span>添加远程 Studio</span>
+              </button>
+              <span className="text-[10.5px] text-muted-foreground">离线时仍可单页导出</span>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Active local pairing confirmation bar */}
+      {activePair && (
+        <div role="status" className="flex w-full shrink-0 items-center justify-between gap-2 border-b border-primary/30 bg-primary/10 px-3 py-2 text-xs text-foreground">
+          <span>
+            请在本地 Studio 点击「允许配对」，确认码：
+            <code className="ml-1 rounded bg-background px-1.5 py-0.5 font-mono font-semibold">{activePair.code}</code>
+          </span>
+          <button
+            type="button"
+            onClick={() => setActivePair(null)}
+            className="cursor-pointer rounded p-0.5 text-muted-foreground hover:text-foreground"
+            aria-label="取消配对"
+          >
+            <X className="size-3.5" />
+          </button>
+        </div>
+      )}
+
+      {studioBanner && (
+        <div role="status" className="flex w-full shrink-0 items-center justify-between gap-2 border-b border-border bg-secondary/70 px-3 py-1.5 text-xs text-foreground">
+          <span className="truncate">{studioBanner}</span>
+          <button type="button" onClick={() => setStudioBanner("")} className="cursor-pointer rounded p-0.5 opacity-70 hover:opacity-100">
+            <X className="size-3" />
+          </button>
+        </div>
+      )}
 
       {/* Notice alert bar */}
       {notice && panelMode === "current" && (
@@ -1433,54 +1788,14 @@ function App() {
           />
         </section>
 
-        {/* MODE 2: Global Source Library & Collapsible Batch Collectors */}
-        {panelMode === "library" && (
-          <section aria-label="全局素材库" className="flex min-h-0 w-full flex-1 flex-col overflow-y-auto bg-background p-3 space-y-3">
-            {libraryNotice && (
+        {/* MODE 2: Batch Collectors */}
+        {panelMode === "batch" && (
+          <section aria-label="批量采集" className="flex min-h-0 w-full flex-1 flex-col overflow-y-auto bg-background p-3 space-y-3">
+            {batchNotice && (
               <div className="rounded-xl border border-border bg-secondary/70 px-3 py-2 text-xs text-foreground">
-                {libraryNotice}
+                {batchNotice}
               </div>
             )}
-
-            {/* Saved Sources List */}
-            <div className="rounded-2xl border border-border bg-card p-3 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-foreground">已采集会话 ({savedSources.length})</span>
-                <span className="text-[10.5px] text-muted-foreground">存入素材库后可在 Studio 自由编排教材</span>
-              </div>
-              {savedSources.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-border py-7 text-center text-xs text-muted-foreground">
-                  <p>素材库暂无会话</p>
-                  <p className="mt-1 text-[11px]">在「当前会话」勾选消息点「+ 存入素材库」，或展开下方批量采集工具</p>
-                </div>
-              ) : (
-                <div className="space-y-1.5">
-                  {savedSources.map((src) => (
-                    <div
-                      key={src.id}
-                      className="flex items-center justify-between gap-2 rounded-xl border border-border/70 bg-background px-2.5 py-2 text-xs"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate font-medium text-foreground">{src.document.title || src.id}</div>
-                        <div className="mt-0.5 text-[10.5px] text-muted-foreground">
-                          共 {src.document.messages.length} 条原文
-                          {src.selectedMessageIds?.length ? ` · 已勾选 ${src.selectedMessageIds.length} 条` : ""}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => { void removeSource(src.id); }}
-                        title="移出素材库"
-                        aria-label={`移除 ${src.document.title || src.id}`}
-                        className="cursor-pointer rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                      >
-                        <Trash2 className="size-3.5" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
 
             {/* Collapsible Batch Tool 1: Scan Open ChatGPT Tabs */}
             <div className="rounded-2xl border border-border bg-card">
@@ -1529,13 +1844,15 @@ function App() {
                         ))}
                       </div>
                       <Button
-                        variant="secondary"
+                        variant="default"
                         size="sm"
                         className="w-full rounded-full"
                         disabled={isExporting || !selectedTabIds.length}
-                        onClick={() => { void collectSelectedTabsToLibrary(); }}
+                        onClick={() => { void collectSelectedTabs(); }}
                       >
-                        采集所选 {selectedTabIds.length} 个标签页存入素材库
+                        {studioState?.status === "connected"
+                          ? `采集所选 ${selectedTabIds.length} 个标签页并发送到 Studio`
+                          : `采集所选 ${selectedTabIds.length} 个标签页并导出源包`}
                       </Button>
                     </>
                   )}
@@ -1567,13 +1884,13 @@ function App() {
                     className="w-full resize-none rounded-xl border border-input bg-background p-2 font-mono text-[11px] text-foreground outline-none focus:ring-2 focus:ring-ring"
                   />
                   <Button
-                    variant="secondary"
+                    variant="default"
                     size="sm"
                     className="w-full rounded-full"
                     disabled={isExporting || !batchUrlsText.trim()}
-                    onClick={() => { void collectUrlsToLibrary(); }}
+                    onClick={() => { void collectUrls(); }}
                   >
-                    抓取链接并存入素材库
+                    {studioState?.status === "connected" ? "抓取链接并发送到 Studio" : "抓取链接并导出源包"}
                   </Button>
                 </div>
               )}
@@ -1658,18 +1975,17 @@ function App() {
 
         {panelMode === "current" ? (
           <div className="space-y-2">
-            {/* Row 1: Primary multi-session action (spacious, full width) */}
-            <Button
-              variant="default"
-              className="w-full gap-1.5 rounded-full"
-              disabled={pageBlocked || !selected.length || isExporting}
-              onClick={() => { void saveCurrentToSourceLibrary(); }}
-            >
-              <FolderPlus className="size-3.5" />
-              <span>{isExporting ? "处理中…" : `存入素材库${selected.length > 0 ? `（已选 ${selected.length} 条）` : ""}`}</span>
-            </Button>
-
-            {/* Row 2: Quick single-page direct export */}
+            {studioState?.status === "connected" && (
+              <Button
+                variant="default"
+                className="w-full gap-1.5 rounded-full"
+                disabled={pageBlocked || !selected.length || isExporting}
+                onClick={() => { void sendCurrentToStudio(); }}
+              >
+                <Send className="size-3.5" />
+                <span>{isExporting ? "处理中…" : `发送到 Studio${selected.length > 0 ? `（已选 ${selected.length} 条）` : ""}`}</span>
+              </Button>
+            )}
             <div className="flex min-w-0 items-center gap-1.5">
               <Select
                 className="min-w-0 flex-1 rounded-full pl-3 pr-8 text-xs"
@@ -1696,53 +2012,23 @@ function App() {
                 <Settings2 className="size-3.5" />
               </Button>
               <Button
-                variant="outline"
+                variant={studioState?.status === "connected" ? "outline" : "default"}
                 size="md"
-                className="shrink-0 gap-1 rounded-full px-3.5 text-xs"
+                className="shrink-0 gap-1 rounded-full px-4 text-xs"
                 disabled={pageBlocked || !selected.length || isExporting}
                 onClick={download}
               >
                 <Download className="size-3.5" />
-                <span>导出</span>
+                <span>{isExporting ? "处理中…" : "导出"}</span>
               </Button>
             </div>
           </div>
         ) : (
-          <div className="space-y-2">
-            <Button
-              variant="default"
-              className="w-full gap-1.5 rounded-full"
-              disabled={isExporting}
-              onClick={openStudioTab}
-            >
-              <span>在 Studio 工作台编排与导出</span>
-              <ArrowRight className="size-3.5" />
-            </Button>
-            <div className="flex items-center gap-1.5">
-              <Button
-                variant="outline"
-                size="sm"
-                className="flex-1 gap-1.5 rounded-full"
-                disabled={isExporting || savedSources.length === 0}
-                onClick={() => { void exportLibrarySourcesZip(); }}
-              >
-                <Archive className="size-3.5" />
-                <span>导出素材源包 (-source.zip)</span>
-              </Button>
-              {savedSources.length > 0 && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="gap-1 rounded-full text-destructive hover:text-destructive"
-                  disabled={isExporting}
-                  onClick={() => { void clearLibrary(); }}
-                >
-                  <Trash2 className="size-3.5" />
-                  <span>清空</span>
-                </Button>
-              )}
-            </div>
-          </div>
+          <p className="text-center text-[11px] text-muted-foreground">
+            {studioState?.status === "connected"
+              ? `已连接 ${studioState.activeProfile.name}，批量采集将直接推送入库`
+              : "Studio 未连接时将自动导出 -source.zip 源包作为离线备份"}
+          </p>
         )}
       </footer>
     </div>
