@@ -835,7 +835,11 @@ function createHostComponents(appData?: Record<string, unknown>) {
     const trimmed = src.trim();
     if (!trimmed) return false;
     if (/^https?:\/\//i.test(trimmed)) return true;
-    if (/^(?:\.\/)?assets\/[a-zA-Z0-9/_.-]+$/.test(trimmed) && !trimmed.includes("..")) return true;
+    if (/^\/api\/assets\/[a-f0-9]{64}(?:\?token=[a-zA-Z0-9_.-]+)?$/i.test(trimmed)) return true;
+    if (/^(?:\.\/|(?:\.\.\/)+)?assets\/[a-zA-Z0-9/_.-]+$/.test(trimmed)) {
+      const subPath = trimmed.slice(trimmed.indexOf("assets/"));
+      if (!subPath.includes("..")) return true;
+    }
     if (/^(?:blob:|data:image\/)/i.test(trimmed)) return true;
     return false;
   };

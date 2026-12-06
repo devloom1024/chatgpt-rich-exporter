@@ -124,7 +124,7 @@ export function mergeAssets(base: ExportAsset[], incoming: ExportAsset[]): Expor
     const existing = byKey.get(key);
     if (!existing) {
       byKey.set(key, asset);
-    } else if (existing.content == null && asset.content != null) {
+    } else if ((existing.content == null && asset.content != null) || (!existing.assetHash && asset.assetHash)) {
       byKey.set(key, { ...existing, ...asset });
     }
   }

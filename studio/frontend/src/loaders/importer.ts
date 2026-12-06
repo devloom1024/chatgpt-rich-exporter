@@ -67,6 +67,9 @@ export function buildAssetUrlMap(assets: ExportAsset[]): Record<string, string> 
     map[`./${norm}`] = url;
     map[`../${norm}`] = url;
     if (asset.id) map[asset.id] = url;
+    if (asset.sourceUrl && /^https?:\/\//i.test(asset.sourceUrl)) {
+      map[asset.sourceUrl] = url;
+    }
   }
   return map;
 }
@@ -82,13 +85,11 @@ function rewriteInteractiveUrls(interactive: InteractiveData, urlMap: Record<str
       for (const item of images) {
         if (!item || typeof item !== "object") continue;
         const img = item as Record<string, unknown>;
-        if (typeof img.content_url === "string") {
-          const hit = urlMap[img.content_url] || urlMap[img.content_url.replace(/^\.\.?\//, "")];
-          if (hit) img.content_url = hit;
-        }
-        if (typeof img.thumbnail_url === "string") {
-          const hit = urlMap[img.thumbnail_url] || urlMap[img.thumbnail_url.replace(/^\.\.?\//, "")];
-          if (hit) img.thumbnail_url = hit;
+        for (const key of ["content_url", "original_content_url", "thumbnail_url"] as const) {
+          const raw = img[key];
+          if (typeof raw !== "string") continue;
+          const hit = urlMap[raw] || urlMap[raw.replace(/^\.\.?\//, "")];
+          if (hit) img[key] = hit;
         }
       }
     }

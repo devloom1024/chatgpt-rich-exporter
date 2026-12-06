@@ -30,7 +30,10 @@ function safeUrl(value: string): string {
 
 function safeImageUrl(value: string): string {
   const trimmed = value.trim();
-  if (/^(?:\.\.?\/)?assets\/[a-zA-Z0-9/_.-]+$/.test(trimmed)) {
+  if (/^\/api\/assets\/[a-f0-9]{64}(?:\?token=[a-zA-Z0-9_.-]+)?$/i.test(trimmed)) {
+    return trimmed;
+  }
+  if (/^(?:\.\/|(?:\.\.\/)+)?assets\/[a-zA-Z0-9/_.-]+$/.test(trimmed)) {
     const subPath = trimmed.slice(trimmed.indexOf("assets/"));
     if (!subPath.includes("..")) return trimmed;
   }
@@ -73,7 +76,7 @@ function renderInlineMarkdownWithMath(value: string): string {
   );
 
   let result = htmlEscape(working);
-  result = result.replace(/!\[([^\]]*)\]\(((?:https?:|\.\.?\/assets\/|assets\/)[^\s)]+)\)/g, (_match, alt, url) => {
+  result = result.replace(/!\[([^\]]*)\]\(((?:https?:|\/api\/assets\/|(?:\.\.\/)+assets\/|\.\/assets\/|assets\/)[^\s)]+)\)/g, (_match, alt, url) => {
     const safe = safeImageUrl(url);
     return safe ? `<img src="${htmlEscape(safe)}" alt="${htmlEscape(alt)}" referrerpolicy="no-referrer">` : htmlEscape(alt);
   });

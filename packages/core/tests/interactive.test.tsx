@@ -752,4 +752,53 @@ DIL.render(__dil.jsx(()=>{
     expect(mdxRuntime).toContain("data:font/woff2;base64,");
     expect(mdxRuntime).toContain("katex");
   });
+
+  it("AsyncImageGroup 正常渲染 Studio /api/assets/<sha256> 与分文件相对路径 ../assets/ 图集", async () => {
+    const hashA = "a".repeat(64);
+    const hashB = "b".repeat(64);
+    const hashC = "c".repeat(64);
+    const galleryDil: InteractiveData = {
+      kind: "dil",
+      code: 'DIL.render(__dil.jsx(() => __dil.jsx(AsyncImageGroup, { __resolutionId: "g-api", layout: "bento" })))',
+      appData: {
+        opGenui: {
+          componentResults: {
+            "g-api": {
+              componentName: "AsyncImageGroup",
+              state: {
+                layout: "bento",
+                images: [
+                  { content_url: `/api/assets/${hashA}`, title: "铜导线" },
+                  { content_url: `/api/assets/${hashB}?token=cgs_demo`, title: "自由电子" },
+                  { content_url: "../assets/images/img-demo.jpg", title: "原子模型" }
+                ]
+              }
+            }
+          }
+        }
+      }
+    };
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(<DilRenderer interactive={galleryDil} />);
+    });
+
+    expect(container.textContent).not.toContain("图集");
+    const imgs = Array.from(container.querySelectorAll("img"));
+    expect(imgs).toHaveLength(3);
+    expect(imgs.map((img) => img.getAttribute("src"))).toEqual([
+      `/api/assets/${hashA}`,
+      `/api/assets/${hashB}?token=cgs_demo`,
+      "../assets/images/img-demo.jpg"
+    ]);
+    expect(hashC.length).toBe(64);
+
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+  });
 });
