@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -37,6 +38,15 @@ func main() {
 	cfg.Host = config.DefaultHost
 	cfg.Port = *port
 	cfg.DataDir = *dataDir
+
+	instanceLock, err := config.AcquireInstanceLock(cfg.DataDir)
+	if err != nil {
+		if errors.Is(err, config.ErrAlreadyRunning) {
+			log.Fatalf("另一个 ChatGPT Export Studio 实例正在运行（数据目录：%s）。请直接切换至已运行窗口，或先彻底退出旧实例后再启动。", cfg.DataDir)
+		}
+		log.Fatalf("failed to acquire studio instance lock: %v", err)
+	}
+	defer instanceLock.Release()
 
 	frontendFS := studio.FrontendFS()
 
@@ -74,7 +84,7 @@ func main() {
 
 	app = application.New(application.Options{
 		Name:        "ChatGPT Export Studio",
-		Description: "Local textbook & conversation studio for ChatGPT Rich Exporter.",
+		Description: "Local authoring & conversation studio for ChatGPT Rich Exporter.",
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: false,
 		},

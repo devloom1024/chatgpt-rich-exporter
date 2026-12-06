@@ -8,6 +8,7 @@ import {
   pollLocalPairing,
   serializeSourcesForTransport,
   STUDIO_APP_ID,
+  verifyStudioTokenDetailed,
   type FetchLike
 } from "../src/extension/studio-client";
 
@@ -145,5 +146,18 @@ describe("Chrome Extension StudioClient", () => {
     const pushed = pushedPayload as { sources: SourceConversation[] };
     expect(pushed.sources[0]!.document.assets[0]!.assetHash).toBe(uploadedHashes[0]);
     expect(pushed.sources[0]!.document.assets[0]!.content).toBeUndefined();
+  });
+
+  it("verifyStudioTokenDetailed 走 /api/auth/verify 并区分 200 / 401 / 404 版本不兼容", async () => {
+    const okFetch: FetchLike = async (input) => {
+      expect(input).toBe("http://127.0.0.1:18475/api/auth/verify");
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    };
+    const unauthFetch: FetchLike = async () => new Response("unauthorized", { status: 401 });
+    const oldServerFetch: FetchLike = async () => new Response("not found", { status: 404 });
+
+    expect((await verifyStudioTokenDetailed("http://127.0.0.1:18475", "cgs_ok", okFetch)).status).toBe("valid");
+    expect((await verifyStudioTokenDetailed("http://127.0.0.1:18475", "cgs_bad", unauthFetch)).status).toBe("unauthorized");
+    expect((await verifyStudioTokenDetailed("http://127.0.0.1:18475", "cgs_ok", oldServerFetch)).status).toBe("incompatible");
   });
 });

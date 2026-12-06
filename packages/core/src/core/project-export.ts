@@ -7,9 +7,7 @@ import type {
   ExportPageNavigation,
   ExportSettings,
   SourceConversation,
-  TextbookChapter,
-  TextbookDocument,
-  TextbookLesson
+  StudioProject
 } from "./contracts";
 import {
   createHtmlBundle,
@@ -20,20 +18,16 @@ import {
 import { DIL_RUNTIME_CSS } from "./dil-runtime";
 import { INTERACTIVE_HTML_RUNTIME_JS } from "./generated-html-runtime";
 import { MDX_RUNTIME_COMPONENTS_JS } from "./generated-mdx-runtime";
+import { isConversationDocument } from "./source-bundle";
 import {
-  isConversationDocument,
-  isWorkspaceDocument,
-  parseSourceZipFiles
-} from "./source-bundle";
-import {
+  collectAssetsForProject,
   collectAssetsForSources,
   createSourceConversation,
   getReferencedSourceIds,
-  materializeChapterDocument,
-  materializeLessonDocument,
-  materializeTextbookDocument,
-  migrateV1WorkspaceToTextbook
-} from "./textbook";
+  materializePageDocument,
+  materializeProjectDocument,
+  materializeSectionDocument
+} from "./project";
 import { EXPORT_PAGE_CSS } from "../runtime/ConversationPreview";
 
 type SerializedSourceEntry = {
@@ -44,17 +38,17 @@ type SerializedSourceEntry = {
   initialExclusions?: SourceConversation["initialExclusions"];
 };
 
-type SerializedV2PackageManifest = {
-  schemaVersion: 2;
-  packageKind: "sources" | "textbook";
+type SerializedStudioPackageManifest = {
+  schemaVersion: 3;
+  packageKind: "sources" | "project";
   exportedAt: string;
-  book?: TextbookDocument;
+  project?: StudioProject;
   sourceEntries: SerializedSourceEntry[];
   assets: Array<Omit<ExportAsset, "content">>;
 };
 
 export type StudioImportResult =
-  | { kind: "textbook"; book: TextbookDocument; sources: SourceConversation[] }
+  | { kind: "project"; project: StudioProject; sources: SourceConversation[] }
   | { kind: "sources"; sources: SourceConversation[] };
 
 function safeFileSegment(raw: string, maxLen = 64): string {
@@ -131,7 +125,7 @@ function attachAssetsFromZip(declared: ExportAsset[], files: Record<string, Uint
   return Array.from(byPath.values());
 }
 
-// ---------- V2 Lossless Source / Textbook Package Pack & Unpack ----------
+// ---------- V3 Lossless Source / Project Package Pack & Unpack ----------
 
 export function createSourcesOnlyBundle(sources: SourceConversation[], title = "ChatGPT 会话素材包"): ExportBundle {
   const files: ExportBundle["files"] = [];
@@ -168,8 +162,8 @@ export function createSourcesOnlyBundle(sources: SourceConversation[], title = "
     });
   }
 
-  const manifest: SerializedV2PackageManifest = {
-    schemaVersion: 2,
+  const manifest: SerializedStudioPackageManifest = {
+    schemaVersion: 3,
     packageKind: "sources",
     exportedAt: new Date().toISOString(),
     sourceEntries,
@@ -185,7 +179,7 @@ export function createSourcesOnlyBundle(sources: SourceConversation[], title = "
   files.push({
     path: "README.md",
     mime: "text/markdown;charset=utf-8",
-    content: `# ${title}\n\n包含 ${sources.length} 个无损原始 ChatGPT 会话素材及本地化高清图。拖入 **ChatGPT Export Studio** 即可存入素材库并按章/讲编排教材。\n`
+    content: `# ${title}\n\n包含 ${sources.length} 个无损原始 ChatGPT 会话素材及本地化高清图。拖入 **ChatGPT Export Studio** 即可存入素材库并按分组/页面编排项目。\n`
   });
 
   const writtenAssets = new Set<string>();
@@ -200,23 +194,35 @@ export function createSourcesOnlyBundle(sources: SourceConversation[], title = "
   return { entry: "workspace.json", files };
 }
 
-export function createTextbookSourceBundle(
-  book: TextbookDocument,
+export function createProjectSourceBundle(
+  project: StudioProject,
   allSources: Record<string, SourceConversation>
 ): ExportBundle {
-  const referencedIds = getReferencedSourceIds(book);
+  const referencedIds = getReferencedSourceIds(project);
   const referencedSources = Array.from(referencedIds)
     .map((id) => allSources[id])
     .filter((s): s is SourceConversation => Boolean(s));
 
-  const baseBundle = createSourcesOnlyBundle(referencedSources, book.title);
+  const baseBundle = createSourcesOnlyBundle(referencedSources, project.title);
+  const projectAssets = collectAssetsForProject(project, allSources);
   const manifestFile = baseBundle.files.find((f) => f.path === "workspace.json");
   if (manifestFile && typeof manifestFile.content === "string") {
-    const parsed = JSON.parse(manifestFile.content) as SerializedV2PackageManifest;
-    parsed.packageKind = "textbook";
-    parsed.book = book;
+    const parsed = JSON.parse(manifestFile.content) as SerializedStudioPackageManifest;
+    parsed.packageKind = "project";
+    parsed.project = project;
+    parsed.assets = stripAssetContent(projectAssets);
     manifestFile.content = JSON.stringify(parsed, null, 2);
   }
+
+  const writtenPaths = new Set(baseBundle.files.map((f) => f.path));
+  for (const asset of projectAssets) {
+    if (!asset.localPath || asset.content == null) continue;
+    const norm = asset.localPath.replace(/^\.\//, "");
+    if (writtenPaths.has(norm)) continue;
+    writtenPaths.add(norm);
+    baseBundle.files.push({ path: norm, mime: asset.mime || mimeForPath(norm), content: asset.content });
+  }
+
   return baseBundle;
 }
 
@@ -235,8 +241,8 @@ export function parseAnyZipToStudioImport(
 
   if (files["workspace.json"]) {
     const raw = JSON.parse(strFromU8(files["workspace.json"])) as Record<string, unknown>;
-    if (raw.schemaVersion === 2 && Array.isArray(raw.sourceEntries)) {
-      const manifest = raw as unknown as SerializedV2PackageManifest;
+    if (raw.schemaVersion === 3 && Array.isArray(raw.sourceEntries)) {
+      const manifest = raw as unknown as SerializedStudioPackageManifest;
       const allAssets = attachAssetsFromZip((manifest.assets || []) as ExportAsset[], files);
       const assetByPath = new Map(allAssets.filter((a) => a.localPath).map((a) => [a.localPath!, a]));
 
@@ -250,7 +256,6 @@ export function parseAnyZipToStudioImport(
           const norm = a.localPath?.replace(/^\.\//, "");
           return norm && assetByPath.has(norm) ? assetByPath.get(norm)! : a;
         });
-        // Also attach any zip asset referenced in blocks/interactive if conv.assets was empty
         const finalAssets = hydratedAssets.length > 0 ? hydratedAssets : allAssets;
         sources.push(createSourceConversation(
           { ...conv, id: entry.id, assets: finalAssets },
@@ -262,19 +267,14 @@ export function parseAnyZipToStudioImport(
         ));
       }
 
-      if (manifest.packageKind === "textbook" && manifest.book) {
-        return { kind: "textbook", book: manifest.book, sources };
+      if (manifest.packageKind === "project" && manifest.project) {
+        return { kind: "project", project: manifest.project, sources };
       }
       return { kind: "sources", sources };
     }
-
-    // Legacy v1 WorkspaceDocument -> migrate cleanly
-    const v1 = parseSourceZipFiles(files);
-    const migrated = migrateV1WorkspaceToTextbook(v1);
-    return { kind: "textbook", book: migrated.book, sources: migrated.sources };
   }
 
-  // Legacy *-mdx.zip
+  // *-mdx.zip
   if (files["conversation-data.json"]) {
     const rawDoc = JSON.parse(strFromU8(files["conversation-data.json"])) as ConversationDocument;
     if (isConversationDocument(rawDoc)) {
@@ -286,7 +286,7 @@ export function parseAnyZipToStudioImport(
     }
   }
 
-  // Legacy *-html.zip (data.js)
+  // *-html.zip (data.js)
   if (files["data.js"]) {
     const content = strFromU8(files["data.js"]).trim();
     const match = /window\.__CHATGPT_EXPORT_DATA__\s*=\s*([\s\S]+?);?\s*$/.exec(content);
@@ -311,16 +311,19 @@ export function parseJsonToStudioImport(
 ): StudioImportResult {
   if (rawJson && typeof rawJson === "object") {
     const rec = rawJson as Record<string, unknown>;
-    if (rec.schemaVersion === 2 && rec.book && Array.isArray(rec.sources)) {
+    if (rec.schemaVersion === 3 && rec.project && Array.isArray(rec.sources)) {
       return {
-        kind: "textbook",
-        book: rec.book as TextbookDocument,
+        kind: "project",
+        project: rec.project as StudioProject,
         sources: rec.sources as SourceConversation[]
       };
     }
-    if (isWorkspaceDocument(rawJson)) {
-      const migrated = migrateV1WorkspaceToTextbook(rawJson);
-      return { kind: "textbook", book: migrated.book, sources: migrated.sources };
+    if (rec.schemaVersion === 3 && Array.isArray(rec.sections)) {
+      return {
+        kind: "project",
+        project: rawJson as StudioProject,
+        sources: []
+      };
     }
     if (isConversationDocument(rawJson)) {
       return {
@@ -329,79 +332,79 @@ export function parseJsonToStudioImport(
       };
     }
   }
-  throw new Error("无法识别的 JSON 文件：需要教材工程 JSON 或对话 JSON");
+  throw new Error("无法识别的 JSON 文件：需要项目工程 JSON 或对话 JSON");
 }
 
-// ---------- Textbook Multi-Granularity Exporters (single / per-lesson / per-chapter) ----------
+// ---------- Project Multi-Granularity Exporters (single / per-page / per-section) ----------
 
 type UnitDescriptor = {
   id: string;
   title: string;
-  chapterTitle?: string;
+  sectionTitle?: string;
   path: string;
-  depth: number; // 1 = lessons/foo.ext, 2 = 01-chapter/01-lesson.ext
+  depth: number;
   doc: ConversationDocument;
 };
 
 function buildUnitDescriptors(
-  book: TextbookDocument,
+  project: StudioProject,
   sources: Record<string, SourceConversation>,
-  mode: "per-lesson" | "per-chapter",
+  mode: "per-page" | "per-section",
   extension: "html" | "md" | "mdx"
 ): UnitDescriptor[] {
-  const activeChapters = book.chapters
-    .map((ch) => ({ ...ch, lessons: ch.lessons.filter((l) => l.included !== false) }))
-    .filter((ch) => ch.lessons.length > 0);
+  const activeSections = project.sections
+    .map((sec) => ({ ...sec, pages: sec.pages.filter((p) => p.included !== false) }))
+    .filter((sec) => sec.pages.length > 0);
 
-  if (mode === "per-chapter") {
-    const digits = Math.max(2, String(activeChapters.length).length);
+  if (mode === "per-section") {
+    const digits = Math.max(2, String(activeSections.length).length);
     const used = new Set<string>();
-    return activeChapters.map((ch, idx) => {
+    return activeSections.map((sec, idx) => {
       const num = String(idx + 1).padStart(digits, "0");
-      const base = `${num}-${safeFileSegment(ch.title, 56) || `chapter-${num}`}`;
-      let path = `chapters/${base}.${extension}`;
+      const base = `${num}-${safeFileSegment(sec.title, 56) || `section-${num}`}`;
+      let path = `sections/${base}.${extension}`;
       let n = 2;
-      while (used.has(path.toLowerCase())) path = `chapters/${base}-${n++}.${extension}`;
+      while (used.has(path.toLowerCase())) path = `sections/${base}-${n++}.${extension}`;
       used.add(path.toLowerCase());
       return {
-        id: ch.id,
-        title: ch.title,
+        id: sec.id,
+        title: sec.title,
         path,
         depth: 1,
-        doc: materializeChapterDocument(ch, sources, { applyExclusions: true, includeLessonHeadings: true })
+        doc: materializeSectionDocument(sec, sources, { includePageHeadings: true })
       };
     });
   }
 
-  // per-lesson: chapter subdirectories when >= 2 active chapters, flat lessons/ when 1 chapter
-  const useChapterDirs = activeChapters.length >= 2;
-  const chDigits = Math.max(2, String(activeChapters.length).length);
+  // per-page: section subdirectories when >= 2 active sections, flat pages/ when 1 section
+  const useSectionDirs = activeSections.length >= 2;
+  const secDigits = Math.max(2, String(activeSections.length).length);
   const usedPaths = new Set<string>();
   const units: UnitDescriptor[] = [];
   let globalIndex = 0;
 
-  activeChapters.forEach((ch, chIdx) => {
-    const chNum = String(chIdx + 1).padStart(chDigits, "0");
-    const chDir = `${chNum}-${safeFileSegment(ch.title, 44) || `chapter-${chNum}`}`;
-    const lesDigits = Math.max(2, String(ch.lessons.length).length);
+  activeSections.forEach((sec, secIdx) => {
+    const secNum = String(secIdx + 1).padStart(secDigits, "0");
+    const secDir = `${secNum}-${safeFileSegment(sec.title, 44) || `section-${secNum}`}`;
+    const pageDigits = Math.max(2, String(sec.pages.length).length);
 
-    ch.lessons.forEach((lesson, lesIdx) => {
+    sec.pages.forEach((page, pageIdx) => {
       globalIndex += 1;
-      const num = String(useChapterDirs ? lesIdx + 1 : globalIndex).padStart(lesDigits, "0");
-      const base = `${num}-${safeFileSegment(lesson.title, 56) || `lesson-${num}`}`;
-      const folder = useChapterDirs ? chDir : "lessons";
+      const num = String(useSectionDirs ? pageIdx + 1 : globalIndex).padStart(pageDigits, "0");
+      const base = `${num}-${safeFileSegment(page.title, 56) || `page-${num}`}`;
+      const folder = useSectionDirs ? secDir : "pages";
       let path = `${folder}/${base}.${extension}`;
       let n = 2;
       while (usedPaths.has(path.toLowerCase())) path = `${folder}/${base}-${n++}.${extension}`;
       usedPaths.add(path.toLowerCase());
 
       units.push({
-        id: lesson.id,
-        title: lesson.title,
-        chapterTitle: ch.title,
+        id: page.id,
+        title: page.title,
+        sectionTitle: sec.title,
         path,
         depth: 1,
-        doc: materializeLessonDocument(lesson, ch, sources, { applyExclusions: true })
+        doc: materializePageDocument(page, sec, sources)
       });
     });
   });
@@ -431,6 +434,9 @@ function rewriteDocAssetPaths(doc: ConversationDocument, prefix: string): Conver
       ...m,
       blocks: m.blocks.map((b) => {
         if (b.type === "image") return { ...b, src: fix(b.src) };
+        if (b.type === "image-gallery") {
+          return { ...b, images: b.images.map((img) => ({ ...img, src: fix(img.src) })) };
+        }
         if (b.type === "markdown") return { ...b, value: rewriteRelativePaths(b.value, prefix.split("../").length - 1) };
         return b;
       }),
@@ -471,18 +477,18 @@ function relativeHref(fromPath: string, toPath: string): string {
   return encodeRelHref(joined.startsWith(".") ? joined : `./${joined}`);
 }
 
-function buildTextbookHtmlIndex(title: string, units: UnitDescriptor[], mode: "per-lesson" | "per-chapter"): string {
-  const safeTitle = escapeHtml(title || "ChatGPT 教材");
-  let lastChapter: string | undefined;
-  const distinctChapters = new Set(units.map((u) => u.chapterTitle).filter(Boolean));
-  const groupByChapter = mode === "per-lesson" && distinctChapters.size >= 2;
+function buildProjectHtmlIndex(title: string, units: UnitDescriptor[], mode: "per-page" | "per-section"): string {
+  const safeTitle = escapeHtml(title || "ChatGPT Export Studio 项目");
+  let lastSection: string | undefined;
+  const distinctSections = new Set(units.map((u) => u.sectionTitle).filter(Boolean));
+  const groupBySection = mode === "per-page" && distinctSections.size >= 2;
 
   const cards = units.map((unit, idx) => {
-    const chHeading = groupByChapter && unit.chapterTitle && unit.chapterTitle !== lastChapter
-      ? (lastChapter = unit.chapterTitle, `<h2 class="index-chapter-heading">${escapeHtml(unit.chapterTitle)}</h2>`)
+    const secHeading = groupBySection && unit.sectionTitle && unit.sectionTitle !== lastSection
+      ? (lastSection = unit.sectionTitle, `<h2 class="index-section-heading">${escapeHtml(unit.sectionTitle)}</h2>`)
       : "";
     return [
-      chHeading,
+      secHeading,
       `<a class="index-card" href="./${encodeRelHref(unit.path)}">`,
       `  <div class="index-card-meta"><span class="index-card-num">#${idx + 1}</span></div>`,
       `  <h2 class="index-card-title">${escapeHtml(unit.title)}</h2>`,
@@ -492,8 +498,8 @@ function buildTextbookHtmlIndex(title: string, units: UnitDescriptor[], mode: "p
 
   const indexCss = `
 .index-list { display: flex; flex-direction: column; gap: 12px; }
-.index-chapter-heading { margin: 20px 0 6px; font-size: 16px; font-weight: 700; color: var(--dil-title); padding-bottom: 6px; border-bottom: 1px solid var(--dil-border); }
-.index-chapter-heading:first-child { margin-top: 4px; }
+.index-section-heading { margin: 20px 0 6px; font-size: 16px; font-weight: 700; color: var(--dil-title); padding-bottom: 6px; border-bottom: 1px solid var(--dil-border); }
+.index-section-heading:first-child { margin-top: 4px; }
 .index-card { display: block; padding: 14px 16px; border-radius: 14px; border: 1px solid var(--dil-border); background: var(--dil-card-bg); text-decoration: none; color: inherit; transition: border-color 0.15s ease, transform 0.15s ease; }
 .index-card:hover { border-color: var(--dil-title); transform: translateY(-1px); }
 .index-card-meta { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; font-size: 12px; }
@@ -514,7 +520,7 @@ function buildTextbookHtmlIndex(title: string, units: UnitDescriptor[], mode: "p
     '<main class="export-page">',
     '  <header class="export-header">',
     `    <h1>${safeTitle}</h1>`,
-    `    <p class="export-meta">共 ${units.length} ${mode === "per-chapter" ? "章" : "讲"} · 离线独立页面</p>`,
+    `    <p class="export-meta">共 ${units.length} ${mode === "per-section" ? "个分组" : "个页面"} · 离线独立页面</p>`,
     "  </header>",
     `  <section class="index-list">\n${cards}\n  </section>`,
     "</main>",
@@ -523,57 +529,57 @@ function buildTextbookHtmlIndex(title: string, units: UnitDescriptor[], mode: "p
   ].join("\n");
 }
 
-function buildTextbookMarkdownIndex(title: string, units: UnitDescriptor[], mode: "per-lesson" | "per-chapter"): string {
-  const lines = [`# ${title || "ChatGPT 教材"}`, "", `共 ${units.length} ${mode === "per-chapter" ? "章" : "讲"}：`, ""];
-  const distinctChapters = new Set(units.map((u) => u.chapterTitle).filter(Boolean));
-  const groupByChapter = mode === "per-lesson" && distinctChapters.size >= 2;
-  let lastChapter: string | undefined;
+function buildProjectMarkdownIndex(title: string, units: UnitDescriptor[], mode: "per-page" | "per-section"): string {
+  const lines = [`# ${title || "ChatGPT Export Studio 项目"}`, "", `共 ${units.length} ${mode === "per-section" ? "个分组" : "个页面"}：`, ""];
+  const distinctSections = new Set(units.map((u) => u.sectionTitle).filter(Boolean));
+  const groupBySection = mode === "per-page" && distinctSections.size >= 2;
+  let lastSection: string | undefined;
 
   units.forEach((unit, idx) => {
-    if (groupByChapter && unit.chapterTitle && unit.chapterTitle !== lastChapter) {
-      if (lastChapter !== undefined) lines.push("");
-      lines.push(`## ${unit.chapterTitle}`, "");
-      lastChapter = unit.chapterTitle;
+    if (groupBySection && unit.sectionTitle && unit.sectionTitle !== lastSection) {
+      if (lastSection !== undefined) lines.push("");
+      lines.push(`## ${unit.sectionTitle}`, "");
+      lastSection = unit.sectionTitle;
     }
     lines.push(`- [${idx + 1}. ${unit.title}](./${encodeRelHref(unit.path)})`);
   });
   return `${lines.join("\n")}\n`;
 }
 
-export function createTextbookExportBundle(
-  book: TextbookDocument,
+export function createProjectExportBundle(
+  project: StudioProject,
   sources: Record<string, SourceConversation>,
   format: ExportFormat,
   settings: ExportSettings
 ): ExportBundle {
   if (format === "source-package") {
-    return createTextbookSourceBundle(book, sources);
+    return createProjectSourceBundle(project, sources);
   }
 
-  const splitMode = settings.splitMode === "per-chapter"
-    ? "per-chapter"
-    : settings.splitMode === "per-lesson" || settings.splitMode === "per-message"
-      ? "per-lesson"
+  const splitMode = settings.splitMode === "per-section"
+    ? "per-section"
+    : settings.splitMode === "per-page" || settings.splitMode === "per-message"
+      ? "per-page"
       : "single";
 
   if (splitMode === "single") {
-    const fullDoc = materializeTextbookDocument(book, sources, { applyExclusions: true });
+    const fullDoc = materializeProjectDocument(project, sources);
     const ids = fullDoc.messages.map((m) => m.id);
-    if (ids.length === 0) throw new Error("当前教材没有可导出的内容");
+    if (ids.length === 0) throw new Error("当前项目没有可导出的内容");
 
     if (format === "html-package") return createHtmlBundle(fullDoc, ids, { splitMode: "single" });
     if (format === "mdx-package") return createMdxBundle(fullDoc, ids, undefined, { splitMode: "single" });
     if (format === "markdown-package") return createMarkdownBundle(fullDoc, ids, undefined, { splitMode: "single" });
     const md = renderSingleMarkdownWithSplits(fullDoc, ids);
     return {
-      entry: "book.md",
-      files: [{ path: "book.md", mime: "text/markdown;charset=utf-8", content: md }]
+      entry: "project.md",
+      files: [{ path: "project.md", mime: "text/markdown;charset=utf-8", content: md }]
     };
   }
 
   const ext = format === "html-package" ? "html" : format === "mdx-package" ? "mdx" : "md";
-  const units = buildUnitDescriptors(book, sources, splitMode, ext).filter((u) => u.doc.messages.length > 0);
-  if (units.length === 0) throw new Error("当前教材没有可导出的内容");
+  const units = buildUnitDescriptors(project, sources, splitMode, ext).filter((u) => u.doc.messages.length > 0);
+  if (units.length === 0) throw new Error("当前项目没有可导出的内容");
 
   const includeIndex = settings.includeIndex !== false;
   const files: ExportBundle["files"] = [];
@@ -584,7 +590,7 @@ export function createTextbookExportBundle(
       files.push({
         path: "index.html",
         mime: "text/html;charset=utf-8",
-        content: buildTextbookHtmlIndex(book.title, units, splitMode)
+        content: buildProjectHtmlIndex(project.title, units, splitMode)
       });
     }
 
@@ -638,7 +644,7 @@ export function createTextbookExportBundle(
     files.push({
       path: format === "mdx-package" ? "README.md" : "index.md",
       mime: "text/markdown;charset=utf-8",
-      content: buildTextbookMarkdownIndex(book.title, units, splitMode)
+      content: buildProjectMarkdownIndex(project.title, units, splitMode)
     });
   }
 

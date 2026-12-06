@@ -2,18 +2,18 @@ import { describe, expect, it } from "vitest";
 import { strFromU8, unzipSync } from "fflate";
 import { DEFAULT_EXPORT_SETTINGS, type ConversationDocument } from "@core/contracts";
 import {
-  appendChaptersToTextbook,
-  createEmptyTextbook,
+  appendSectionsToProject,
+  createEmptyProject,
   createSourceConversation
-} from "@core/textbook";
-import { createSourcesOnlyBundle, packBundleBytes } from "@core/textbook-export";
-import { exportSourcesPack, exportTextbook } from "../src/loaders/exporter";
+} from "@core/project";
+import { createSourcesOnlyBundle, packBundleBytes } from "@core/project-export";
+import { exportProject, exportSourcesPack } from "../src/loaders/exporter";
 import { importStudioFile } from "../src/loaders/importer";
 import {
-  deleteBookFromDb,
+  deleteProjectFromDb,
   deleteSourceFromDb,
   loadStudioSnapshot,
-  saveBookToDb,
+  saveProjectToDb,
   saveSourcesToDb
 } from "../src/storage/studio-db";
 
@@ -50,10 +50,10 @@ function sampleConversation(id: string, title: string, imgPath: string): Convers
   };
 }
 
-describe("Studio 全局素材库 + 三级教材导入导出与持久化", () => {
-  it("导入纯素材源包存入全局素材库，快速建章后支持按讲/按章/整本与自包含源包导出", async () => {
-    const src1 = createSourceConversation(sampleConversation("c1", "第 01 讲：概念", "assets/images/c1.png"));
-    const src2 = createSourceConversation(sampleConversation("c2", "第 02 讲：实战", "assets/images/c2.png"));
+describe("Studio 全局素材库 + 通用项目 v3 导入导出与持久化", () => {
+  it("导入纯素材源包存入全局素材库，快速生成页面后支持按页/按分组/单文件与无损项目包导出", async () => {
+    const src1 = createSourceConversation(sampleConversation("c1", "第 01 篇：概念", "assets/images/c1.png"));
+    const src2 = createSourceConversation(sampleConversation("c2", "第 02 篇：实战", "assets/images/c2.png"));
 
     const file1 = new File([packBundleBytes(createSourcesOnlyBundle([src1])) as BlobPart], "c1-source.zip", { type: "application/zip" });
     const file2 = new File([packBundleBytes(createSourcesOnlyBundle([src2])) as BlobPart], "c2-source.zip", { type: "application/zip" });
@@ -68,49 +68,49 @@ describe("Studio 全局素材库 + 三级教材导入导出与持久化", () => 
       [imported2.sources[0]!.id]: imported2.sources[0]!
     };
 
-    let book = createEmptyTextbook("完整电路教材");
-    book = appendChaptersToTextbook(book, Object.values(sourcesRecord), {
-      strategy: "assistant-per-lesson",
+    let project = createEmptyProject("完整技术项目");
+    project = appendSectionsToProject(project, Object.values(sourcesRecord), {
+      strategy: "assistant-per-page",
       sortOrder: "natural-title"
-    }).book;
+    }).project;
 
-    expect(book.chapters).toHaveLength(2);
-    expect(book.chapters[0]?.lessons).toHaveLength(1);
+    expect(project.sections).toHaveLength(2);
+    expect(project.sections[0]?.pages).toHaveLength(1);
 
-    // 1. per-lesson HTML export -> chapter subdirectories + assets
-    const htmlOut = exportTextbook(book, sourcesRecord, "html-package", {
+    // 1. per-page HTML export
+    const htmlOut = exportProject(project, sourcesRecord, "html-package", {
       ...DEFAULT_EXPORT_SETTINGS,
-      splitMode: "per-lesson"
+      splitMode: "per-page"
     });
-    expect(htmlOut.filename).toBe("完整电路教材-html.zip");
+    expect(htmlOut.filename).toBe("完整技术项目-html.zip");
     const htmlZip = unzipSync(new Uint8Array(await htmlOut.blob.arrayBuffer()));
     expect(htmlZip["index.html"]).toBeDefined();
     expect(htmlZip["assets/images/c1.png"]).toBeDefined();
     expect(htmlZip["assets/images/c2.png"]).toBeDefined();
 
-    // 2. per-chapter Obsidian Markdown package -> 2 chapter files
-    const mdPkgOut = exportTextbook(book, sourcesRecord, "markdown-package", {
+    // 2. per-section Obsidian Markdown package
+    const mdPkgOut = exportProject(project, sourcesRecord, "markdown-package", {
       ...DEFAULT_EXPORT_SETTINGS,
-      splitMode: "per-chapter"
+      splitMode: "per-section"
     });
     const mdZip = unzipSync(new Uint8Array(await mdPkgOut.blob.arrayBuffer()));
-    const chFiles = Object.keys(mdZip).filter((p) => p.startsWith("chapters/") && p.endsWith(".md"));
-    expect(chFiles).toHaveLength(2);
-    expect(strFromU8(mdZip[chFiles[0]!]!)).toContain("第 01 讲：概念");
+    const secFiles = Object.keys(mdZip).filter((p) => p.startsWith("sections/") && p.endsWith(".md"));
+    expect(secFiles).toHaveLength(2);
+    expect(strFromU8(mdZip[secFiles[0]!]!)).toContain("第 01 篇：概念");
 
-    // 3. MDX package export (kept as export format even though MDX browser compiler was removed!)
-    const mdxOut = exportTextbook(book, sourcesRecord, "mdx-package", {
+    // 3. MDX package export
+    const mdxOut = exportProject(project, sourcesRecord, "mdx-package", {
       ...DEFAULT_EXPORT_SETTINGS,
-      splitMode: "per-lesson"
+      splitMode: "per-page"
     });
     const mdxZip = unzipSync(new Uint8Array(await mdxOut.blob.arrayBuffer()));
     expect(mdxZip["runtime/components.js"]).toBeDefined();
     expect(Object.keys(mdxZip).some((p) => p.endsWith(".mdx"))).toBe(true);
 
-    // 4. Textbook lossless source package & pure sources backup
-    const bookSourceOut = exportTextbook(book, sourcesRecord, "source-package", DEFAULT_EXPORT_SETTINGS);
-    const reimportedBook = await importStudioFile(new File([bookSourceOut.blob], bookSourceOut.filename, { type: "application/zip" }));
-    expect(reimportedBook.kind).toBe("textbook");
+    // 4. Project lossless source package & pure sources backup
+    const projSourceOut = exportProject(project, sourcesRecord, "source-package", DEFAULT_EXPORT_SETTINGS);
+    const reimportedProj = await importStudioFile(new File([projSourceOut.blob], projSourceOut.filename, { type: "application/zip" }));
+    expect(reimportedProj.kind).toBe("project");
 
     const pureBackup = exportSourcesPack(Object.values(sourcesRecord), "素材备份");
     const reimportedSources = await importStudioFile(new File([pureBackup.blob], pureBackup.filename, { type: "application/zip" }));
@@ -118,22 +118,22 @@ describe("Studio 全局素材库 + 三级教材导入导出与持久化", () => 
     expect(reimportedSources.sources).toHaveLength(2);
   });
 
-  it("双表持久化 (sources + books) 支持独立读写与删除", async () => {
+  it("双表持久化 (sources + projects) 支持独立读写与删除", async () => {
     const src = createSourceConversation(sampleConversation("c-db", "持久化素材", "assets/images/c-db.png"));
-    let book = createEmptyTextbook("持久化教材");
-    book = appendChaptersToTextbook(book, [src], { strategy: "assistant-per-lesson" }).book;
+    let project = createEmptyProject("持久化项目");
+    project = appendSectionsToProject(project, [src], { strategy: "assistant-per-page" }).project;
 
     await saveSourcesToDb([src]);
-    await saveBookToDb(book);
+    await saveProjectToDb(project);
 
     const snap = await loadStudioSnapshot();
     expect(snap.sources.some((s) => s.id === "c-db")).toBe(true);
-    expect(snap.books.some((b) => b.id === book.id)).toBe(true);
+    expect(snap.projects.some((p) => p.id === project.id)).toBe(true);
 
-    await deleteBookFromDb(book.id);
+    await deleteProjectFromDb(project.id);
     await deleteSourceFromDb(src.id);
     const after = await loadStudioSnapshot();
-    expect(after.books.some((b) => b.id === book.id)).toBe(false);
+    expect(after.projects.some((p) => p.id === project.id)).toBe(false);
     expect(after.sources.some((s) => s.id === "c-db")).toBe(false);
   });
 });

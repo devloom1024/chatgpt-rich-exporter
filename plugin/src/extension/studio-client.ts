@@ -172,21 +172,38 @@ export async function discoverLocalStudio(
   return checks.find((item): item is { url: string; health: StudioHealth } => item !== null) || null;
 }
 
+export type TokenVerifyResult = {
+  status: "valid" | "unauthorized" | "incompatible" | "error";
+  httpStatus?: number;
+};
+
+export async function verifyStudioTokenDetailed(
+  baseUrl: string,
+  token: string,
+  fetchImpl: FetchLike = globalThis.fetch
+): Promise<TokenVerifyResult> {
+  if (!token.trim()) return { status: "unauthorized" };
+  try {
+    const res = await fetchImpl(`${normalizeBaseUrl(baseUrl)}/api/auth/verify`, {
+      method: "GET",
+      headers: { Authorization: `Bearer ${token.trim()}` }
+    });
+    if (res.ok) return { status: "valid", httpStatus: res.status };
+    if (res.status === 401 || res.status === 403) return { status: "unauthorized", httpStatus: res.status };
+    if (res.status === 404) return { status: "incompatible", httpStatus: res.status };
+    return { status: "error", httpStatus: res.status };
+  } catch {
+    return { status: "error" };
+  }
+}
+
 export async function verifyStudioToken(
   baseUrl: string,
   token: string,
   fetchImpl: FetchLike = globalThis.fetch
 ): Promise<boolean> {
-  if (!token.trim()) return false;
-  try {
-    const res = await fetchImpl(`${normalizeBaseUrl(baseUrl)}/api/books`, {
-      method: "GET",
-      headers: { Authorization: `Bearer ${token.trim()}` }
-    });
-    return res.ok;
-  } catch {
-    return false;
-  }
+  const res = await verifyStudioTokenDetailed(baseUrl, token, fetchImpl);
+  return res.status === "valid";
 }
 
 export async function requestLocalPairing(

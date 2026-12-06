@@ -291,7 +291,7 @@ export function getMessageSegmentCount(message: Message): number {
   return expandMessageBlocks(message).length;
 }
 
-function pruneUnreferencedAppData(
+export function pruneUnreferencedAppData(
   appData: Record<string, unknown> | undefined,
   keptCode: string,
   constants: Record<string, unknown> | undefined

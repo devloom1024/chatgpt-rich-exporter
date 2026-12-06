@@ -5,14 +5,15 @@ import {
   type ExportFormat,
   type ExportSettings,
   type SourceConversation,
-  type TextbookDocument
+  type StudioProject
 } from "@core/contracts";
 import { buildExportFilename } from "@core/export";
+import { collectAssetsForProject } from "@core/project";
 import {
+  createProjectExportBundle,
   createSourcesOnlyBundle,
-  createTextbookExportBundle,
   packBundleBytes
-} from "@core/textbook-export";
+} from "@core/project-export";
 import {
   getStudioApiBaseUrl,
   getStudioAuthToken,
@@ -35,19 +36,25 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-function collectDiskAssetRefs(sources: SourceConversation[]): Array<{ path: string; assetHash: string }> {
+function collectDiskAssetRefsFromAssets(assets: ExportAsset[]): Array<{ path: string; assetHash: string }> {
   const seen = new Set<string>();
   const refs: Array<{ path: string; assetHash: string }> = [];
-  for (const src of sources) {
-    for (const asset of src.document.assets || []) {
-      if (!asset.localPath || !asset.assetHash || asset.content != null) continue;
-      const norm = asset.localPath.replace(/^\.\.?\//, "");
-      if (!norm || seen.has(norm)) continue;
-      seen.add(norm);
-      refs.push({ path: norm, assetHash: asset.assetHash });
-    }
+  for (const asset of assets) {
+    if (!asset.localPath || !asset.assetHash || asset.content != null) continue;
+    const norm = asset.localPath.replace(/^\.\.?\//, "");
+    if (!norm || seen.has(norm)) continue;
+    seen.add(norm);
+    refs.push({ path: norm, assetHash: asset.assetHash });
   }
   return refs;
+}
+
+function collectDiskAssetRefs(sources: SourceConversation[]): Array<{ path: string; assetHash: string }> {
+  const allAssets: ExportAsset[] = [];
+  for (const src of sources) {
+    if (src.document.assets?.length) allAssets.push(...src.document.assets);
+  }
+  return collectDiskAssetRefsFromAssets(allAssets);
 }
 
 function toBackendZipRequest(
@@ -72,24 +79,22 @@ function toBackendZipRequest(
   return { filename, files, assetRefs };
 }
 
-function hasDiskBackedAssets(sources: SourceConversation[]): boolean {
-  return sources.some((src) =>
-    (src.document.assets || []).some((a: ExportAsset) => Boolean(a.assetHash && a.content == null))
-  );
+function hasDiskBackedAssets(assets: ExportAsset[]): boolean {
+  return assets.some((a) => Boolean(a.assetHash && a.content == null));
 }
 
-export function exportTextbook(
-  book: TextbookDocument,
+export function exportProject(
+  project: StudioProject,
   sources: Record<string, SourceConversation>,
   format: ExportFormat,
   settings: ExportSettings = DEFAULT_EXPORT_SETTINGS
 ): StudioExportOutput {
-  const bundle = createTextbookExportBundle(book, sources, format, settings);
+  const bundle = createProjectExportBundle(project, sources, format, settings);
 
   if (format === "markdown" && settings.splitMode === "single" && bundle.files.length === 1) {
     const content = typeof bundle.files[0]!.content === "string" ? bundle.files[0]!.content : "";
     return {
-      filename: buildExportFilename({ documentTitle: book.title, format: "markdown", splitMode: "single" }),
+      filename: buildExportFilename({ documentTitle: project.title, format: "markdown", splitMode: "single" }),
       mime: "text/markdown;charset=utf-8",
       blob: new Blob([content], { type: "text/markdown;charset=utf-8" })
     };
@@ -98,7 +103,7 @@ export function exportTextbook(
   const zipBytes = packBundleBytes(bundle);
   return {
     filename: buildExportFilename({
-      documentTitle: book.title,
+      documentTitle: project.title,
       format,
       splitMode: settings.splitMode,
       selectedMessages: bundle.files.length >= 2 ? [{ id: "1" }, { id: "2" }] as never : undefined
@@ -108,33 +113,33 @@ export function exportTextbook(
   };
 }
 
-export async function exportTextbookAsync(
-  book: TextbookDocument,
+export async function exportProjectAsync(
+  project: StudioProject,
   sources: Record<string, SourceConversation>,
   format: ExportFormat,
   settings: ExportSettings = DEFAULT_EXPORT_SETTINGS
 ): Promise<StudioExportOutput> {
-  const bundle = createTextbookExportBundle(book, sources, format, settings);
+  const bundle = createProjectExportBundle(project, sources, format, settings);
 
   if (format === "markdown" && settings.splitMode === "single" && bundle.files.length === 1) {
     const content = typeof bundle.files[0]!.content === "string" ? bundle.files[0]!.content : "";
     return {
-      filename: buildExportFilename({ documentTitle: book.title, format: "markdown", splitMode: "single" }),
+      filename: buildExportFilename({ documentTitle: project.title, format: "markdown", splitMode: "single" }),
       mime: "text/markdown;charset=utf-8",
       blob: new Blob([content], { type: "text/markdown;charset=utf-8" })
     };
   }
 
   const filename = buildExportFilename({
-    documentTitle: book.title,
+    documentTitle: project.title,
     format,
     splitMode: settings.splitMode,
     selectedMessages: bundle.files.length >= 2 ? [{ id: "1" }, { id: "2" }] as never : undefined
   });
 
-  const sourceList = Object.values(sources);
-  if (getStudioBackendMode() !== "memory" && hasDiskBackedAssets(sourceList)) {
-    const req = toBackendZipRequest(bundle, filename, collectDiskAssetRefs(sourceList));
+  const projectAssets = collectAssetsForProject(project, sources);
+  if (getStudioBackendMode() !== "memory" && hasDiskBackedAssets(projectAssets)) {
+    const req = toBackendZipRequest(bundle, filename, collectDiskAssetRefsFromAssets(projectAssets));
     const blob = await packZipOnBackend(req);
     return { filename, mime: "application/zip", blob };
   }
@@ -164,7 +169,8 @@ export async function exportSourcesPackAsync(
   const bundle = createSourcesOnlyBundle(sources, title);
   const filename = buildExportFilename({ documentTitle: title, format: "source-package" });
 
-  if (getStudioBackendMode() !== "memory" && hasDiskBackedAssets(sources)) {
+  const allSourceAssets = sources.flatMap((s) => s.document.assets || []);
+  if (getStudioBackendMode() !== "memory" && hasDiskBackedAssets(allSourceAssets)) {
     const req = toBackendZipRequest(bundle, filename, collectDiskAssetRefs(sources));
     const blob = await packZipOnBackend(req);
     return { filename, mime: "application/zip", blob };
@@ -185,7 +191,6 @@ export async function triggerStudioDownload(output: StudioExportOutput): Promise
     if (handled) return;
   }
 
-  // Wails v3 desktop WebView native Save File dialog
   if (getStudioBackendMode() === "desktop" && typeof fetch !== "undefined") {
     try {
       const token = getStudioAuthToken();

@@ -195,6 +195,16 @@ func TestPairingSourcesAssetsFTSAndZipExport(t *testing.T) {
 		"Authorization": "Bearer " + statusResp.Token,
 	}
 
+	// 4.5 Dedicated auth verification probe
+	rec = doReq(t, h, http.MethodGet, "/api/auth/verify", nil, map[string]string{"Origin": extOrigin})
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for unauthenticated /api/auth/verify, got %d", rec.Code)
+	}
+	rec = doReq(t, h, http.MethodGet, "/api/auth/verify", nil, extAuth)
+	if rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte(`"ok":true`)) {
+		t.Fatalf("expected 200 ok for authenticated /api/auth/verify, got %d %s", rec.Code, rec.Body.String())
+	}
+
 	// 5. Two-phase deduplicated asset upload
 	imgBytes := []byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4}
 	sum := sha256.Sum256(imgBytes)
@@ -281,15 +291,15 @@ func TestPairingSourcesAssetsFTSAndZipExport(t *testing.T) {
 		t.Fatalf("fts search failed: %d %s", rec.Code, rec.Body.String())
 	}
 
-	// 7. Book CRUD & Snapshot
-	bookJSON := []byte(`{"schemaVersion":2,"id":"book-1","title":"Physics Book","createdAt":"2026-12-05T10:00:00Z","updatedAt":"2026-12-05T10:01:00Z","chapters":[]}`)
-	rec = doReq(t, h, http.MethodPut, "/api/books/book-1", bookJSON, localAuth)
+	// 7. Project CRUD & Snapshot
+	projectJSON := []byte(`{"schemaVersion":3,"id":"proj-1","title":"Physics Studio Project","createdAt":"2026-12-05T10:00:00Z","updatedAt":"2026-12-05T10:01:00Z","sections":[]}`)
+	rec = doReq(t, h, http.MethodPut, "/api/projects/proj-1", projectJSON, localAuth)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("upsert book failed: %d %s", rec.Code, rec.Body.String())
+		t.Fatalf("upsert project failed: %d %s", rec.Code, rec.Body.String())
 	}
-	rec = doReq(t, h, http.MethodPut, "/api/state/last-active-book", []byte(`{"bookId":"book-1"}`), localAuth)
+	rec = doReq(t, h, http.MethodPut, "/api/state/last-active-project", []byte(`{"projectId":"proj-1"}`), localAuth)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("set last active book failed: %d", rec.Code)
+		t.Fatalf("set last active project failed: %d", rec.Code)
 	}
 
 	rec = doReq(t, h, http.MethodGet, "/api/snapshot", nil, localAuth)
@@ -297,13 +307,13 @@ func TestPairingSourcesAssetsFTSAndZipExport(t *testing.T) {
 		t.Fatalf("snapshot failed: %d %s", rec.Code, rec.Body.String())
 	}
 	var snap struct {
-		Sources          []json.RawMessage `json:"sources"`
-		Books            []json.RawMessage `json:"books"`
-		LastActiveBookID string            `json:"lastActiveBookId"`
+		Sources             []json.RawMessage `json:"sources"`
+		Projects            []json.RawMessage `json:"projects"`
+		LastActiveProjectID string            `json:"lastActiveProjectId"`
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &snap)
-	if len(snap.Sources) != 1 || len(snap.Books) != 1 || snap.LastActiveBookID != "book-1" {
-		t.Fatalf("unexpected snapshot: sources=%d books=%d last=%q", len(snap.Sources), len(snap.Books), snap.LastActiveBookID)
+	if len(snap.Sources) != 1 || len(snap.Projects) != 1 || snap.LastActiveProjectID != "proj-1" {
+		t.Fatalf("unexpected snapshot: sources=%d projects=%d last=%q", len(snap.Sources), len(snap.Projects), snap.LastActiveProjectID)
 	}
 
 	// 8. Pure-backend streaming ZIP export (text files + disk blob refs)

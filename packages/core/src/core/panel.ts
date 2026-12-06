@@ -20,8 +20,8 @@ export function normalizeExportSettings(raw: unknown): ExportSettings {
   if (!raw || typeof raw !== "object") return { ...DEFAULT_EXPORT_SETTINGS };
   const record = raw as Record<string, unknown>;
   const splitMode = record.splitMode === "per-message"
-    || record.splitMode === "per-lesson"
-    || record.splitMode === "per-chapter"
+    || record.splitMode === "per-page"
+    || record.splitMode === "per-section"
     ? record.splitMode
     : "single";
   return {
@@ -181,6 +181,7 @@ export function getMessagesResponse(
           case "text": case "markdown": case "formula": return block.value;
           case "mathml": case "svg": return "图形或公式";
           case "image": return block.alt || "图片";
+          case "image-gallery": return block.images[0]?.alt || "图集";
           case "link": return block.label;
           case "table": return block.headers.join(" · ");
           case "unknown": return block.fallback || "未知组件";

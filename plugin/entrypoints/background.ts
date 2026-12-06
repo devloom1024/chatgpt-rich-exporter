@@ -7,7 +7,7 @@ import {
   pollLocalPairing,
   pushSourcesToStudio,
   requestLocalPairing,
-  verifyStudioToken,
+  verifyStudioTokenDetailed,
   type StudioConnectionState,
   type StudioProfile,
   type TransportSourceConversation
@@ -111,9 +111,35 @@ async function resolveConnectionState(): Promise<StudioConnectionState> {
       };
     }
 
-    const valid = await verifyStudioToken(active.url, active.token);
+    const check = await verifyStudioTokenDetailed(active.url, active.token);
+    if (check.status === "valid") {
+      return {
+        status: "connected",
+        activeProfile: active,
+        profiles: state.profiles,
+        health: discovered.health
+      };
+    }
+    if (check.status === "incompatible") {
+      return {
+        status: "offline",
+        activeProfile: active,
+        profiles: state.profiles,
+        health: discovered.health,
+        error: "检测到旧版 Studio 正在运行，请关闭旧窗口并重启新版 Studio"
+      };
+    }
+    if (check.status === "error") {
+      return {
+        status: "offline",
+        activeProfile: active,
+        profiles: state.profiles,
+        health: discovered.health,
+        error: "无法校验本地 Studio 连接状态，请重试"
+      };
+    }
     return {
-      status: valid ? "connected" : "needs-pair",
+      status: "needs-pair",
       activeProfile: active,
       profiles: state.profiles,
       health: discovered.health
@@ -139,13 +165,39 @@ async function resolveConnectionState(): Promise<StudioConnectionState> {
       error: "请配置远程 Studio API Token"
     };
   }
-  const valid = await verifyStudioToken(active.url, active.token);
+  const check = await verifyStudioTokenDetailed(active.url, active.token);
+  if (check.status === "valid") {
+    return {
+      status: "connected",
+      activeProfile: active,
+      profiles: state.profiles,
+      health
+    };
+  }
+  if (check.status === "incompatible") {
+    return {
+      status: "offline",
+      activeProfile: active,
+      profiles: state.profiles,
+      health,
+      error: "远程 Studio 版本过旧（缺少 /api/auth/verify），请升级服务端"
+    };
+  }
+  if (check.status === "error") {
+    return {
+      status: "offline",
+      activeProfile: active,
+      profiles: state.profiles,
+      health,
+      error: "无法校验远程 Studio 连接状态，请检查网络"
+    };
+  }
   return {
-    status: valid ? "connected" : "unauthorized",
+    status: "unauthorized",
     activeProfile: active,
     profiles: state.profiles,
     health,
-    ...(valid ? {} : { error: "远程 API Token 无效或已失效" })
+    error: "远程 API Token 无效或已失效"
   };
 }
 

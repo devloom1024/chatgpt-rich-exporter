@@ -48,8 +48,8 @@ import {
   type PerMessageNaming,
   type SourceConversation
 } from "@core/contracts";
-import { createSourceConversation } from "@core/textbook";
-import { createSourcesOnlyBundle, packBundleBytes } from "@core/textbook-export";
+import { createSourceConversation } from "@core/project";
+import { createSourcesOnlyBundle, packBundleBytes } from "@core/project-export";
 import {
   conversationSelectionKey,
   normalizeExportSettings,

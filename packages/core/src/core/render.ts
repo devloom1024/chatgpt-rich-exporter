@@ -41,6 +41,18 @@ function markdownBlock(block: Message["blocks"][number], assetPaths?: Map<string
       const url = safeImageUrl(block.src);
       return url ? `![${mdLabel(block.alt || "")}](${mdUrl(url)})` : mdText(block.alt || "图片地址不受支持");
     }
+    case "image-gallery": {
+      return block.images
+        .map((img, idx) => {
+          const assetPath = assetPaths?.get(img.src);
+          const label = mdLabel(img.alt || `图片 ${idx + 1}`);
+          if (assetPath) return `![${label}](${assetPath})`;
+          const url = safeImageUrl(img.src) || (/^(?:\.\.?\/)?assets\//.test(img.src) ? img.src : "");
+          return url ? `![${label}](${mdUrl(url)})` : mdText(img.alt || `图片 ${idx + 1}`);
+        })
+        .filter(Boolean)
+        .join("\n\n");
+    }
     case "link": { const url = safeUrl(block.href); return url ? `[${mdLabel(block.label)}](${mdUrl(url)})` : mdText(block.label || "链接地址不受支持"); }
     case "unknown": return `（未知组件）${mdText(visibleFallback(block.fallback))}`;
   }
@@ -67,6 +79,13 @@ function htmlBlock(block: Message["blocks"][number]): string {
     case "table": return `<table><thead><tr>${block.headers.map((cell) => `<th>${htmlEscape(cell)}</th>`).join("")}</tr></thead><tbody>${block.rows.map((row) => `<tr>${row.map((cell) => `<td>${htmlEscape(cell)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
     case "formula": return `<code class="formula" data-display="${block.display}">${htmlEscape(block.value)}</code>`;
     case "image": { const url = safeImageUrl(block.src); return url ? `<img src="${htmlEscape(url)}" alt="${htmlEscape(block.alt || "")}" referrerpolicy="no-referrer">` : `<span>${htmlEscape(block.alt || "图片地址不受支持")}</span>`; }
+    case "image-gallery": {
+      const imgs = block.images.map((img) => {
+        const url = safeImageUrl(img.src);
+        return url ? `<img src="${htmlEscape(url)}" alt="${htmlEscape(img.alt || "")}" referrerpolicy="no-referrer">` : "";
+      }).filter(Boolean).join("");
+      return imgs ? `<div class="export-image-gallery">${imgs}</div>` : "";
+    }
     case "link": { const url = safeUrl(block.href); return url ? `<a href="${htmlEscape(url)}" target="_blank" rel="noopener noreferrer">${htmlEscape(block.label)}</a>` : `<span>${htmlEscape(block.label || "链接地址不受支持")}</span>`; }
     case "unknown": return `<p class="unknown-component">${htmlEscape(visibleFallback(block.fallback))} <small>（未知组件）</small></p>`;
   }

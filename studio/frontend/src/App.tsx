@@ -13,69 +13,77 @@ import {
 } from "lucide-react";
 import {
   DEFAULT_EXPORT_SETTINGS,
-  type Block,
   type ExportFormat,
   type ExportSettings,
-  type LessonInitStrategy,
+  type PageBlock,
+  type PageInitStrategy,
   type SourceConversation,
-  type TextbookDocument
+  type StudioProject
 } from "@core/contracts";
 import { DIL_RUNTIME_CSS } from "@core/dil-runtime";
 import { KATEX_INLINE_CSS } from "@core/generated-katex-css";
 import {
-  addChapterToBook,
-  addLessonToChapter,
-  addMarkdownBlockToLesson,
-  addMessageRefBlockToLesson,
-  appendChaptersToTextbook,
-  collectAssetsForSources,
-  countTextbookStats,
-  createEmptyTextbook,
-  deleteChapterFromBook,
-  deleteLessonFromBook,
-  findLessonInBook,
-  mergeLessonIntoPrevious,
+  addBlockToPage,
+  addMessageBlocksToPage,
+  addPageToSection,
+  addSectionToProject,
+  appendSectionsToProject,
+  collectAssetsForProject,
+  collectUsedProjectIds,
+  convertBlockToEditable,
+  countProjectStats,
+  createEmptyProject,
+  deletePageFromProject,
+  deleteSectionFromProject,
+  findPageInProject,
+  mergeBlockWithPreviousInPage,
+  mergePageIntoPrevious,
   mergeSourceIntoRecord,
-  moveLessonInBook,
-  removeBlockFromLesson,
-  renameChapterInBook,
-  renameLessonInBook,
-  reorderBlockInLesson,
-  reorderChaptersInBook,
-  toggleBlockSegmentExclusionInBook,
-  toggleChapterCollapsedInBook,
-  toggleLessonIncludedInBook,
-  updateLessonBlockInBook
-} from "@core/textbook";
+  movePageInProject,
+  removeBlockFromPage,
+  renamePageInProject,
+  renameSectionInProject,
+  reorderBlockInPage,
+  reorderSectionsInProject,
+  replacePageBlockWithBlocks,
+  restoreBlockFromSource,
+  splitGalleryBlockToImagesInPage,
+  splitMarkdownBlockInPage,
+  toggleBlockIncludedInProject,
+  togglePageIncludedInProject,
+  toggleSectionCollapsedInProject,
+  updatePageBlockInProject,
+  type NewPageBlockDraft
+} from "@core/project";
 import { extractMessageTitle } from "@core/bundle";
 import { EXPORT_PAGE_CSS } from "@runtime/ConversationPreview";
-import { BookOutlineSidebar } from "./components/BookOutlineSidebar";
 import { ExportModal } from "./components/ExportModal";
-import { LessonCanvas } from "./components/LessonCanvas";
+import { OutlineSidebar } from "./components/OutlineSidebar";
+import { PageCanvas } from "./components/PageCanvas";
 import { QuickInitModal } from "./components/QuickInitModal";
 import { RightDrawer } from "./components/RightDrawer";
 import { Button, FileInput, Input } from "./components/ui";
-import { exportSourcesPackAsync, exportTextbookAsync, triggerStudioDownload } from "./loaders/exporter";
+import { exportProjectAsync, exportSourcesPackAsync, triggerStudioDownload } from "./loaders/exporter";
 import { buildAssetUrlMap, importStudioFile } from "./loaders/importer";
 import {
   approvePairRequest,
-  deleteBookFromDb,
+  deleteProjectFromDb,
   deleteSourceFromDb,
   getStudioBackendMode,
   listPendingPairRequests,
   loadStudioSnapshot,
   rejectPairRequest,
-  saveBookToDb,
+  saveProjectToDb,
   saveSourcesToDb,
-  setLastActiveBookId,
+  setLastActiveProjectId,
   setStudioAuthToken,
   StudioUnauthorizedError,
   type PendingPairRequest
 } from "./storage/studio-db";
 
-function firstLessonId(book: TextbookDocument): string | null {
-  for (const ch of book.chapters) {
-    if (ch.lessons.length > 0) return ch.lessons[0]!.id;
+function firstPageId(project: StudioProject): string | null {
+  for (const sec of project.sections) {
+    if (sec.pages.length > 0) return sec.pages[0]!.id;
   }
   return null;
 }
@@ -93,23 +101,22 @@ function isMacDesktop(): boolean {
 
 export function App() {
   const [sourcesMap, setSourcesMap] = useState<Record<string, SourceConversation>>({});
-  const [books, setBooks] = useState<TextbookDocument[]>([]);
-  const [book, setBook] = useState<TextbookDocument>(() => createEmptyTextbook("未命名教材"));
+  const [projects, setProjects] = useState<StudioProject[]>([]);
+  const [project, setProject] = useState<StudioProject>(() => createEmptyProject("未命名项目"));
   const [dbReady, setDbReady] = useState(false);
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [lastSavedAt, setLastSavedAt] = useState<Date | null>(null);
 
-  // Layout state (collapse right drawer by default when a book has content for wider reading)
+  // Layout state
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [rightDrawerOpen, setRightDrawerOpen] = useState(false);
   const [rightDrawerTab, setRightDrawerTab] = useState<"sources" | "editor">("sources");
-  const [canvasMode, setCanvasMode] = useState<"lesson" | "book">("lesson");
-  const [activeLessonId, setActiveLessonId] = useState<string | null>(null);
-  const [editingBlockRef, setEditingBlockRef] = useState<{ lessonId: string; blockId: string } | null>(null);
-  const [trimMode, setTrimMode] = useState(false);
-  const [hideExcludedBlocks, setHideExcludedBlocks] = useState(false);
+  const [canvasMode, setCanvasMode] = useState<"page" | "overview">("page");
+  const [activePageId, setActivePageId] = useState<string | null>(null);
+  const [editingBlockRef, setEditingBlockRef] = useState<{ pageId: string; blockId: string } | null>(null);
+  const [hideHiddenBlocks, setHideHiddenBlocks] = useState(false);
 
-  // Popovers & Modals
+  // Modals
   const [quickInitOpen, setQuickInitOpen] = useState(false);
   const [quickInitInitialIds, setQuickInitInitialIds] = useState<string[] | undefined>(undefined);
   const [exportModalOpen, setExportModalOpen] = useState(false);
@@ -129,17 +136,21 @@ export function App() {
     [sourcesMap]
   );
 
-  const allAssets = useMemo(() => collectAssetsForSources(sourcesMap), [sourcesMap]);
+  // Collect assets from BOTH sources and the project's own assetHash-backed image blocks
+  const allAssets = useMemo(
+    () => collectAssetsForProject(project, sourcesMap),
+    [project, sourcesMap]
+  );
   const assetUrlMap = useMemo(() => buildAssetUrlMap(allAssets), [allAssets]);
-  const stats = useMemo(() => countTextbookStats(book), [book]);
+  const stats = useMemo(() => countProjectStats(project), [project]);
 
-  const activePair = useMemo(() => findLessonInBook(book, activeLessonId), [book, activeLessonId]);
+  const activePair = useMemo(() => findPageInProject(project, activePageId), [project, activePageId]);
   const activeEditingBlock = useMemo(() => {
     if (!editingBlockRef) return undefined;
-    const found = findLessonInBook(book, editingBlockRef.lessonId);
-    const blk = found?.lesson.blocks.find((b) => b.id === editingBlockRef.blockId);
-    return blk ? { lessonId: editingBlockRef.lessonId, block: blk } : undefined;
-  }, [book, editingBlockRef]);
+    const found = findPageInProject(project, editingBlockRef.pageId);
+    const blk = found?.page.blocks.find((b) => b.id === editingBlockRef.blockId);
+    return blk ? { pageId: editingBlockRef.pageId, block: blk } : undefined;
+  }, [project, editingBlockRef]);
 
   const flashBanner = useCallback((message: string, actionLabel?: string, onAction?: () => void) => {
     setStatusBanner({ message, actionLabel, onAction });
@@ -151,16 +162,17 @@ export function App() {
       setNeedsRemoteToken(false);
       const srcRecord = Object.fromEntries(snap.sources.map((s) => [s.id, s]));
       setSourcesMap(srcRecord);
-      setBooks(snap.books);
+      setProjects(snap.projects);
       if (initial) {
-        const target = (snap.lastActiveBookId ? snap.books.find((b) => b.id === snap.lastActiveBookId) : undefined)
-          || snap.books[0];
+        const target = (snap.lastActiveProjectId
+          ? snap.projects.find((p) => p.id === snap.lastActiveProjectId)
+          : undefined) || snap.projects[0];
         if (target) {
-          setBook(target);
-          setActiveLessonId(firstLessonId(target));
+          setProject(target);
+          setActivePageId(firstPageId(target));
           setSaveState("saved");
           setLastSavedAt(target.updatedAt ? new Date(target.updatedAt) : new Date());
-          setRightDrawerOpen(target.chapters.length === 0 && snap.sources.length > 0);
+          setRightDrawerOpen(target.sections.length === 0 && snap.sources.length > 0);
         } else {
           setRightDrawerOpen(snap.sources.length > 0);
         }
@@ -174,12 +186,10 @@ export function App() {
     }
   }, []);
 
-  // Load persisted Global Sources + Books from Go SQLite backend
   useEffect(() => {
     void loadSnapshotFromBackend(true);
   }, [loadSnapshotFromBackend]);
 
-  // Refresh sources when window regains focus (e.g. after Chrome extension pushes new sessions)
   useEffect(() => {
     const onFocus = () => {
       if (getStudioBackendMode() !== "memory" && !needsRemoteToken) {
@@ -190,7 +200,6 @@ export function App() {
     return () => window.removeEventListener("focus", onFocus);
   }, [loadSnapshotFromBackend, needsRemoteToken]);
 
-  // Poll pending Chrome extension pairing requests in local / desktop mode
   useEffect(() => {
     let alive = true;
     const poll = async () => {
@@ -219,25 +228,24 @@ export function App() {
     };
   }, [dbReady]);
 
-  // Keep activeLessonId valid whenever book changes
   useEffect(() => {
-    if (activeLessonId && findLessonInBook(book, activeLessonId)) return;
-    setActiveLessonId(firstLessonId(book));
-  }, [book, activeLessonId]);
+    if (activePageId && findPageInProject(project, activePageId)) return;
+    setActivePageId(firstPageId(project));
+  }, [project, activePageId]);
 
-  // Debounced auto-save current book to IndexedDB
+  // Debounced auto-save current project
   useEffect(() => {
     if (!dbReady) return;
-    const existsInDb = books.some((b) => b.id === book.id);
-    if (book.chapters.length === 0 && !existsInDb) return;
+    const existsInDb = projects.some((p) => p.id === project.id);
+    if (project.sections.length === 0 && !existsInDb) return;
     setSaveState("saving");
     const timer = setTimeout(() => {
-      void saveBookToDb(book)
+      void saveProjectToDb(project)
         .then(() => {
-          setLastActiveBookId(book.id);
-          setBooks((prev) => {
-            const others = prev.filter((b) => b.id !== book.id);
-            return [book, ...others].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+          setLastActiveProjectId(project.id);
+          setProjects((prev) => {
+            const others = prev.filter((p) => p.id !== project.id);
+            return [project, ...others].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
           });
           setSaveState("saved");
           setLastSavedAt(new Date());
@@ -245,9 +253,8 @@ export function App() {
         .catch(() => setSaveState("error"));
     }, 300);
     return () => clearTimeout(timer);
-  }, [book, dbReady]);
+  }, [project, dbReady]);
 
-  // Universal file drop / import (Pure sources -> Global Source Library ONLY; Textbook pack -> Sources + Open Book)
   const handleFiles = useCallback(async (fileList: FileList | File[]) => {
     const files = Array.from(fileList);
     if (!files.length) return;
@@ -256,7 +263,7 @@ export function App() {
     try {
       let nextSourcesMap = { ...sourcesMap };
       const addedSources: SourceConversation[] = [];
-      let importedBook: TextbookDocument | null = null;
+      let importedProject: StudioProject | null = null;
 
       for (const file of files) {
         const result = await importStudioFile(file);
@@ -266,8 +273,8 @@ export function App() {
           const resolved = nextSourcesMap[merged.resolvedId];
           if (resolved) addedSources.push(resolved);
         }
-        if (result.kind === "textbook") {
-          importedBook = result.book;
+        if (result.kind === "project") {
+          importedProject = result.project;
         }
       }
 
@@ -278,20 +285,20 @@ export function App() {
         setSourcesMap(updatedMap);
       }
 
-      if (importedBook) {
-        setBook(importedBook);
-        setActiveLessonId(firstLessonId(importedBook));
-        setLastActiveBookId(importedBook.id);
-        await saveBookToDb(importedBook).catch(() => undefined);
-        setBooks((prev) => [importedBook!, ...prev.filter((b) => b.id !== importedBook!.id)]);
-        flashBanner(`已导入教材工程《${importedBook.title}》（同时同步 ${addedSources.length} 个会话至素材库）`);
+      if (importedProject) {
+        setProject(importedProject);
+        setActivePageId(firstPageId(importedProject));
+        setLastActiveProjectId(importedProject.id);
+        await saveProjectToDb(importedProject).catch(() => undefined);
+        setProjects((prev) => [importedProject!, ...prev.filter((p) => p.id !== importedProject!.id)]);
+        flashBanner(`已导入项目《${importedProject.title}》（同时同步 ${addedSources.length} 个会话至素材库）`);
       } else if (addedSources.length > 0) {
         const addedIds = addedSources.map((s) => s.id);
         setRightDrawerOpen(true);
         setRightDrawerTab("sources");
         flashBanner(
-          `已将 ${addedSources.length} 个会话存入全局素材库（未修改当前教材目录）`,
-          "立即转为章节",
+          `已将 ${addedSources.length} 个会话存入全局素材库（未修改当前项目目录）`,
+          "立即生成页面",
           () => {
             setQuickInitInitialIds(addedIds);
             setQuickInitOpen(true);
@@ -304,40 +311,40 @@ export function App() {
     }
   }, [sourcesMap, flashBanner]);
 
-  const handleCreateNewBook = () => {
-    const fresh = createEmptyTextbook(`新教材 ${books.length + 1}`);
-    setBook(fresh);
-    setActiveLessonId(null);
+  const handleCreateNewProject = () => {
+    const fresh = createEmptyProject(`新项目 ${projects.length + 1}`);
+    setProject(fresh);
+    setActivePageId(null);
     setEditingBlockRef(null);
     setSaveState("idle");
     setLastSavedAt(null);
     setRightDrawerOpen(true);
     setRightDrawerTab("sources");
-    flashBanner("已创建空白教材，可手动新建章节或从右侧素材库快速生成");
+    flashBanner("已创建空白项目，可手动新建分组或从右侧素材库快速生成");
   };
 
-  const handleSelectBook = (target: TextbookDocument) => {
-    setBook(target);
-    setActiveLessonId(firstLessonId(target));
+  const handleSelectProject = (target: StudioProject) => {
+    setProject(target);
+    setActivePageId(firstPageId(target));
     setEditingBlockRef(null);
-    setLastActiveBookId(target.id);
+    setLastActiveProjectId(target.id);
     setSaveState("saved");
     setLastSavedAt(target.updatedAt ? new Date(target.updatedAt) : new Date());
   };
 
-  const handleDeleteBook = async (id: string) => {
-    await deleteBookFromDb(id).catch(() => undefined);
-    const remaining = books.filter((b) => b.id !== id);
-    setBooks(remaining);
-    if (book.id === id) {
+  const handleDeleteProject = async (id: string) => {
+    await deleteProjectFromDb(id).catch(() => undefined);
+    const remaining = projects.filter((p) => p.id !== id);
+    setProjects(remaining);
+    if (project.id === id) {
       if (remaining.length > 0) {
-        handleSelectBook(remaining[0]!);
+        handleSelectProject(remaining[0]!);
       } else {
-        const fresh = createEmptyTextbook("未命名教材");
-        setBook(fresh);
-        setActiveLessonId(null);
+        const fresh = createEmptyProject("未命名项目");
+        setProject(fresh);
+        setActivePageId(null);
         setEditingBlockRef(null);
-        setLastActiveBookId(null);
+        setLastActiveProjectId(null);
         setSaveState("idle");
         setLastSavedAt(null);
       }
@@ -346,25 +353,25 @@ export function App() {
 
   const handleQuickInitConfirm = (
     selectedSources: SourceConversation[],
-    options: { strategy: LessonInitStrategy; useSelectedOnly: boolean }
+    options: { strategy: PageInitStrategy; useSelectedOnly: boolean }
   ) => {
-    const res = appendChaptersToTextbook(book, selectedSources, {
+    const res = appendSectionsToProject(project, selectedSources, {
       strategy: options.strategy,
       sortOrder: "selection",
       useSelectedOnly: options.useSelectedOnly
     });
-    const nextBook = book.chapters.length === 0 && book.title === "未命名教材" && selectedSources.length === 1
-      ? { ...res.book, title: selectedSources[0]!.document.title || res.book.title }
-      : res.book;
-    setBook(nextBook);
-    const firstNewLesson = res.addedChapters[0]?.lessons[0]?.id;
-    if (firstNewLesson) {
-      setActiveLessonId(firstNewLesson);
-      setCanvasMode("lesson");
+    const nextProject = project.sections.length === 0 && project.title === "未命名项目" && selectedSources.length === 1
+      ? { ...res.project, title: selectedSources[0]!.document.title || res.project.title }
+      : res.project;
+    setProject(nextProject);
+    const firstNewPage = res.addedSections[0]?.pages[0]?.id;
+    if (firstNewPage) {
+      setActivePageId(firstNewPage);
+      setCanvasMode("page");
     }
     setQuickInitOpen(false);
     setQuickInitInitialIds(undefined);
-    flashBanner(`已生成 ${res.addedChapters.length} 章 · ${res.addedChapters.reduce((n, c) => n + c.lessons.length, 0)} 讲`);
+    flashBanner(`已生成 ${res.addedSections.length} 个分组 · ${res.addedSections.reduce((n, s) => n + s.pages.length, 0)} 个页面`);
   };
 
   const handleDeleteSource = async (sourceId: string) => {
@@ -375,21 +382,21 @@ export function App() {
     });
   };
 
-  const handleAddFirstChapter = () => {
-    const chRes = addChapterToBook(book, "第 1 章");
-    const lesRes = addLessonToChapter(chRes.book, chRes.chapter.id, "第 01 讲");
-    setBook(lesRes.book);
-    setActiveLessonId(lesRes.lesson.id);
-    setCanvasMode("lesson");
+  const handleAddFirstSection = () => {
+    const secRes = addSectionToProject(project, "分组 1");
+    const pageRes = addPageToSection(secRes.project, secRes.section.id, "页面 01");
+    setProject(pageRes.project);
+    setActivePageId(pageRes.page.id);
+    setCanvasMode("page");
   };
 
   const handleExport = (format: ExportFormat, settings: ExportSettings) => {
     setError("");
-    const nextBook = { ...book, exportSettings: settings };
-    setBook(nextBook);
+    const nextProject = { ...project, exportSettings: settings };
+    setProject(nextProject);
     void (async () => {
       try {
-        const output = await exportTextbookAsync(nextBook, sourcesMap, format, settings);
+        const output = await exportProjectAsync(nextProject, sourcesMap, format, settings);
         await triggerStudioDownload(output);
         flashBanner(`导出成功：${output.filename}`);
       } catch (reason) {
@@ -434,31 +441,46 @@ export function App() {
     await loadSnapshotFromBackend(true);
   };
 
+  const handleAddBlockToPage = (pageId: string, draft: NewPageBlockDraft, insertIndex?: number) => {
+    const res = addBlockToPage(project, pageId, draft, insertIndex);
+    setProject(res.project);
+    setEditingBlockRef({ pageId, blockId: res.block.id });
+    setRightDrawerOpen(true);
+    setRightDrawerTab("editor");
+  };
+
   return (
     <>
       <style>{`${KATEX_INLINE_CSS}\n${DIL_RUNTIME_CSS}\n${EXPORT_PAGE_CSS}`}</style>
       <div
         className="relative flex h-screen w-full flex-col overflow-hidden bg-background text-foreground"
         onDragOver={(e) => {
+          const isFiles = Array.from(e.dataTransfer?.types || []).includes("Files");
+          if (!isFiles) return;
           e.preventDefault();
           if (!dragging) setDragging(true);
         }}
         onDragLeave={(e) => {
-          if (e.currentTarget === e.target) setDragging(false);
+          if (!dragging) return;
+          const related = e.relatedTarget as Node | null;
+          if (!related || !e.currentTarget.contains(related)) {
+            setDragging(false);
+          }
         }}
         onDrop={(e) => {
-          e.preventDefault();
           setDragging(false);
+          const isFiles = Array.from(e.dataTransfer?.types || []).includes("Files");
+          if (!isFiles) return;
+          e.preventDefault();
           if (e.dataTransfer.files?.length) void handleFiles(e.dataTransfer.files);
         }}
       >
-        {/* Minimalist 48px Top Header (fused with macOS HiddenInset traffic lights on desktop) */}
+        {/* Minimalist 48px Top Header */}
         <header
           className={`wails-drag-bar relative z-20 flex h-12 w-full shrink-0 items-center justify-between gap-3 border-b border-border bg-card pr-3.5 ${
             isMacDesktop() ? "pl-20" : "pl-3.5"
           }`}
         >
-          {/* Left: Sidebar toggle + collapsed book title + Save status indicator */}
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <Button
               variant="ghost"
@@ -475,10 +497,10 @@ export function App() {
               <button
                 type="button"
                 onClick={() => setSidebarOpen(true)}
-                title="点击展开目录切换或管理教材"
+                title="点击展开目录切换或管理项目"
                 className="max-w-48 cursor-pointer truncate rounded-md px-1.5 py-0.5 text-xs font-semibold text-foreground hover:bg-secondary"
               >
-                {book.title}
+                {project.title}
               </button>
             )}
 
@@ -509,11 +531,11 @@ export function App() {
             )}
           </div>
 
-          {/* Center: Focused Lesson vs Full Book Overview */}
+          {/* Center: Single Page vs Full Overview */}
           <nav className="flex shrink-0 items-center gap-0.5 rounded-full border border-border bg-muted/70 p-0.5" aria-label="画布视图">
             {([
-              ["lesson", "按讲编辑"],
-              ["book", "整本通览"]
+              ["page", "单页编辑"],
+              ["overview", "全文通览"]
             ] as const).map(([mode, label]) => (
               <button
                 key={mode}
@@ -528,11 +550,11 @@ export function App() {
             ))}
           </nav>
 
-          {/* Right: Graded toolbar — Icon-only Import + State Source Drawer + Sole Primary Export */}
+          {/* Right: Import + Source Drawer + Primary Export */}
           <div className="flex flex-1 shrink-0 items-center justify-end gap-1.5">
             <FileInput
               ref={fileInputRef}
-              aria-label="导入会话源包或教材工程"
+              aria-label="导入会话源包或项目工程"
               multiple
               accept=".zip,.json,application/zip,application/json"
               onChange={(e) => {
@@ -545,7 +567,7 @@ export function App() {
               size="sm"
               className="h-7 w-7 rounded-full px-0 text-muted-foreground hover:text-foreground"
               onClick={() => fileInputRef.current?.click()}
-              title="导入素材（.zip / .json）"
+              title="导入素材或项目（.zip / .json）"
               aria-label="导入素材"
             >
               <Upload className="size-3.5" />
@@ -569,7 +591,7 @@ export function App() {
               variant="default"
               size="sm"
               className="h-7 gap-1.5 rounded-full px-3 text-xs"
-              disabled={stats.includedLessons === 0}
+              disabled={stats.includedPages === 0}
               onClick={() => setExportModalOpen(true)}
             >
               <Download className="size-3.5" />
@@ -578,7 +600,7 @@ export function App() {
           </div>
         </header>
 
-        {/* Remote Studio Bearer Token authentication bar (remote server deployment only) */}
+        {/* Remote Studio Bearer Token bar */}
         {needsRemoteToken && getStudioBackendMode() === "remote" && (
           <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border bg-secondary px-4 py-2 text-xs">
             <span className="font-medium text-foreground">远程 Studio 需要 API Token 认证：</span>
@@ -598,7 +620,7 @@ export function App() {
           </div>
         )}
 
-        {/* Pending Chrome Extension pairing requests (local / desktop mode) */}
+        {/* Pending Chrome Extension pairing requests */}
         {pendingPairs.map((pair) => (
           <div
             key={pair.id}
@@ -656,40 +678,40 @@ export function App() {
         {/* Three-Pane Main Workspace */}
         <main className="flex min-h-0 flex-1 overflow-hidden">
           {sidebarOpen && (
-            <BookOutlineSidebar
-              book={book}
-              books={books}
-              activeLessonId={activeLessonId}
+            <OutlineSidebar
+              project={project}
+              projects={projects}
+              activePageId={activePageId}
               sourceCount={sourcesList.length}
-              onSelectBook={handleSelectBook}
-              onCreateNewBook={handleCreateNewBook}
-              onRenameBook={(title) => setBook((prev) => ({ ...prev, title, updatedAt: new Date().toISOString() }))}
-              onDeleteBook={(bookId) => { void handleDeleteBook(bookId); }}
-              onSelectLesson={(lessonId) => {
-                setActiveLessonId(lessonId);
-                setCanvasMode("lesson");
+              onSelectProject={handleSelectProject}
+              onCreateNewProject={handleCreateNewProject}
+              onRenameProject={(title) => setProject((prev) => ({ ...prev, title, updatedAt: new Date().toISOString() }))}
+              onDeleteProject={(projectId) => { void handleDeleteProject(projectId); }}
+              onSelectPage={(pageId) => {
+                setActivePageId(pageId);
+                setCanvasMode("page");
                 setEditingBlockRef(null);
               }}
-              onAddChapter={(title) => setBook((prev) => addChapterToBook(prev, title).book)}
-              onRenameChapter={(chId, title) => setBook((prev) => renameChapterInBook(prev, chId, title))}
-              onToggleChapterCollapsed={(chId) => setBook((prev) => toggleChapterCollapsedInBook(prev, chId))}
-              onReorderChapter={(from, to) => setBook((prev) => reorderChaptersInBook(prev, from, to))}
-              onDeleteChapter={(chId) => setBook((prev) => deleteChapterFromBook(prev, chId, { preserveLessons: true }))}
-              onAddLesson={(chId) => {
-                const res = addLessonToChapter(book, chId, `第 ${stats.lessons + 1} 讲`);
-                setBook(res.book);
-                setActiveLessonId(res.lesson.id);
-                setCanvasMode("lesson");
+              onAddSection={(title) => setProject((prev) => addSectionToProject(prev, title).project)}
+              onRenameSection={(secId, title) => setProject((prev) => renameSectionInProject(prev, secId, title))}
+              onToggleSectionCollapsed={(secId) => setProject((prev) => toggleSectionCollapsedInProject(prev, secId))}
+              onReorderSection={(from, to) => setProject((prev) => reorderSectionsInProject(prev, from, to))}
+              onDeleteSection={(secId) => setProject((prev) => deleteSectionFromProject(prev, secId, { preservePages: true }))}
+              onAddPage={(secId) => {
+                const res = addPageToSection(project, secId, `页面 ${stats.pages + 1}`);
+                setProject(res.project);
+                setActivePageId(res.page.id);
+                setCanvasMode("page");
               }}
-              onRenameLesson={(lesId, title) => setBook((prev) => renameLessonInBook(prev, lesId, title))}
-              onToggleLessonIncluded={(lesId) => setBook((prev) => toggleLessonIncludedInBook(prev, lesId))}
-              onDeleteLesson={(lesId) => setBook((prev) => deleteLessonFromBook(prev, lesId))}
-              onMoveLesson={(lesId, targetChId, idx) => setBook((prev) => moveLessonInBook(prev, lesId, targetChId, idx))}
-              onMergeLessonIntoPrev={(lesId) => {
-                const res = mergeLessonIntoPrevious(book, lesId);
-                setBook(res.book);
-                if (res.targetLessonId) setActiveLessonId(res.targetLessonId);
-                flashBanner("已将该讲内容块合并到上一讲");
+              onRenamePage={(pageId, title) => setProject((prev) => renamePageInProject(prev, pageId, title))}
+              onTogglePageIncluded={(pageId) => setProject((prev) => togglePageIncludedInProject(prev, pageId))}
+              onDeletePage={(pageId) => setProject((prev) => deletePageFromProject(prev, pageId))}
+              onMovePage={(pageId, targetSecId, idx) => setProject((prev) => movePageInProject(prev, pageId, targetSecId, idx))}
+              onMergePageIntoPrev={(pageId) => {
+                const res = mergePageIntoPrevious(project, pageId);
+                setProject(res.project);
+                if (res.targetPageId) setActivePageId(res.targetPageId);
+                flashBanner("已将该页内容块合并到上一页");
               }}
               onOpenQuickInit={() => {
                 setQuickInitInitialIds(undefined);
@@ -698,54 +720,54 @@ export function App() {
             />
           )}
 
-          <LessonCanvas
+          <PageCanvas
             mode={canvasMode}
-            book={book}
-            activeChapter={activePair?.chapter}
-            activeLesson={activePair?.lesson}
+            project={project}
+            activeSection={activePair?.section}
+            activePage={activePair?.page}
             activeBlockId={editingBlockRef?.blockId || null}
             sidebarOpen={sidebarOpen}
-            trimMode={trimMode}
+            hideHiddenBlocks={hideHiddenBlocks}
             sources={sourcesMap}
             assetUrlMap={assetUrlMap}
-            hideExcludedBlocks={hideExcludedBlocks}
-            onToggleTrimMode={() => setTrimMode((v) => !v)}
-            onToggleHideExcluded={() => setHideExcludedBlocks((v) => !v)}
-            onSelectLesson={(lessonId) => {
-              setActiveLessonId(lessonId);
-              setCanvasMode("lesson");
+            onToggleHideHidden={() => setHideHiddenBlocks((v) => !v)}
+            onSelectPage={(pageId) => {
+              setActivePageId(pageId);
+              setCanvasMode("page");
             }}
-            onRenameLesson={(lesId, title) => setBook((prev) => renameLessonInBook(prev, lesId, title))}
-            onEditBlock={(lessonId, blockId) => {
-              setEditingBlockRef({ lessonId, blockId });
+            onRenamePage={(pageId, title) => setProject((prev) => renamePageInProject(prev, pageId, title))}
+            onSelectBlock={(pageId, blockId) => {
+              setEditingBlockRef({ pageId, blockId });
+            }}
+            onEditBlock={(pageId, blockId) => {
+              setEditingBlockRef({ pageId, blockId });
               setRightDrawerOpen(true);
               setRightDrawerTab("editor");
             }}
-            onRemoveBlock={(lessonId, blockId) => {
-              setBook((prev) => removeBlockFromLesson(prev, lessonId, blockId));
+            onUpdateBlock={(pageId, blockId, updater: (b: PageBlock) => PageBlock) => {
+              setProject((prev) => updatePageBlockInProject(prev, pageId, blockId, updater));
+            }}
+            onToggleBlockIncluded={(pageId, blockId) =>
+              setProject((prev) => toggleBlockIncludedInProject(prev, pageId, blockId))
+            }
+            onRemoveBlock={(pageId, blockId) => {
+              setProject((prev) => removeBlockFromPage(prev, pageId, blockId));
               if (editingBlockRef?.blockId === blockId) setEditingBlockRef(null);
             }}
-            onReorderBlock={(lessonId, from, to) => setBook((prev) => reorderBlockInLesson(prev, lessonId, from, to))}
-            onToggleSegment={(lessonId, blockId, segIdx) =>
-              setBook((prev) => toggleBlockSegmentExclusionInBook(prev, lessonId, blockId, segIdx))
-            }
-            onResetBlockExclusions={(lessonId, blockId) =>
-              setBook((prev) => updateLessonBlockInBook(prev, lessonId, blockId, (blk) =>
-                blk.kind === "message-ref" ? { ...blk, excludedSegments: undefined } : blk
-              ))
-            }
-            onAddNoteToLesson={(lessonId) => {
-              const res = addMarkdownBlockToLesson(book, lessonId, "## 小节导语\n\n在此补充过渡说明或课后思考。", "导语");
-              setBook(res.book);
-              setEditingBlockRef({ lessonId, blockId: res.block.id });
-              setRightDrawerOpen(true);
-              setRightDrawerTab("editor");
+            onReorderBlock={(pageId, from, to) => setProject((prev) => reorderBlockInPage(prev, pageId, from, to))}
+            onMergeBlockWithPrev={(pageId, blockId) => {
+              const res = mergeBlockWithPreviousInPage(project, pageId, blockId);
+              setProject(res.project);
+              if (res.targetBlockId && editingBlockRef?.blockId === blockId) {
+                setEditingBlockRef({ pageId, blockId: res.targetBlockId });
+              }
             }}
+            onAddBlockToPage={handleAddBlockToPage}
             onOpenSourcesDrawer={() => {
               setRightDrawerOpen(true);
               setRightDrawerTab("sources");
             }}
-            onAddFirstChapter={handleAddFirstChapter}
+            onAddFirstSection={handleAddFirstSection}
             onOpenQuickInit={() => {
               setQuickInitInitialIds(undefined);
               setQuickInitOpen(true);
@@ -759,54 +781,69 @@ export function App() {
               onChangeTab={setRightDrawerTab}
               onClose={() => setRightDrawerOpen(false)}
               sources={sourcesList}
-              allBooks={books.some((b) => b.id === book.id) ? books : [book, ...books]}
-              currentBook={book}
-              activeLessonId={activeLessonId}
-              activeChapterId={activePair?.chapter.id || null}
+              allProjects={projects.some((p) => p.id === project.id) ? projects : [project, ...projects]}
+              currentProject={project}
+              activePageId={activePageId}
+              assetUrlMap={assetUrlMap}
               editingBlock={activeEditingBlock}
               onExportSourcesPack={handleExportSourcesPack}
-              onQuickCreateChapterFromSource={(src) => {
+              onQuickCreateSectionFromSource={(src) => {
                 setQuickInitInitialIds([src.id]);
                 setQuickInitOpen(true);
               }}
               onDeleteSource={(id) => { void handleDeleteSource(id); }}
-              onAddMessageToCurrentLesson={(src, msgId) => {
-                if (!activeLessonId) return;
-                const res = addMessageRefBlockToLesson(book, activeLessonId, src, msgId);
-                setBook(res.book);
-                flashBanner("已将消息引用追加到当前讲");
+              onAddMessageToCurrentPage={(src, msgId) => {
+                if (!activePageId) return;
+                const res = addMessageBlocksToPage(project, activePageId, src, msgId);
+                setProject(res.project);
+                flashBanner(`已将消息拆解为 ${res.blocks.length} 个独立内容块并加入当前页`);
               }}
-              onAddMessageAsNewLesson={(src, msgId) => {
+              onAddMessageAsNewPage={(src, msgId) => {
                 const msg = src.document.messages.find((m) => m.id === msgId);
-                const title = msg ? extractMessageTitle(msg) : "新的一讲";
-                const created = addLessonToChapter(book, activePair?.chapter.id, title);
-                const withBlock = addMessageRefBlockToLesson(created.book, created.lesson.id, src, msgId);
-                setBook(withBlock.book);
-                setActiveLessonId(created.lesson.id);
-                setCanvasMode("lesson");
-                flashBanner(`已新建一讲《${title}》`);
+                const title = msg ? extractMessageTitle(msg) : "新页面";
+                const created = addPageToSection(project, activePair?.section.id, title);
+                const withBlocks = addMessageBlocksToPage(created.project, created.page.id, src, msgId);
+                setProject(withBlocks.project);
+                setActivePageId(created.page.id);
+                setCanvasMode("page");
+                flashBanner(`已新建页面《${title}》（拆解出 ${withBlocks.blocks.length} 个内容块）`);
               }}
-              onUpdateMarkdownBlock={(lessonId, blockId, title, markdown) => {
-                setBook((prev) => updateLessonBlockInBook(prev, lessonId, blockId, (blk) =>
-                  blk.kind === "markdown" ? { ...blk, title, markdown } : blk
-                ));
+              onUpdateBlock={(pageId, blockId, updater: (b: PageBlock) => PageBlock) => {
+                setProject((prev) => updatePageBlockInProject(prev, pageId, blockId, updater));
               }}
-              onUpdateMessageRefBlocks={(lessonId, blockId, editedBlocks: Block[] | undefined) => {
-                setBook((prev) => updateLessonBlockInBook(prev, lessonId, blockId, (blk) =>
-                  blk.kind === "message-ref" ? { ...blk, editedBlocks } : blk
+              onRestoreBlock={(pageId, blockId) => {
+                setProject((prev) => updatePageBlockInProject(prev, pageId, blockId, (blk) =>
+                  restoreBlockFromSource(blk, sourcesMap) || blk
                 ));
+                flashBanner("已将该内容块恢复为素材原文");
               }}
-              onResetBlockExclusions={(lessonId, blockId) => {
-                setBook((prev) => updateLessonBlockInBook(prev, lessonId, blockId, (blk) =>
-                  blk.kind === "message-ref" ? { ...blk, excludedSegments: undefined } : blk
-                ));
+              onSplitMarkdownBlock={(pageId, blockId) => {
+                const res = splitMarkdownBlockInPage(project, pageId, blockId);
+                setProject(res.project);
+                flashBanner(`已拆分为 ${res.blocks.length} 个独立 Markdown 块`);
+              }}
+              onSplitGalleryBlock={(pageId, blockId) => {
+                const res = splitGalleryBlockToImagesInPage(project, pageId, blockId);
+                setProject(res.project);
+                if (res.blocks[0]) setEditingBlockRef({ pageId, blockId: res.blocks[0].id });
+                flashBanner(`已将图集拆分为 ${res.blocks.length} 个独立图片块`);
+              }}
+              onConvertBlockToEditable={(pageId, blockId) => {
+                const found = findPageInProject(project, pageId);
+                const target = found?.page.blocks.find((b) => b.id === blockId);
+                if (!target) return;
+                const { blockIds } = collectUsedProjectIds(project);
+                const converted = convertBlockToEditable(target, blockIds);
+                setProject(replacePageBlockWithBlocks(project, pageId, blockId, converted));
+                if (converted[0]) setEditingBlockRef({ pageId, blockId: converted[0].id });
+                flashBanner("已转换为可编辑内容块");
               }}
             />
           )}
         </main>
 
         {/* Modals */}
-        {quickInitOpen && sourcesList.length > 0 && (
+        {quickInitOpen && (
           <QuickInitModal
             sources={sourcesList}
             initialSelectedIds={quickInitInitialIds}
@@ -820,23 +857,22 @@ export function App() {
 
         {exportModalOpen && (
           <ExportModal
-            bookTitle={book.title}
-            chapterCount={stats.chapters}
-            lessonCount={stats.includedLessons}
-            initialSettings={book.exportSettings || { ...DEFAULT_EXPORT_SETTINGS, splitMode: "per-lesson" }}
+            projectTitle={project.title}
+            sectionCount={stats.sections}
+            pageCount={stats.includedPages}
+            initialSettings={project.exportSettings || { ...DEFAULT_EXPORT_SETTINGS, splitMode: "per-page" }}
             onExport={handleExport}
             onClose={() => setExportModalOpen(false)}
           />
         )}
 
-        {/* Full-screen Drag & Drop overlay */}
+        {/* Drag-and-drop overlay */}
         {dragging && (
-          <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-background/85 backdrop-blur-sm">
-            <div className="rounded-2xl border-2 border-dashed border-input bg-card px-10 py-8 text-center shadow-lg">
-              <p className="text-base font-semibold text-foreground">释放文件以导入全局素材库</p>
-              <p className="mt-1 text-xs text-muted-foreground">
-                支持 `*-source.zip`、历史 `*-mdx.zip` / `*-html.zip` 或 `.json`（纯会话包将自动入库而不覆盖当前教材）
-              </p>
+          <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-xs">
+            <div className="rounded-3xl border-2 border-dashed border-primary bg-card px-10 py-8 text-center shadow-xl">
+              <Upload className="mx-auto size-8 text-primary" />
+              <p className="mt-3 text-sm font-semibold text-foreground">松开导入会话源包或项目工程</p>
+              <p className="mt-1 text-xs text-muted-foreground">支持多个 -source.zip / -mdx.zip / -html.zip / .json 同时拖入</p>
             </div>
           </div>
         )}

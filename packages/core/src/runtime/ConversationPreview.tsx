@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import type { Block, ConversationDocument, ExportPageNavigation, Message, MessageExclusions } from "../core/contracts";
+import type { Block, ConversationDocument, ExportPageNavigation, GalleryImageItem, ImageGalleryLayout, Message, MessageExclusions } from "../core/contracts";
 import { DilRenderer } from "../core/dil-runtime";
 import { MathFormula, renderLatexToHtml } from "../core/math";
 import { expandMessageBlocks, getMessageSegmentCount } from "../core/segments";
@@ -93,6 +93,7 @@ function renderMarkdownWithMathToHtml(value: string): string {
   const output: string[] = [];
   let paragraph: string[] = [];
   let list: string[] = [];
+  let quoteLines: string[] = [];
   let code: { lang: string; lines: string[] } | undefined;
   let mathBlock: { delim: "\\]" | "$$"; lines: string[] } | undefined;
 
@@ -103,6 +104,34 @@ function renderMarkdownWithMathToHtml(value: string): string {
   const flushList = () => {
     if (list.length) output.push(`<ul class="dil-list">${list.map((item) => `<li class="dil-list-item">${renderInlineMarkdownWithMath(item)}</li>`).join("")}</ul>`);
     list = [];
+  };
+  const flushQuote = () => {
+    if (!quoteLines.length) return;
+    const stripped = quoteLines.map((l) => l.replace(/^\s*>\s?/, ""));
+    const firstLine = (stripped[0] || "").trim();
+    const calloutMatch = /^\[!(note|tip|info|warning)\][ \t]*(.*)$/i.exec(firstLine);
+    if (calloutMatch) {
+      const variant = calloutMatch[1]!.toLowerCase();
+      const title = calloutMatch[2]?.trim() || ({
+        note: "笔记",
+        tip: "提示",
+        info: "说明",
+        warning: "注意"
+      }[variant] || "提示");
+      const bodyMd = stripped.slice(1).join("\n").trim();
+      const bodyHtml = bodyMd ? renderMarkdownWithMathToHtml(bodyMd) : "";
+      output.push(
+        `<div class="export-callout is-${variant}">`
+        + `<div class="export-callout-title">${renderInlineMarkdownWithMath(title)}</div>`
+        + (bodyHtml ? `<div class="export-callout-body">${bodyHtml}</div>` : "")
+        + `</div>`
+      );
+    } else {
+      const innerMd = stripped.join("\n").trim();
+      const innerHtml = innerMd ? renderMarkdownWithMathToHtml(innerMd) : "";
+      if (innerHtml) output.push(`<blockquote class="export-blockquote">${innerHtml}</blockquote>`);
+    }
+    quoteLines = [];
   };
 
   for (const line of lines) {
@@ -134,6 +163,14 @@ function renderMarkdownWithMathToHtml(value: string): string {
       }
       continue;
     }
+
+    if (trimmed.startsWith(">")) {
+      flushParagraph();
+      flushList();
+      quoteLines.push(line);
+      continue;
+    }
+    flushQuote();
 
     if (trimmed.startsWith("```")) {
       flushParagraph();
@@ -179,6 +216,12 @@ function renderMarkdownWithMathToHtml(value: string): string {
       output.push(`<h${level} class="dil-title ${sizeClass}">${renderInlineMarkdownWithMath(heading[2]!)}</h${level}>`);
       continue;
     }
+    if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+      flushParagraph();
+      flushList();
+      output.push('<hr class="dil-divider">');
+      continue;
+    }
     const item = /^\s*[-*+]\s+(.+)$/.exec(line);
     if (item) {
       flushParagraph();
@@ -203,9 +246,218 @@ function renderMarkdownWithMathToHtml(value: string): string {
     const expr = mathBlock.lines.join("\n").trim();
     output.push(`<div class="dil-math dil-math-block">${renderLatexToHtml(expr, true)}</div>`);
   }
+  flushQuote();
   flushParagraph();
   flushList();
   return output.join("\n");
+}
+
+function GalleryIcon({ size = 13 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <circle cx="9" cy="10" r="1.5" />
+      <path d="m21 15-4.5-4.5L7 20" />
+    </svg>
+  );
+}
+
+function GalleryLightbox({
+  images,
+  activeIndex,
+  onClose,
+  onSelect
+}: {
+  images: Array<{ src: string; alt: string; sourceUrl?: string }>;
+  activeIndex: number;
+  onClose: () => void;
+  onSelect: (index: number) => void;
+}) {
+  const current = images[activeIndex] || images[0];
+  if (!current) return null;
+
+  return (
+    <div
+      className="dil-lightbox"
+      role="dialog"
+      aria-modal="true"
+      onClick={(e) => {
+        e.stopPropagation();
+        onClose();
+      }}
+    >
+      <div className="dil-lightbox-panel" onClick={(e) => e.stopPropagation()}>
+        <div className="dil-lightbox-header">
+          <span>{activeIndex + 1} / {images.length}</span>
+          <button type="button" className="dil-lightbox-close" onClick={onClose} aria-label="关闭大图">✕</button>
+        </div>
+        <div className="dil-lightbox-body">
+          <img src={current.src} alt={current.alt} referrerPolicy="no-referrer" />
+        </div>
+        <div className="dil-lightbox-footer">
+          <span className="dil-lightbox-title">{current.alt || "图片预览"}</span>
+          {current.sourceUrl && safeUrl(current.sourceUrl) && (
+            <a className="dil-lightbox-source" href={current.sourceUrl} target="_blank" rel="noopener noreferrer">
+              查看来源 ↗
+            </a>
+          )}
+        </div>
+        {images.length > 1 && (
+          <div className="dil-lightbox-thumbs">
+            {images.map((img, idx) => (
+              <button
+                key={idx}
+                type="button"
+                className={`dil-lightbox-thumb${idx === activeIndex ? " is-active" : ""}`}
+                onClick={() => onSelect(idx)}
+              >
+                <img src={img.src} alt={img.alt} referrerPolicy="no-referrer" />
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ImageGalleryView({
+  layout,
+  images
+}: {
+  layout: ImageGalleryLayout;
+  images: GalleryImageItem[];
+}) {
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const safeImages = useMemo(
+    () => images
+      .map((img) => ({
+        src: safeImageUrl(img.src),
+        alt: img.alt || "",
+        sourceUrl: img.sourceUrl
+      }))
+      .filter((img) => Boolean(img.src)),
+    [images]
+  );
+
+  if (!safeImages.length) {
+    return <span className="dil-caption">（暂无可显示的图片）</span>;
+  }
+
+  const openLightbox = (e: React.MouseEvent, idx: number) => {
+    e.stopPropagation();
+    setLightboxIndex(idx);
+  };
+
+  if (safeImages.length === 1) {
+    const only = safeImages[0]!;
+    return (
+      <>
+        <button
+          type="button"
+          className="dil-async-image"
+          style={{ aspectRatio: "16 / 10" }}
+          title={only.alt}
+          onClick={(e) => openLightbox(e, 0)}
+        >
+          <img src={only.src} alt={only.alt} loading="lazy" referrerPolicy="no-referrer" />
+        </button>
+        {lightboxIndex !== null && (
+          <GalleryLightbox images={safeImages} activeIndex={lightboxIndex} onClose={() => setLightboxIndex(null)} onSelect={setLightboxIndex} />
+        )}
+      </>
+    );
+  }
+
+  if (layout === "stack") {
+    return (
+      <>
+        <div className="export-gallery-stack">
+          {safeImages.map((img, idx) => (
+            <button
+              key={idx}
+              type="button"
+              className="dil-async-image"
+              title={img.alt}
+              onClick={(e) => openLightbox(e, idx)}
+            >
+              <img src={img.src} alt={img.alt} loading="lazy" referrerPolicy="no-referrer" />
+            </button>
+          ))}
+        </div>
+        {lightboxIndex !== null && (
+          <GalleryLightbox images={safeImages} activeIndex={lightboxIndex} onClose={() => setLightboxIndex(null)} onSelect={setLightboxIndex} />
+        )}
+      </>
+    );
+  }
+
+  if (safeImages.length === 2 || layout === "grid") {
+    return (
+      <>
+        <div className="dil-image-pair">
+          {safeImages.slice(0, 4).map((img, idx) => (
+            <button
+              key={idx}
+              type="button"
+              className="dil-bento-tile"
+              title={img.alt}
+              onClick={(e) => openLightbox(e, idx)}
+            >
+              <img src={img.src} alt={img.alt} loading="lazy" referrerPolicy="no-referrer" />
+              {idx === 3 && safeImages.length > 4 && (
+                <span className="dil-bento-count">+{safeImages.length - 4}</span>
+              )}
+            </button>
+          ))}
+        </div>
+        {lightboxIndex !== null && (
+          <GalleryLightbox images={safeImages} activeIndex={lightboxIndex} onClose={() => setLightboxIndex(null)} onSelect={setLightboxIndex} />
+        )}
+      </>
+    );
+  }
+
+  // Bento 3-up layout (1 hero left 2/3 + 2 stacked right 1/3 + count badge)
+  return (
+    <>
+      <div className="dil-bento-grid">
+        <button
+          type="button"
+          className="dil-bento-tile dil-bento-hero"
+          title={safeImages[0]!.alt}
+          onClick={(e) => openLightbox(e, 0)}
+        >
+          <img src={safeImages[0]!.src} alt={safeImages[0]!.alt} loading="lazy" referrerPolicy="no-referrer" />
+        </button>
+        <button
+          type="button"
+          className="dil-bento-tile"
+          title={safeImages[1]!.alt}
+          onClick={(e) => openLightbox(e, 1)}
+        >
+          <img src={safeImages[1]!.src} alt={safeImages[1]!.alt} loading="lazy" referrerPolicy="no-referrer" />
+        </button>
+        <button
+          type="button"
+          className="dil-bento-tile"
+          title={safeImages[2]!.alt}
+          onClick={(e) => openLightbox(e, 2)}
+        >
+          <img src={safeImages[2]!.src} alt={safeImages[2]!.alt} loading="lazy" referrerPolicy="no-referrer" />
+          {safeImages.length > 3 && (
+            <span className="dil-bento-count" aria-label={`共 ${safeImages.length} 张图片`}>
+              <GalleryIcon size={13} />
+              <span>{safeImages.length}</span>
+            </span>
+          )}
+        </button>
+      </div>
+      {lightboxIndex !== null && (
+        <GalleryLightbox images={safeImages} activeIndex={lightboxIndex} onClose={() => setLightboxIndex(null)} onSelect={setLightboxIndex} />
+      )}
+    </>
+  );
 }
 
 function BlockView({ block }: { block: Block }) {
@@ -243,6 +495,8 @@ function BlockView({ block }: { block: Block }) {
         ? <figure className="dil-async-image"><img src={url} alt={block.alt || ""} referrerPolicy="no-referrer" /></figure>
         : <span className="dil-caption">{block.alt || "图片地址不受支持"}</span>;
     }
+    case "image-gallery":
+      return <ImageGalleryView layout={block.layout} images={block.images} />;
     case "link": {
       const url = safeUrl(block.href);
       return url
@@ -527,6 +781,15 @@ html, body { margin: 0; padding: 0; overflow-x: hidden; background: var(--dil-bg
 .export-role-badge { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 600; background: var(--dil-surface-3); color: var(--dil-muted); }
 .export-role-badge.role-assistant { background: var(--dil-primary-bg); color: var(--dil-bg); }
 .export-text { margin: 0; white-space: pre-wrap; line-height: 1.7; overflow-wrap: anywhere; }
+.export-blockquote { margin: 6px 0; padding: 6px 14px; border-left: 3px solid var(--dil-border-strong); color: var(--dil-muted); font-size: 14px; }
+.export-blockquote .dil-text { margin: 0; }
+.export-callout { margin: 8px 0; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--dil-border); background: var(--dil-surface); }
+.export-callout.is-tip { border-color: var(--dil-success); background: var(--dil-success-bg); }
+.export-callout.is-info { border-color: var(--dil-info); background: var(--dil-info-bg); }
+.export-callout.is-warning { border-color: var(--dil-warning); background: var(--dil-warning-bg); }
+.export-callout-title { font-size: 13.5px; font-weight: 600; color: var(--dil-title); margin-bottom: 4px; }
+.export-callout-body .dil-text { margin: 2px 0; font-size: 14px; }
+.export-gallery-stack { display: flex; flex-direction: column; gap: 10px; }
 .export-empty { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 24px; text-align: center; color: var(--dil-muted); font-size: 13.5px; }
 
 /* Preview block-level trim UI (only rendered inside sidepanel sandbox) */
