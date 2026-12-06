@@ -544,7 +544,8 @@ html, body { margin: 0; padding: 0; overflow-x: hidden; background: var(--dil-bg
 .export-trim-row.is-excluded .export-trim-inner { opacity: 0.38; filter: grayscale(0.6); }
 .export-trim-plain.is-excluded { opacity: 0.35; }
 .export-trim-gutter { display: flex; align-items: flex-start; justify-content: center; width: 22px; flex-shrink: 0; padding-top: 3px; cursor: pointer; }
-.export-trim-checkbox { width: 15px; height: 15px; margin: 0; cursor: pointer; accent-color: var(--dil-primary-bg); }
+.export-trim-checkbox { width: 15px; height: 15px; margin: 0; cursor: pointer; accent-color: var(--dil-primary-bg); opacity: 0.55; transition: opacity 0.12s ease; }
+.export-trim-row:hover .export-trim-checkbox, .export-trim-row.is-excluded .export-trim-checkbox { opacity: 1; }
 .export-trim-content { position: relative; min-width: 0; flex: 1; }
 .export-trim-inner { min-width: 0; }
 .export-trim-excluded-tag { display: inline-block; margin-bottom: 4px; padding: 1px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 600; background: var(--dil-danger-bg); color: var(--dil-danger); }

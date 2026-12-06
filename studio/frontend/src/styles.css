@@ -66,3 +66,14 @@ button, input, textarea, select { font: inherit; }
   padding: 0;
   border-bottom: 0;
 }
+
+/* Wails v3 macOS HiddenInset draggable titlebar region */
+.wails-drag-bar {
+  --wails-draggable: drag;
+}
+.wails-drag-bar button,
+.wails-drag-bar input,
+.wails-drag-bar nav,
+.wails-drag-bar a {
+  --wails-draggable: no-drag;
+}

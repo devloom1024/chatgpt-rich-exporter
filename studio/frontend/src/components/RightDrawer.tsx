@@ -9,7 +9,6 @@ import {
   Search,
   Sparkles,
   Trash2,
-  Upload,
   X
 } from "lucide-react";
 import type {
@@ -33,8 +32,6 @@ type RightDrawerProps = {
   activeLessonId: string | null;
   activeChapterId: string | null;
   editingBlock?: { lessonId: string; block: LessonBlock };
-  onTriggerImport: () => void;
-  onOpenQuickInit: () => void;
   onExportSourcesPack: () => void;
   onQuickCreateChapterFromSource: (source: SourceConversation) => void;
   onDeleteSource: (sourceId: string) => void;
@@ -58,8 +55,6 @@ export function RightDrawer({
   currentBook,
   activeLessonId,
   editingBlock,
-  onTriggerImport,
-  onOpenQuickInit,
   onExportSourcesPack,
   onQuickCreateChapterFromSource,
   onDeleteSource,
@@ -161,34 +156,33 @@ export function RightDrawer({
       {/* Tab A: Global Source Library */}
       {tab === "sources" && (
         <div className="flex min-h-0 flex-1 flex-col">
-          <div className="shrink-0 space-y-2 border-b border-border p-3">
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-2.5 top-2 size-3.5 text-muted-foreground" />
-              <Input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="搜索素材会话或消息标题…"
-                className="w-full pl-8"
-              />
-            </div>
+          <div className="shrink-0 border-b border-border p-3">
             <div className="flex items-center gap-1.5">
-              <Button variant="default" size="sm" className="flex-1 gap-1" onClick={onTriggerImport}>
-                <Upload className="size-3.5" />
-                <span>导入会话</span>
-              </Button>
-              <Button variant="secondary" size="sm" className="flex-1 gap-1" disabled={!sources.length} onClick={onOpenQuickInit}>
-                <Sparkles className="size-3.5" />
-                <span>批量生成</span>
-              </Button>
+              <div className="relative min-w-0 flex-1">
+                <Search className="pointer-events-none absolute left-2.5 top-2 size-3.5 text-muted-foreground" />
+                <Input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="搜索素材会话或消息标题…"
+                  className="w-full pl-8"
+                />
+              </div>
               {sources.length > 0 && (
-                <Button variant="outline" size="sm" className="gap-1 px-2.5" onClick={onExportSourcesPack} title="备份导出全局素材库为源包">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-8 w-8 shrink-0 px-0 text-muted-foreground hover:text-foreground"
+                  onClick={onExportSourcesPack}
+                  title="备份导出全局素材库 (-source.zip)"
+                  aria-label="备份导出全局素材库"
+                >
                   <Archive className="size-3.5" />
                 </Button>
               )}
             </div>
           </div>
 
-          <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3">
+          <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
             {filteredSources.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-border px-4 py-10 text-center text-xs text-muted-foreground">
                 {sources.length === 0
@@ -203,62 +197,52 @@ export function RightDrawer({
 
                 return (
                   <div key={src.id} className="rounded-2xl border border-border bg-background/80">
-                    <div className="p-3">
-                      <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-start justify-between gap-2 p-2.5">
+                      <button
+                        type="button"
+                        onClick={() => toggleExpand(src.id)}
+                        title={expanded ? "收起消息列表" : "点击展开挑选消息"}
+                        className="min-w-0 flex-1 cursor-pointer text-left"
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <span className="shrink-0 text-muted-foreground">
+                            {expanded ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+                          </span>
+                          <span className="truncate text-xs font-semibold text-foreground">
+                            {src.document.title || src.id}
+                          </span>
+                        </div>
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5 pl-5 text-[10.5px] text-muted-foreground">
+                          <span>{src.document.messages.length} 条消息</span>
+                          {selectedSet && <span>· 已选 {selectedSet.size}</span>}
+                          {refBooks > 0 && <span>· 引用 {refBooks} 本</span>}
+                        </div>
+                      </button>
+
+                      <div className="flex shrink-0 items-center gap-0.5 pt-0.5">
                         <button
                           type="button"
-                          onClick={() => toggleExpand(src.id)}
-                          className="min-w-0 flex-1 cursor-pointer text-left"
-                        >
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-muted-foreground">
-                              {expanded ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
-                            </span>
-                            <span className="truncate text-xs font-semibold text-foreground">
-                              {src.document.title || src.id}
-                            </span>
-                          </div>
-                          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10.5px] text-muted-foreground">
-                            <span>{src.document.messages.length} 条消息</span>
-                            {selectedSet && <span>· 插件已选 {selectedSet.size} 条</span>}
-                            {refBooks > 0 && <span>· 被 {refBooks} 本教材引用</span>}
-                          </div>
-                        </button>
-                      </div>
-
-                      <div className="mt-2.5 flex items-center gap-1.5">
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          className="h-6 flex-1 px-2 text-[11px]"
-                          onClick={() => toggleExpand(src.id)}
-                        >
-                          {expanded ? "收起消息" : "展开挑选消息"}
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="h-6 gap-1 px-2 text-[11px]"
                           onClick={() => onQuickCreateChapterFromSource(src)}
-                          title="将此会话一键生成为当前教材的新章节"
+                          title="将此会话一键转为当前教材新章节"
+                          aria-label="转为新章"
+                          className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
                         >
-                          <Sparkles className="size-3" />
-                          <span>转为新章</span>
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-6 px-1.5 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                          <Sparkles className="size-3.5" />
+                        </button>
+                        <button
+                          type="button"
                           title="删除此素材"
+                          aria-label="删除此素材"
                           onClick={() => {
                             if (refBooks > 0 && !window.confirm(`此会话正被 ${refBooks} 本教材引用，删除后对应引用块将失效，确定删除吗？`)) {
                               return;
                             }
                             onDeleteSource(src.id);
                           }}
+                          className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
                         >
                           <Trash2 className="size-3.5" />
-                        </Button>
+                        </button>
                       </div>
                     </div>
 

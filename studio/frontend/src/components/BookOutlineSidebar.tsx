@@ -3,6 +3,7 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpToLine,
+  BookOpen,
   ChevronDown,
   ChevronRight,
   Eye,
@@ -15,12 +16,18 @@ import {
   X
 } from "lucide-react";
 import type { TextbookDocument } from "@core/contracts";
+import { countTextbookStats } from "@core/textbook";
 import { Button, Input } from "./ui";
 
 type BookOutlineSidebarProps = {
   book: TextbookDocument;
+  books: TextbookDocument[];
   activeLessonId: string | null;
   sourceCount: number;
+  onSelectBook: (target: TextbookDocument) => void;
+  onCreateNewBook: () => void;
+  onRenameBook: (title: string) => void;
+  onDeleteBook: (bookId: string) => void;
   onSelectLesson: (lessonId: string) => void;
   onAddChapter: (title: string) => void;
   onRenameChapter: (chapterId: string, title: string) => void;
@@ -38,8 +45,13 @@ type BookOutlineSidebarProps = {
 
 export function BookOutlineSidebar({
   book,
+  books,
   activeLessonId,
   sourceCount,
+  onSelectBook,
+  onCreateNewBook,
+  onRenameBook,
+  onDeleteBook,
   onSelectLesson,
   onAddChapter,
   onRenameChapter,
@@ -54,12 +66,21 @@ export function BookOutlineSidebar({
   onMergeLessonIntoPrev,
   onOpenQuickInit
 }: BookOutlineSidebarProps) {
+  const [bookMenuOpen, setBookMenuOpen] = useState(false);
+  const [editingBookTitle, setEditingBookTitle] = useState(false);
+  const [bookTitleDraft, setBookTitleDraft] = useState("");
   const [editingChapterId, setEditingChapterId] = useState<string | null>(null);
   const [chapterDraft, setChapterDraft] = useState("");
   const [editingLessonId, setEditingLessonId] = useState<string | null>(null);
   const [lessonDraft, setLessonDraft] = useState("");
   const [dragLessonId, setDragLessonId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<{ chapterId: string; index?: number } | null>(null);
+
+  const commitBookTitle = () => {
+    const trimmed = bookTitleDraft.trim();
+    if (trimmed) onRenameBook(trimmed);
+    setEditingBookTitle(false);
+  };
 
   const commitChapter = (chapterId: string) => {
     if (chapterDraft.trim()) onRenameChapter(chapterId, chapterDraft.trim());
@@ -71,31 +92,170 @@ export function BookOutlineSidebar({
     setEditingLessonId(null);
   };
 
+  const totalLessons = book.chapters.reduce((n, c) => n + c.lessons.length, 0);
+
   return (
     <aside className="flex h-full w-68 shrink-0 flex-col border-r border-border bg-card/70">
-      <div className="flex shrink-0 items-center justify-between border-b border-border px-3.5 py-2.5">
-        <span className="text-[11px] font-semibold tracking-wide text-muted-foreground">教材目录</span>
-        <span className="text-[11px] text-muted-foreground">
-          {book.chapters.length} 章 · {book.chapters.reduce((n, c) => n + c.lessons.length, 0)} 讲
-        </span>
+      {/* Unified Book Switcher + Inline Title at the root of the outline tree */}
+      <div className="relative shrink-0 border-b border-border px-3 py-2.5">
+        {editingBookTitle ? (
+          <Input
+            autoFocus
+            value={bookTitleDraft}
+            onChange={(e) => setBookTitleDraft(e.target.value)}
+            onBlur={commitBookTitle}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") commitBookTitle();
+              if (e.key === "Escape") setEditingBookTitle(false);
+            }}
+            aria-label="教材名称"
+            className="h-7 w-full px-2 text-xs font-semibold"
+          />
+        ) : (
+          <button
+            type="button"
+            onClick={() => setBookMenuOpen((v) => !v)}
+            onDoubleClick={(e) => {
+              e.stopPropagation();
+              setBookMenuOpen(false);
+              setBookTitleDraft(book.title);
+              setEditingBookTitle(true);
+            }}
+            title="点击切换或管理教材，双击重命名"
+            className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-1.5 py-1 text-left transition-colors hover:bg-secondary/80"
+          >
+            <BookOpen className="size-3.5 shrink-0 text-muted-foreground" />
+            <span className="min-w-0 flex-1 truncate text-xs font-semibold text-foreground">
+              {book.title}
+            </span>
+            <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+          </button>
+        )}
+
+        {/* Compact meta + icon-only chapter actions */}
+        <div className="mt-1.5 flex items-center justify-between px-1.5">
+          <span className="text-[11px] text-muted-foreground">
+            {book.chapters.length} 章 · {totalLessons} 讲
+          </span>
+          <div className="flex items-center gap-0.5">
+            <button
+              type="button"
+              onClick={() => onAddChapter(`第 ${book.chapters.length + 1} 章`)}
+              title="新建章"
+              aria-label="新建章"
+              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+            >
+              <Plus className="size-3.5" />
+            </button>
+            <button
+              type="button"
+              disabled={sourceCount === 0}
+              onClick={onOpenQuickInit}
+              title={sourceCount === 0 ? "请先导入会话到素材库" : "从素材库快速生成章与讲"}
+              aria-label="从素材库快速生成"
+              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-35"
+            >
+              <Sparkles className="size-3.5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Book library dropdown anchored right under the Book Switcher */}
+        {bookMenuOpen && (
+          <>
+            <div className="fixed inset-0 z-30" onClick={() => setBookMenuOpen(false)} />
+            <div className="absolute left-2.5 right-2.5 top-11 z-40 rounded-2xl border border-border bg-card p-2 shadow-lg">
+              <div className="mb-1.5 flex items-center justify-between px-1.5 py-0.5">
+                <span className="text-[11px] font-semibold text-muted-foreground">教材库 ({books.length})</span>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBookMenuOpen(false);
+                      setBookTitleDraft(book.title);
+                      setEditingBookTitle(true);
+                    }}
+                    title="重命名当前教材"
+                    className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground"
+                  >
+                    <Pencil className="size-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBookMenuOpen(false);
+                      onCreateNewBook();
+                    }}
+                    title="新建空白教材"
+                    className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-full bg-primary px-2 text-[11px] font-medium text-primary-foreground hover:opacity-90"
+                  >
+                    <Plus className="size-3" />
+                    <span>新建</span>
+                  </button>
+                </div>
+              </div>
+              <div className="max-h-60 space-y-0.5 overflow-y-auto">
+                {books.length === 0 ? (
+                  <p className="px-2 py-4 text-center text-xs text-muted-foreground">暂无已保存教材</p>
+                ) : (
+                  books.map((b) => {
+                    const st = countTextbookStats(b);
+                    const current = b.id === book.id;
+                    return (
+                      <div
+                        key={b.id}
+                        onClick={() => {
+                          onSelectBook(b);
+                          setBookMenuOpen(false);
+                        }}
+                        className={`group flex cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-xs ${
+                          current ? "bg-secondary font-medium text-foreground" : "hover:bg-secondary/60"
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate">{b.title}</div>
+                          <div className="text-[10px] text-muted-foreground">{st.chapters} 章 · {st.lessons} 讲</div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setBookMenuOpen(false);
+                            onDeleteBook(b.id);
+                          }}
+                          title="删除教材"
+                          aria-label={`删除教材 ${b.title}`}
+                          className="cursor-pointer rounded p-1 text-muted-foreground opacity-0 hover:bg-destructive/10 hover:text-destructive group-hover:opacity-100"
+                        >
+                          <Trash2 className="size-3.5" />
+                        </button>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          </>
+        )}
       </div>
 
+      {/* Chapter -> Lesson Outline Tree */}
       <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-2.5">
         {book.chapters.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-border bg-background/60 px-4 py-8 text-center">
             <p className="text-xs font-medium text-foreground">空白教材目录</p>
             <p className="mt-1 text-[11px] leading-5 text-muted-foreground">
-              手动新建章节，或从右侧素材库快速生成初始骨架
+              手动新建章节，或从素材库快速生成初始骨架
             </p>
             <div className="mt-3 flex flex-col gap-1.5">
-              <Button size="sm" variant="default" className="gap-1.5" onClick={() => onAddChapter("第 1 章")}>
+              <Button size="sm" variant="secondary" className="gap-1.5" onClick={() => onAddChapter("第 1 章")}>
                 <Plus className="size-3.5" />
                 <span>新建第 1 章</span>
               </Button>
               {sourceCount > 0 && (
                 <Button size="sm" variant="outline" className="gap-1.5" onClick={onOpenQuickInit}>
                   <Sparkles className="size-3.5" />
-                  <span>从素材库快速生成</span>
+                  <span>从素材库生成</span>
                 </Button>
               )}
             </div>
@@ -214,7 +374,7 @@ export function BookOutlineSidebar({
 
                 {/* Lessons inside chapter */}
                 {!chapter.collapsed && (
-                  <div className="mt-0.5 space-y-0.5 pl-4">
+                  <div className="mt-0.5 space-y-0.5 pl-3">
                     {chapter.lessons.length === 0 ? (
                       <button
                         type="button"
@@ -258,16 +418,16 @@ export function BookOutlineSidebar({
                               setDropTarget(null);
                             }}
                             onClick={() => onSelectLesson(lesson.id)}
-                            className={`group flex cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs transition-colors ${
+                            className={`group relative flex cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs transition-colors ${
                               isDropBefore ? "border-t-2 border-t-primary" : ""
                             } ${
                               isActive
-                                ? "bg-secondary font-medium text-foreground shadow-[inset_0_0_0_1px_var(--color-border)]"
+                                ? "bg-secondary font-medium text-foreground shadow-[inset_2px_0_0_0_var(--color-primary)]"
                                 : "text-foreground/85 hover:bg-secondary/60"
                             } ${!included ? "opacity-45 line-through" : ""}`}
                           >
-                            <span className="cursor-grab select-none text-muted-foreground/60 active:cursor-grabbing">
-                              <GripVertical className="size-3.5" />
+                            <span className="cursor-grab select-none text-muted-foreground/45 opacity-0 transition-opacity group-hover:opacity-100 active:cursor-grabbing">
+                              <GripVertical className="size-3" />
                             </span>
 
                             {editingLessonId === lesson.id ? (
@@ -297,10 +457,6 @@ export function BookOutlineSidebar({
                               </span>
                             )}
 
-                            <span className="shrink-0 text-[10px] text-muted-foreground group-hover:hidden">
-                              {lesson.blocks.length}
-                            </span>
-
                             <div className="hidden shrink-0 items-center gap-0.5 group-hover:flex">
                               {lesIdx > 0 && (
                                 <button
@@ -309,7 +465,7 @@ export function BookOutlineSidebar({
                                     e.stopPropagation();
                                     onMergeLessonIntoPrev(lesson.id);
                                   }}
-                                  title="将本讲所有内容块合并到上一讲"
+                                  title="合并到上一讲"
                                   className="cursor-pointer rounded p-1 text-muted-foreground hover:bg-background hover:text-foreground"
                                 >
                                   <ArrowUpToLine className="size-3" />
@@ -332,7 +488,7 @@ export function BookOutlineSidebar({
                                   e.stopPropagation();
                                   onDeleteLesson(lesson.id);
                                 }}
-                                title="删除此讲（原始素材仍保留在素材库）"
+                                title="删除此讲"
                                 className="cursor-pointer rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                               >
                                 <X className="size-3" />
@@ -348,30 +504,6 @@ export function BookOutlineSidebar({
             );
           })
         )}
-      </div>
-
-      {/* Clean bottom action bar */}
-      <div className="flex shrink-0 items-center gap-1.5 border-t border-border p-2.5">
-        <Button
-          variant="secondary"
-          size="sm"
-          className="flex-1 gap-1"
-          onClick={() => onAddChapter(`第 ${book.chapters.length + 1} 章`)}
-        >
-          <Plus className="size-3.5" />
-          <span>新建章</span>
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          className="flex-1 gap-1"
-          disabled={sourceCount === 0}
-          onClick={onOpenQuickInit}
-          title={sourceCount === 0 ? "请先导入会话到素材库" : "从素材库批量快速生成章与讲"}
-        >
-          <Sparkles className="size-3.5" />
-          <span>快速生成</span>
-        </Button>
       </div>
     </aside>
   );

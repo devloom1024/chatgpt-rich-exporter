@@ -9,6 +9,7 @@ import {
   Library,
   Pencil,
   Plus,
+  Scissors,
   Sparkles,
   Trash2,
   Upload
@@ -35,9 +36,12 @@ type LessonCanvasProps = {
   activeChapter?: TextbookChapter;
   activeLesson?: TextbookLesson;
   activeBlockId: string | null;
+  sidebarOpen: boolean;
+  trimMode: boolean;
   sources: Record<string, SourceConversation>;
   assetUrlMap: Record<string, string>;
   hideExcludedBlocks: boolean;
+  onToggleTrimMode: () => void;
   onToggleHideExcluded: () => void;
   onSelectLesson: (lessonId: string) => void;
   onRenameLesson: (lessonId: string, title: string) => void;
@@ -67,9 +71,12 @@ export function LessonCanvas({
   activeChapter,
   activeLesson,
   activeBlockId,
+  sidebarOpen,
+  trimMode,
   sources,
   assetUrlMap,
   hideExcludedBlocks,
+  onToggleTrimMode,
   onToggleHideExcluded,
   onSelectLesson,
   onRenameLesson,
@@ -211,34 +218,59 @@ export function LessonCanvas({
 
   return (
     <section aria-label="按讲编辑画布" className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      {/* Focused lesson header */}
-      <div className="shrink-0 border-b border-border bg-card/60 px-6 py-3">
-        <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-3">
+      {/* Focused lesson header: full-width title + graded icon toolbar */}
+      <div className="shrink-0 border-b border-border bg-card/60 px-6 py-2.5">
+        <div className="mx-auto flex max-w-3xl items-center justify-between gap-3">
           <div className="min-w-0 flex-1">
-            <div className="text-[11px] font-medium text-muted-foreground">
-              {activeChapter.title}
-            </div>
+            {!sidebarOpen && (
+              <div className="truncate text-[11px] font-medium text-muted-foreground">
+                {activeChapter.title}
+              </div>
+            )}
             <Input
               value={activeLesson.title}
               onChange={(e) => onRenameLesson(activeLesson.id, e.target.value)}
               aria-label="当前讲标题"
-              className="mt-0.5 h-8 w-full border-transparent bg-transparent px-0 text-base font-bold text-foreground hover:border-border focus:border-input focus:bg-background focus:px-2"
+              className="h-8 w-full border-transparent bg-transparent px-0 text-base font-bold text-foreground hover:border-border focus:border-input focus:bg-background focus:px-2"
             />
           </div>
-          <div className="flex shrink-0 items-center gap-1.5">
-            {(totalExcludedInLesson > 0 || hideExcludedBlocks) && (
-              <Button variant="outline" size="sm" className="gap-1.5" onClick={onToggleHideExcluded}>
+          <div className="flex shrink-0 items-center gap-1">
+            <Button
+              variant={trimMode ? "secondary" : "ghost"}
+              size="sm"
+              className="h-7 gap-1.5 rounded-full px-2.5 text-xs"
+              onClick={onToggleTrimMode}
+              title={trimMode ? "退出段落裁剪，恢复纯净阅读视图" : "开启段落勾选裁剪"}
+            >
+              <Scissors className="size-3.5" />
+              <span>裁剪</span>
+              {totalExcludedInLesson > 0 && (
+                <span className="rounded-full bg-muted px-1.5 py-0 text-[10px] font-medium text-muted-foreground">
+                  {totalExcludedInLesson}
+                </span>
+              )}
+            </Button>
+            {trimMode && totalExcludedInLesson > 0 && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 w-7 rounded-full px-0 text-muted-foreground hover:text-foreground"
+                onClick={onToggleHideExcluded}
+                title={hideExcludedBlocks ? "显示已排除段落" : "隐藏已排除段落"}
+                aria-label={hideExcludedBlocks ? "显示已排除段落" : "隐藏已排除段落"}
+              >
                 {hideExcludedBlocks ? <Eye className="size-3.5" /> : <EyeOff className="size-3.5" />}
-                <span>{hideExcludedBlocks ? "显示已排除" : `隐藏已排除 (${totalExcludedInLesson})`}</span>
               </Button>
             )}
-            <Button variant="secondary" size="sm" className="gap-1.5" onClick={() => onAddNoteToLesson(activeLesson.id)}>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 w-7 rounded-full px-0 text-muted-foreground hover:text-foreground"
+              onClick={() => onAddNoteToLesson(activeLesson.id)}
+              title="插入手写笔记"
+              aria-label="插入手写笔记"
+            >
               <FilePlus2 className="size-3.5" />
-              <span>插入笔记</span>
-            </Button>
-            <Button variant="outline" size="sm" className="gap-1.5" onClick={onOpenSourcesDrawer}>
-              <Library className="size-3.5" />
-              <span>从素材库引用</span>
             </Button>
           </div>
         </div>
@@ -365,14 +397,14 @@ export function LessonCanvas({
                     </div>
                   </div>
 
-                  {/* Rendered block body with visual hover trimming */}
+                  {/* Rendered block body: clean reading by default, soft checkboxes in trim mode */}
                   <div className="studio-block-preview px-5 py-4">
                     {singleBlockDoc ? (
                       <ConversationPreview
                         doc={singleBlockDoc}
                         trimConfig={block.kind === "message-ref" ? {
-                          enabled: true,
-                          hideExcluded: hideExcludedBlocks,
+                          enabled: trimMode,
+                          hideExcluded: trimMode ? hideExcludedBlocks : true,
                           exclusions: block.excludedSegments?.length ? { [block.id]: block.excludedSegments } : {},
                           onToggleSegment: (_msgId, segIdx) => onToggleSegment(activeLesson.id, block.id, segIdx),
                           onResetMessage: () => onResetBlockExclusions(activeLesson.id, block.id)

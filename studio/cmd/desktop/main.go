@@ -111,6 +111,9 @@ func main() {
 		MinWidth:  960,
 		MinHeight: 640,
 		URL:       "/",
+		Mac: application.MacWindow{
+			TitleBar: application.MacTitleBarHiddenInset,
+		},
 	})
 
 	// Hide window to tray on close so Chrome extension pushes keep working in background.

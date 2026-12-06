@@ -1,14 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  BookOpen,
-  ChevronDown,
+  AlertCircle,
+  CheckCircle2,
   Download,
   Library,
+  Loader2,
   PanelLeft,
   PanelLeftClose,
-  Plus,
   Sparkles,
-  Trash2,
   Upload,
   X
 } from "lucide-react";
@@ -81,24 +80,36 @@ function firstLessonId(book: TextbookDocument): string | null {
   return null;
 }
 
+function formatSavedTime(date: Date): string {
+  const hh = String(date.getHours()).padStart(2, "0");
+  const mm = String(date.getMinutes()).padStart(2, "0");
+  return `${hh}:${mm}`;
+}
+
+function isMacDesktop(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return getStudioBackendMode() === "desktop" && /Mac|Darwin/i.test(navigator.platform || navigator.userAgent || "");
+}
+
 export function App() {
   const [sourcesMap, setSourcesMap] = useState<Record<string, SourceConversation>>({});
   const [books, setBooks] = useState<TextbookDocument[]>([]);
   const [book, setBook] = useState<TextbookDocument>(() => createEmptyTextbook("未命名教材"));
   const [dbReady, setDbReady] = useState(false);
-  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved">("idle");
+  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [lastSavedAt, setLastSavedAt] = useState<Date | null>(null);
 
-  // Layout state
+  // Layout state (collapse right drawer by default when a book has content for wider reading)
   const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [rightDrawerOpen, setRightDrawerOpen] = useState(true);
+  const [rightDrawerOpen, setRightDrawerOpen] = useState(false);
   const [rightDrawerTab, setRightDrawerTab] = useState<"sources" | "editor">("sources");
   const [canvasMode, setCanvasMode] = useState<"lesson" | "book">("lesson");
   const [activeLessonId, setActiveLessonId] = useState<string | null>(null);
   const [editingBlockRef, setEditingBlockRef] = useState<{ lessonId: string; blockId: string } | null>(null);
+  const [trimMode, setTrimMode] = useState(false);
   const [hideExcludedBlocks, setHideExcludedBlocks] = useState(false);
 
   // Popovers & Modals
-  const [bookMenuOpen, setBookMenuOpen] = useState(false);
   const [quickInitOpen, setQuickInitOpen] = useState(false);
   const [quickInitInitialIds, setQuickInitInitialIds] = useState<string[] | undefined>(undefined);
   const [exportModalOpen, setExportModalOpen] = useState(false);
@@ -148,6 +159,10 @@ export function App() {
           setBook(target);
           setActiveLessonId(firstLessonId(target));
           setSaveState("saved");
+          setLastSavedAt(target.updatedAt ? new Date(target.updatedAt) : new Date());
+          setRightDrawerOpen(target.chapters.length === 0 && snap.sources.length > 0);
+        } else {
+          setRightDrawerOpen(snap.sources.length > 0);
         }
       }
     } catch (err) {
@@ -225,8 +240,9 @@ export function App() {
             return [book, ...others].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
           });
           setSaveState("saved");
+          setLastSavedAt(new Date());
         })
-        .catch(() => setSaveState("idle"));
+        .catch(() => setSaveState("error"));
     }, 300);
     return () => clearTimeout(timer);
   }, [book, dbReady]);
@@ -294,7 +310,7 @@ export function App() {
     setActiveLessonId(null);
     setEditingBlockRef(null);
     setSaveState("idle");
-    setBookMenuOpen(false);
+    setLastSavedAt(null);
     setRightDrawerOpen(true);
     setRightDrawerTab("sources");
     flashBanner("已创建空白教材，可手动新建章节或从右侧素材库快速生成");
@@ -305,7 +321,8 @@ export function App() {
     setActiveLessonId(firstLessonId(target));
     setEditingBlockRef(null);
     setLastActiveBookId(target.id);
-    setBookMenuOpen(false);
+    setSaveState("saved");
+    setLastSavedAt(target.updatedAt ? new Date(target.updatedAt) : new Date());
   };
 
   const handleDeleteBook = async (id: string) => {
@@ -321,9 +338,10 @@ export function App() {
         setActiveLessonId(null);
         setEditingBlockRef(null);
         setLastActiveBookId(null);
+        setSaveState("idle");
+        setLastSavedAt(null);
       }
     }
-    setBookMenuOpen(false);
   };
 
   const handleQuickInitConfirm = (
@@ -434,14 +452,18 @@ export function App() {
           if (e.dataTransfer.files?.length) void handleFiles(e.dataTransfer.files);
         }}
       >
-        {/* Minimalist 48px Top Header */}
-        <header className="relative z-20 flex h-12 w-full shrink-0 items-center justify-between gap-3 border-b border-border bg-card px-3.5">
-          {/* Left: Sidebar toggle + Book library menu + Inline title */}
+        {/* Minimalist 48px Top Header (fused with macOS HiddenInset traffic lights on desktop) */}
+        <header
+          className={`wails-drag-bar relative z-20 flex h-12 w-full shrink-0 items-center justify-between gap-3 border-b border-border bg-card pr-3.5 ${
+            isMacDesktop() ? "pl-20" : "pl-3.5"
+          }`}
+        >
+          {/* Left: Sidebar toggle + collapsed book title + Save status indicator */}
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <Button
               variant="ghost"
               size="sm"
-              className="h-7 w-7 px-0"
+              className="h-7 w-7 shrink-0 px-0 text-muted-foreground hover:text-foreground"
               onClick={() => setSidebarOpen((v) => !v)}
               title={sidebarOpen ? "收起目录" : "展开目录"}
               aria-label={sidebarOpen ? "收起目录" : "展开目录"}
@@ -449,79 +471,42 @@ export function App() {
               {sidebarOpen ? <PanelLeftClose className="size-4" /> : <PanelLeft className="size-4" />}
             </Button>
 
-            <div className="relative">
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => setBookMenuOpen((v) => !v)}
-                className="gap-1.5"
+            {!sidebarOpen && (
+              <button
+                type="button"
+                onClick={() => setSidebarOpen(true)}
+                title="点击展开目录切换或管理教材"
+                className="max-w-48 cursor-pointer truncate rounded-md px-1.5 py-0.5 text-xs font-semibold text-foreground hover:bg-secondary"
               >
-                <BookOpen className="size-3.5" />
-                <span>教材库</span>
-                <ChevronDown className="size-3 text-muted-foreground" />
-              </Button>
-              {bookMenuOpen && (
-                <>
-                  <div className="fixed inset-0 z-30" onClick={() => setBookMenuOpen(false)} />
-                  <div className="absolute left-0 top-9 z-40 w-72 overflow-hidden rounded-2xl border border-border bg-card p-2 shadow-xl">
-                    <div className="flex items-center justify-between px-2 py-1.5">
-                      <span className="text-[11px] font-semibold text-muted-foreground">本地教材 ({books.length})</span>
-                      <Button size="sm" variant="default" className="h-6 gap-1 px-2.5 text-[11px]" onClick={handleCreateNewBook}>
-                        <Plus className="size-3" />
-                        <span>新建空白教材</span>
-                      </Button>
-                    </div>
-                    <div className="mt-1 max-h-60 space-y-0.5 overflow-y-auto">
-                      {books.length === 0 ? (
-                        <div className="px-2 py-4 text-center text-[11px] text-muted-foreground">暂无已保存教材</div>
-                      ) : (
-                        books.map((b) => {
-                          const st = countTextbookStats(b);
-                          const current = b.id === book.id;
-                          return (
-                            <div
-                              key={b.id}
-                              onClick={() => handleSelectBook(b)}
-                              className={`group flex cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-xs ${
-                                current ? "bg-secondary font-medium text-foreground" : "hover:bg-secondary/60"
-                              }`}
-                            >
-                              <div className="min-w-0 flex-1">
-                                <div className="truncate">{b.title}</div>
-                                <div className="text-[10px] text-muted-foreground">{st.chapters} 章 · {st.lessons} 讲</div>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  void handleDeleteBook(b.id);
-                                }}
-                                title="删除教材"
-                                aria-label={`删除教材 ${b.title}`}
-                                className="cursor-pointer rounded p-1 text-muted-foreground opacity-0 hover:bg-destructive/10 hover:text-destructive group-hover:opacity-100"
-                              >
-                                <Trash2 className="size-3.5" />
-                              </button>
-                            </div>
-                          );
-                        })
-                      )}
-                    </div>
-                  </div>
-                </>
-              )}
-            </div>
+                {book.title}
+              </button>
+            )}
 
-            <Input
-              value={book.title}
-              onChange={(e) => setBook((prev) => ({ ...prev, title: e.target.value, updatedAt: new Date().toISOString() }))}
-              aria-label="教材名称"
-              className="h-7 max-w-xs border-transparent bg-transparent px-1.5 text-sm font-semibold hover:border-border focus:border-input focus:bg-background"
-            />
-
-            <span className="hidden shrink-0 text-[11px] text-muted-foreground sm:inline">
-              {saveState === "saving" ? "保存中…" : saveState === "saved" ? "· 已自动保存" : ""}
-            </span>
+            {saveState !== "idle" && (
+              <span
+                className="hidden shrink-0 items-center gap-1.5 text-[11px] text-muted-foreground sm:inline-flex"
+                title={lastSavedAt ? `最近保存时间：${lastSavedAt.toLocaleString()}` : undefined}
+              >
+                {saveState === "saving" && (
+                  <>
+                    <Loader2 className="size-3 animate-spin text-muted-foreground" />
+                    <span>保存中…</span>
+                  </>
+                )}
+                {saveState === "saved" && (
+                  <>
+                    <CheckCircle2 className="size-3 text-emerald-600 dark:text-emerald-400" />
+                    <span>已保存{lastSavedAt ? ` · ${formatSavedTime(lastSavedAt)}` : ""}</span>
+                  </>
+                )}
+                {saveState === "error" && (
+                  <>
+                    <AlertCircle className="size-3 text-destructive" />
+                    <span className="text-destructive">保存失败</span>
+                  </>
+                )}
+              </span>
+            )}
           </div>
 
           {/* Center: Focused Lesson vs Full Book Overview */}
@@ -543,8 +528,8 @@ export function App() {
             ))}
           </nav>
 
-          {/* Right: Import + Source Drawer Toggle + Export Modal */}
-          <div className="flex shrink-0 items-center gap-1.5">
+          {/* Right: Graded toolbar — Icon-only Import + State Source Drawer + Sole Primary Export */}
+          <div className="flex flex-1 shrink-0 items-center justify-end gap-1.5">
             <FileInput
               ref={fileInputRef}
               aria-label="导入会话源包或教材工程"
@@ -555,23 +540,35 @@ export function App() {
                 e.target.value = "";
               }}
             />
-            <Button variant="outline" size="sm" className="gap-1.5" onClick={() => fileInputRef.current?.click()}>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 w-7 rounded-full px-0 text-muted-foreground hover:text-foreground"
+              onClick={() => fileInputRef.current?.click()}
+              title="导入素材（.zip / .json）"
+              aria-label="导入素材"
+            >
               <Upload className="size-3.5" />
-              <span>导入素材</span>
             </Button>
             <Button
               variant={rightDrawerOpen ? "secondary" : "outline"}
               size="sm"
-              className="gap-1.5"
+              className="h-7 gap-1.5 rounded-full px-2.5 text-xs"
               onClick={() => setRightDrawerOpen((v) => !v)}
+              title="打开或收起全局素材库"
             >
               <Library className="size-3.5" />
-              <span>素材库 ({sourcesList.length})</span>
+              <span>素材库</span>
+              {sourcesList.length > 0 && (
+                <span className="rounded-full bg-muted px-1.5 py-0 text-[10px] font-medium text-muted-foreground">
+                  {sourcesList.length}
+                </span>
+              )}
             </Button>
             <Button
               variant="default"
               size="sm"
-              className="gap-1.5"
+              className="h-7 gap-1.5 rounded-full px-3 text-xs"
               disabled={stats.includedLessons === 0}
               onClick={() => setExportModalOpen(true)}
             >
@@ -661,8 +658,13 @@ export function App() {
           {sidebarOpen && (
             <BookOutlineSidebar
               book={book}
+              books={books}
               activeLessonId={activeLessonId}
               sourceCount={sourcesList.length}
+              onSelectBook={handleSelectBook}
+              onCreateNewBook={handleCreateNewBook}
+              onRenameBook={(title) => setBook((prev) => ({ ...prev, title, updatedAt: new Date().toISOString() }))}
+              onDeleteBook={(bookId) => { void handleDeleteBook(bookId); }}
               onSelectLesson={(lessonId) => {
                 setActiveLessonId(lessonId);
                 setCanvasMode("lesson");
@@ -702,9 +704,12 @@ export function App() {
             activeChapter={activePair?.chapter}
             activeLesson={activePair?.lesson}
             activeBlockId={editingBlockRef?.blockId || null}
+            sidebarOpen={sidebarOpen}
+            trimMode={trimMode}
             sources={sourcesMap}
             assetUrlMap={assetUrlMap}
             hideExcludedBlocks={hideExcludedBlocks}
+            onToggleTrimMode={() => setTrimMode((v) => !v)}
             onToggleHideExcluded={() => setHideExcludedBlocks((v) => !v)}
             onSelectLesson={(lessonId) => {
               setActiveLessonId(lessonId);
@@ -759,11 +764,6 @@ export function App() {
               activeLessonId={activeLessonId}
               activeChapterId={activePair?.chapter.id || null}
               editingBlock={activeEditingBlock}
-              onTriggerImport={() => fileInputRef.current?.click()}
-              onOpenQuickInit={() => {
-                setQuickInitInitialIds(undefined);
-                setQuickInitOpen(true);
-              }}
               onExportSourcesPack={handleExportSourcesPack}
               onQuickCreateChapterFromSource={(src) => {
                 setQuickInitInitialIds([src.id]);
