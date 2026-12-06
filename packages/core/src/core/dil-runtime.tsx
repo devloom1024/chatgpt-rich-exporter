@@ -1,4 +1,4 @@
-import React, { Component, createContext, useContext, useMemo, useState } from "react";
+import React, { Component, createContext, useContext, useMemo, useRef, useState } from "react";
 import type { CSSProperties, ReactElement, ReactNode } from "react";
 import { highlightCode } from "./code-highlight";
 import type { ClientDefinedWidgetData, InteractiveData } from "./contracts";
@@ -917,6 +917,25 @@ function createHostComponents(appData?: Record<string, unknown>) {
     );
   };
 
+  const GalleryIcon = ({ size = 14 }: { size?: number }) => (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M18 22H4a2 2 0 0 1-2-2V6" />
+      <rect width="16" height="16" x="6" y="2" rx="2" />
+      <circle cx="11.5" cy="7.5" r="1.5" />
+      <path d="m22 13-3.5-3.5a2 2 0 0 0-2.828 0L9 16" />
+    </svg>
+  );
+
   const AsyncImage = (props: Record<string, unknown>) => {
     const [open, setOpen] = useState(false);
     const state = resolveState(props);
@@ -924,7 +943,12 @@ function createHostComponents(appData?: Record<string, unknown>) {
     const first = images[0];
     const ratio = parseAspectRatio(props.aspectRatio || state?.frame_aspect_ratio) || "4 / 3";
     if (!first) {
-      return <div className="dil-image-fallback" style={{ aspectRatio: ratio }}>🖼 {String(props.query || "图片")}</div>;
+      return (
+        <div className="dil-image-fallback" style={{ aspectRatio: ratio }}>
+          <GalleryIcon size={15} />
+          <span>{String(props.query || "图片")}</span>
+        </div>
+      );
     }
     return (
       <>
@@ -946,7 +970,14 @@ function createHostComponents(appData?: Record<string, unknown>) {
     const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
     const state = resolveState(props);
     const images = extractImages(state);
-    if (!images.length) return <div className="dil-image-fallback">🖼 图集</div>;
+    if (!images.length) {
+      return (
+        <div className="dil-image-fallback">
+          <GalleryIcon size={15} />
+          <span>图集</span>
+        </div>
+      );
+    }
 
     const layout = String(state?.layout || props.layout || "bento");
     if (images.length === 1) {
@@ -1023,7 +1054,8 @@ function createHostComponents(appData?: Record<string, unknown>) {
             <img src={images[2].src} alt={images[2].title} loading="lazy" referrerPolicy="no-referrer" />
             {images.length > 3 && (
               <span className="dil-bento-count" aria-label={`共 ${images.length} 张图片`}>
-                🖼 {images.length}
+                <GalleryIcon size={13} />
+                <span>{images.length}</span>
               </span>
             )}
           </button>
@@ -1170,6 +1202,21 @@ class DilErrorBoundary extends Component<
   }
 }
 
+function getInteractiveFingerprint(interactive?: InteractiveData): string {
+  if (!interactive?.code) return "";
+  try {
+    return JSON.stringify([
+      interactive.code,
+      interactive.constants ?? null,
+      interactive.appData ?? null,
+      interactive.requiredComponents ?? null,
+      interactive.clientDefinedWidgets ?? null
+    ]);
+  } catch {
+    return interactive.code;
+  }
+}
+
 export function DilRenderer({
   interactive,
   fallbackMarkdown,
@@ -1181,14 +1228,19 @@ export function DilRenderer({
   className?: string;
   wrapTopLevelItem?: TopLevelItemWrapper | null;
 }) {
+  const interactiveRef = useRef(interactive);
+  interactiveRef.current = interactive;
+  const fingerprint = getInteractiveFingerprint(interactive);
+
   const compiled = useMemo(() => {
-    if (!interactive?.code) return { component: null as React.ComponentType | null, failed: false };
+    const current = interactiveRef.current;
+    if (!fingerprint || !current?.code) return { component: null as React.ComponentType | null, failed: false };
     try {
-      return { component: compileDilRoot(interactive), failed: false };
+      return { component: compileDilRoot(current), failed: false };
     } catch {
       return { component: null as React.ComponentType | null, failed: true };
     }
-  }, [interactive]);
+  }, [fingerprint]);
 
   const fallbackText = fallbackMarkdown || interactive?.fallbackMarkdown || "";
   const fallbackView = (
@@ -1442,7 +1494,7 @@ export const DIL_RUNTIME_CSS = `${KATEX_INLINE_CSS}
 .dil-bento-tile img { display: block; width: 100%; height: 100%; object-fit: cover; transition: transform 0.2s ease; }
 .dil-bento-tile:hover img { transform: scale(1.02); }
 .dil-bento-count { position: absolute; right: 8px; bottom: 8px; display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; border-radius: 9999px; background: rgba(0, 0, 0, 0.72); color: #ffffff; font-size: 12px; font-weight: 500; backdrop-filter: blur(4px); }
-.dil-image-fallback { display: flex; align-items: center; justify-content: center; padding: 16px; border-radius: 14px; background: var(--dil-surface-3); border: 1px dashed var(--dil-border-strong); color: var(--dil-muted); font-size: 13px; text-align: center; }
+.dil-image-fallback { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 16px; border-radius: 14px; background: var(--dil-surface-3); border: 1px dashed var(--dil-border-strong); color: var(--dil-muted); font-size: 13px; text-align: center; }
 .dil-lightbox { position: fixed; inset: 0; z-index: 9999; background: rgba(0, 0, 0, 0.82); display: flex; align-items: center; justify-content: center; padding: 16px; }
 .dil-lightbox-panel { max-width: 780px; width: 100%; max-height: 90vh; display: flex; flex-direction: column; gap: 10px; background: var(--dil-surface); border: 1px solid var(--dil-border-strong); border-radius: 16px; padding: 12px; overflow: hidden; }
 .dil-lightbox-header { display: flex; align-items: center; justify-content: space-between; font-size: 12.5px; color: var(--dil-muted); }

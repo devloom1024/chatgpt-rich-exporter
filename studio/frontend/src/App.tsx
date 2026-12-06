@@ -183,7 +183,16 @@ export function App() {
       if (mode !== "local" && mode !== "desktop") return;
       try {
         const list = await listPendingPairRequests();
-        if (alive) setPendingPairs(list);
+        if (!alive) return;
+        setPendingPairs((prev) => {
+          if (
+            prev.length === list.length &&
+            prev.every((item, idx) => item.id === list[idx]?.id && item.status === list[idx]?.status)
+          ) {
+            return prev;
+          }
+          return list;
+        });
       } catch {
         // Ignore transient poll errors.
       }

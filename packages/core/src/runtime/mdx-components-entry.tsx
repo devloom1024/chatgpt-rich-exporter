@@ -233,7 +233,17 @@ export function ImageGallery({
           </button>
           <button type="button" className="dil-bento-tile" title={valid[2].title} onClick={() => setLightboxIndex(2)}>
             <img src={valid[2].resolvedSrc} alt={valid[2].title || ""} loading="lazy" referrerPolicy="no-referrer" />
-            {valid.length > 3 && <span className="dil-bento-count">🖼 {valid.length}</span>}
+            {valid.length > 3 && (
+              <span className="dil-bento-count" aria-label={`共 ${valid.length} 张图片`}>
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M18 22H4a2 2 0 0 1-2-2V6" />
+                  <rect width="16" height="16" x="6" y="2" rx="2" />
+                  <circle cx="11.5" cy="7.5" r="1.5" />
+                  <path d="m22 13-3.5-3.5a2 2 0 0 0-2.828 0L9 16" />
+                </svg>
+                <span>{valid.length}</span>
+              </span>
+            )}
           </button>
         </div>
         {lightbox}
