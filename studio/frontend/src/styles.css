@@ -53,18 +53,27 @@
 html, body, #root { height: 100%; width: 100%; margin: 0; overflow: hidden; background: var(--color-background); color: var(--color-foreground); }
 button, input, textarea, select { font: inherit; }
 
-/* Override exported page chrome padding when embedded inside Studio lesson block cards */
-.studio-block-preview .export-page {
+/* Override exported page chrome padding when embedded inside Studio block flow */
+.studio-block-preview .export-page,
+.studio-block-preview .export-page.is-compact {
   max-width: none;
   margin: 0;
-  padding: 0;
+  padding: 0 !important;
 }
 .studio-block-preview .export-header {
   display: none;
 }
+.studio-block-preview .export-messages {
+  gap: 10px;
+}
 .studio-block-preview .export-message {
   padding: 0;
+  border-top: 0;
   border-bottom: 0;
+}
+.studio-block-preview .export-message + .export-message.role-assistant {
+  padding-top: 10px;
+  border-top: 0;
 }
 
 /* Wails v3 macOS HiddenInset draggable titlebar region */

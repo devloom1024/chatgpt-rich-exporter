@@ -1,5 +1,15 @@
 export type MessageRole = "user" | "assistant" | "system" | "unknown";
 
+export type ImageGalleryLayout = "bento" | "grid" | "stack";
+
+export type GalleryImageItem = {
+  src: string;
+  assetHash?: string;
+  alt: string;
+  caption?: string;
+  sourceUrl?: string;
+};
+
 export type Block =
   | { type: "text"; value: string }
   | { type: "markdown"; value: string }
@@ -8,6 +18,7 @@ export type Block =
   | { type: "mathml"; markup: string; display: "inline" | "block" }
   | { type: "svg"; markup: string }
   | { type: "image"; src: string; alt: string }
+  | { type: "image-gallery"; layout: ImageGalleryLayout; images: GalleryImageItem[] }
   | { type: "link"; href: string; label: string }
   | { type: "unknown"; component: string; fallback: string };
 
@@ -131,7 +142,7 @@ export type PageResult = {
 };
 
 export type ExportFormat = "source-package" | "markdown" | "markdown-package" | "mdx-package" | "html" | "html-package";
-export type ExportSplitMode = "single" | "per-message" | "per-lesson" | "per-chapter";
+export type ExportSplitMode = "single" | "per-message" | "per-page" | "per-section";
 export type PerMessageNaming = "index-title" | "index-role" | "title-only";
 
 export type SourceConversation = {
@@ -142,56 +153,140 @@ export type SourceConversation = {
   initialExclusions?: MessageExclusions;
 };
 
-export type LessonMessageRefBlock = {
-  kind: "message-ref";
-  id: string;
+export type BlockOrigin = {
   conversationId: string;
   messageId: string;
-  excludedSegments?: number[];
-  editedBlocks?: Block[];
-  included?: boolean;
+  sourceTitle?: string;
+  sourceRole?: MessageRole;
+  segmentIndex?: number;
+  isModified?: boolean;
 };
 
-export type LessonMarkdownBlock = {
-  kind: "markdown";
+type BasePageBlock = {
   id: string;
+  included?: boolean;
+  origin?: BlockOrigin;
+};
+
+export type PageMarkdownBlock = BasePageBlock & {
+  kind: "markdown";
   title?: string;
   markdown: string;
-  included?: boolean;
 };
 
-export type LessonBlock = LessonMessageRefBlock | LessonMarkdownBlock;
+export type PageCodeBlock = BasePageBlock & {
+  kind: "code";
+  language?: string;
+  code: string;
+  filename?: string;
+};
 
-export type TextbookLesson = {
+export type PageFormulaBlock = BasePageBlock & {
+  kind: "formula";
+  latex: string;
+  display?: "block";
+};
+
+export type PageTableBlock = BasePageBlock & {
+  kind: "table";
+  headers: string[];
+  rows: string[][];
+};
+
+export type PageCalloutBlock = BasePageBlock & {
+  kind: "callout";
+  variant?: "note" | "tip" | "info" | "warning";
+  title?: string;
+  markdown: string;
+};
+
+export type PageImageBlock = BasePageBlock & {
+  kind: "image";
+  src: string;
+  assetHash?: string;
+  alt: string;
+  caption?: string;
+};
+
+export type PageImageGalleryBlock = BasePageBlock & {
+  kind: "image-gallery";
+  layout: ImageGalleryLayout;
+  images: GalleryImageItem[];
+  caption?: string;
+};
+
+export type PageSvgBlock = BasePageBlock & {
+  kind: "svg";
+  markup: string;
+  assetHash?: string;
+  title?: string;
+  caption?: string;
+};
+
+export type PageWidgetBlock = BasePageBlock & {
+  kind: "dil-widget";
+  title?: string;
+  caption?: string;
+  interactive: InteractiveData;
+};
+
+export type PageMathmlBlock = BasePageBlock & {
+  kind: "mathml";
+  markup: string;
+  display: "inline" | "block";
+};
+
+export type PageUnknownBlock = BasePageBlock & {
+  kind: "unknown";
+  component: string;
+  fallback: string;
+};
+
+export type PageBlock =
+  | PageMarkdownBlock
+  | PageCodeBlock
+  | PageFormulaBlock
+  | PageTableBlock
+  | PageCalloutBlock
+  | PageImageBlock
+  | PageImageGalleryBlock
+  | PageSvgBlock
+  | PageWidgetBlock
+  | PageMathmlBlock
+  | PageUnknownBlock;
+
+export type PageBlockKind = PageBlock["kind"];
+
+export type ProjectPage = {
   id: string;
   title: string;
   summary?: string;
   included?: boolean;
-  blocks: LessonBlock[];
+  blocks: PageBlock[];
 };
 
-export type TextbookChapter = {
+export type ProjectSection = {
   id: string;
   title: string;
   collapsed?: boolean;
-  lessons: TextbookLesson[];
+  pages: ProjectPage[];
 };
 
-export type LessonInitStrategy =
-  | "assistant-per-lesson"
-  | "qa-pair-per-lesson"
-  | "whole-session-one-lesson";
+export type PageInitStrategy =
+  | "assistant-per-page"
+  | "qa-pair-per-page"
+  | "whole-session-one-page";
 
 export type SourceSortOrder = "selection" | "natural-title" | "created-time";
 
-export type TextbookDocument = {
-  schemaVersion: 2;
+export type StudioProject = {
+  schemaVersion: 3;
   id: string;
   title: string;
   description?: string;
   createdAt: string;
   updatedAt: string;
-  chapters: TextbookChapter[];
+  sections: ProjectSection[];
   exportSettings?: ExportSettings;
 };
 

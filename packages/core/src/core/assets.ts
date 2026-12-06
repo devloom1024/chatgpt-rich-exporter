@@ -77,6 +77,8 @@ function collectImageCandidates(document: ConversationDocument, onlyMessageIds?:
     for (const block of message.blocks) {
       if (block.type === "image") {
         register(block.src);
+      } else if (block.type === "image-gallery") {
+        for (const img of block.images) register(img.src);
       } else if (block.type === "markdown") {
         const matches = block.value.matchAll(/!\[[^\]]*\]\((https?:\/\/[^\s)]+)\)/gi);
         for (const match of matches) register(match[1]);
@@ -175,6 +177,15 @@ function rewriteMessageImages(message: Message, urlToLocalPath: Map<string, stri
     if (block.type === "image") {
       const local = urlToLocalPath.get(block.src.trim());
       return local ? { ...block, src: local } : block;
+    }
+    if (block.type === "image-gallery") {
+      return {
+        ...block,
+        images: block.images.map((img) => {
+          const local = urlToLocalPath.get(img.src.trim());
+          return local ? { ...img, src: local } : img;
+        })
+      };
     }
     if (block.type === "markdown") {
       let value = block.value;

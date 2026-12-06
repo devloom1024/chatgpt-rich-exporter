@@ -1,14 +1,14 @@
 import { useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, Sparkles, X } from "lucide-react";
-import type { LessonInitStrategy, SourceConversation, SourceSortOrder } from "@core/contracts";
-import { sortSources } from "@core/textbook";
+import type { PageInitStrategy, SourceConversation, SourceSortOrder } from "@core/contracts";
+import { sortSources } from "@core/project";
 import { Button } from "./ui";
 
 type QuickInitModalProps = {
   sources: SourceConversation[];
   initialSelectedIds?: string[];
   onConfirm: (selectedOrderedSources: SourceConversation[], options: {
-    strategy: LessonInitStrategy;
+    strategy: PageInitStrategy;
     useSelectedOnly: boolean;
   }) => void;
   onClose: () => void;
@@ -25,7 +25,7 @@ export function QuickInitModal({
   const [selectedIds, setSelectedIds] = useState<string[]>(() =>
     initialSelectedIds?.length ? initialSelectedIds : sources.map((s) => s.id)
   );
-  const [strategy, setStrategy] = useState<LessonInitStrategy>("assistant-per-lesson");
+  const [strategy, setStrategy] = useState<PageInitStrategy>("assistant-per-page");
   const [useSelectedOnly, setUseSelectedOnly] = useState(true);
 
   const sourceMap = useMemo(() => new Map(sources.map((s) => [s.id, s])), [sources]);
@@ -65,10 +65,10 @@ export function QuickInitModal({
           <div>
             <h2 className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
               <Sparkles className="size-4" />
-              <span>从素材库快速生成章节</span>
+              <span>从素材库快速生成分组与页面</span>
             </h2>
             <p className="mt-0.5 text-[11px] text-muted-foreground">
-              选定会话顺序与建讲方式，一键铺出初始章节目录，后续可任意拖拽拆分与精修
+              选定会话顺序与拆页方式，消息会自动拆解为可独立编辑的原子内容块
             </p>
           </div>
           <button type="button" onClick={onClose} aria-label="关闭" className="cursor-pointer rounded-lg p-1 text-muted-foreground hover:bg-secondary">
@@ -150,14 +150,14 @@ export function QuickInitModal({
             </div>
           </div>
 
-          {/* Step 2: Lesson Strategy */}
+          {/* Step 2: Page Strategy */}
           <div className="space-y-2">
-            <div className="font-semibold text-foreground">2. 每个会话如何切分为「讲（Lesson）」？</div>
+            <div className="font-semibold text-foreground">2. 每个会话如何拆分为「页面（Page）」？</div>
             <div className="space-y-1.5">
               {([
-                ["assistant-per-lesson", "每条助手回复建 1 讲（推荐）", "自动跳过用户提问 prompt，以每条 ChatGPT 回复的主标题独立建讲"],
-                ["qa-pair-per-lesson", "一问一答配对建 1 讲", "将相邻的「提问 + 回复」合并为同一讲中的 2 个内容块"],
-                ["whole-session-one-lesson", "整个会话合并为 1 讲", "适合整个会话都在反复打磨同一节课，将全部内容块放入同一讲"]
+                ["assistant-per-page", "每条助手回复建 1 页（推荐）", "自动跳过用户提问 prompt，以每条 ChatGPT 回复的主标题独立建页并拆解为可编辑块"],
+                ["qa-pair-per-page", "一问一答配对建 1 页", "将相邻的「提问 + 回复」合并到同一页，各自拆为可独立编辑的内容块"],
+                ["whole-session-one-page", "整个会话合并为 1 页", "适合整个会话围绕同一主题展开，将全部内容块依次排入同一页面"]
               ] as const).map(([key, title, desc]) => (
                 <label
                   key={key}
@@ -167,7 +167,7 @@ export function QuickInitModal({
                 >
                   <input
                     type="radio"
-                    name="lesson-strategy"
+                    name="page-strategy"
                     checked={strategy === key}
                     onChange={() => setStrategy(key)}
                     className="mt-0.5 accent-primary"
@@ -195,7 +195,7 @@ export function QuickInitModal({
         <div className="flex items-center justify-end gap-2 border-t border-border px-5 py-3">
           <Button variant="ghost" onClick={onClose}>取消</Button>
           <Button disabled={!selectedIds.length} onClick={handleConfirm}>
-            生成并追加到当前教材
+            生成并追加到当前项目
           </Button>
         </div>
       </div>

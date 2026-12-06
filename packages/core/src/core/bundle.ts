@@ -81,6 +81,9 @@ function extractPlainExcerpt(message: Message, splitMarkdown?: string, maxLen = 
       case "image":
         candidates.push(block.alt || "图片");
         break;
+      case "image-gallery":
+        candidates.push(block.images[0]?.alt || "图集");
+        break;
       case "link":
         candidates.push(block.label || block.href);
         break;
@@ -218,6 +221,12 @@ function prefixMessageAssets(message: Message, prefix: string): Message {
   const blocks = message.blocks.map((block) => {
     if (block.type === "image") {
       return { ...block, src: prefixAssetPath(block.src, prefix) };
+    }
+    if (block.type === "image-gallery") {
+      return {
+        ...block,
+        images: block.images.map((img) => ({ ...img, src: prefixAssetPath(img.src, prefix) }))
+      };
     }
     if (block.type === "markdown") {
       return { ...block, value: prefixMarkdownAssetLinks(block.value, prefix) };
@@ -1135,6 +1144,16 @@ function renderIdiomaticMdx(
           const alt = (block.alt || "").replace(/[\[\]\r\n]/g, " ");
           return `![${alt}](${toRelPath(src, relPrefix)})`;
         }
+        case "image-gallery": {
+          const imgs = block.images.map((img, idx) => ({
+            src: toRelPath(assetPaths.get(img.src) || img.src, relPrefix),
+            title: img.alt || `图片 ${idx + 1}`,
+            ...(img.sourceUrl ? { sourceUrl: img.sourceUrl } : {})
+          }));
+          if (!imgs.length) return "";
+          usedComponents.add("ImageGallery");
+          return `<ImageGallery layout={${JSON.stringify(block.layout || "bento")}} images={${JSON.stringify(imgs)}} />`;
+        }
         case "link": {
           const label = (block.label || block.href).replace(/[\[\]\r\n]/g, " ");
           return /^https?:\/\//i.test(block.href) ? `[${label}](${block.href})` : escapeMdxProse(label);
@@ -1192,6 +1211,14 @@ function collectAssets(document: ConversationDocument): {
       if (block.type === "image" && !paths.has(block.src)) {
         const asset = createExternalAsset(block.src, message.id, items.length);
         add(asset, [block.src, asset.id]);
+      }
+      if (block.type === "image-gallery") {
+        for (const img of block.images) {
+          if (img.src && !paths.has(img.src)) {
+            const asset = createExternalAsset(img.src, message.id, items.length);
+            add(asset, [img.src, asset.id]);
+          }
+        }
       }
       if (block.type === "markdown") {
         for (const markup of markdownSvgMarkup(block.value)) {

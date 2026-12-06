@@ -1,6 +1,6 @@
-import type { ExportAsset, SourceConversation, TextbookDocument } from "@core/contracts";
+import type { ExportAsset, SourceConversation, StudioProject } from "@core/contracts";
 
-const LAST_BOOK_KEY = "chatgpt-studio-last-book-id-v2";
+const LAST_PROJECT_KEY = "chatgpt-studio-last-project-id-v3";
 const REMOTE_TOKEN_KEY = "chatgpt-studio-remote-token-v1";
 
 export type StudioBackendMode = "local" | "desktop" | "remote" | "memory";
@@ -39,8 +39,8 @@ declare global {
 }
 
 const memorySources = new Map<string, SourceConversation>();
-const memoryBooks = new Map<string, TextbookDocument>();
-let memoryLastBookId: string | null = null;
+const memoryProjects = new Map<string, StudioProject>();
+let memoryLastProjectId: string | null = null;
 
 let detectedMode: StudioBackendMode | null = null;
 let cachedHealth: StudioHealthInfo | null = null;
@@ -260,17 +260,54 @@ async function uploadAssetsAndStripBinaries(sources: SourceConversation[]): Prom
   }));
 }
 
+export async function uploadImageAssetFile(file: File): Promise<{
+  src: string;
+  assetHash?: string;
+  dataUrl?: string;
+}> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const extMatch = /\.([a-zA-Z0-9]+)$/.exec(file.name);
+  const ext = (extMatch?.[1] || "png").toLowerCase();
+  const mime = file.type || (ext === "svg" ? "image/svg+xml" : `image/${ext === "jpg" ? "jpeg" : ext}`);
+  const hash = await sha256Hex(bytes);
+  const localPath = `assets/images/${hash.slice(0, 16)}.${ext}`;
+  const mode = await detectAndBootstrapBackend();
+
+  if (mode === "memory") {
+    let binary = "";
+    for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+      binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+    }
+    const dataUrl = `data:${mime};base64,${btoa(binary)}`;
+    return { src: dataUrl, assetHash: hash, dataUrl };
+  }
+
+  const bodyCopy = new Uint8Array(bytes.byteLength);
+  bodyCopy.set(bytes);
+  const res = await apiFetch(`/api/assets/${hash}`, {
+    method: "PUT",
+    headers: {
+      "Content-Type": mime,
+      "X-Asset-Mime": mime,
+      "X-Asset-Kind": mime.includes("svg") ? "svg" : "image"
+    },
+    body: bodyCopy
+  });
+  if (!res.ok) throw new Error(`图片上传失败 (${res.status})`);
+  return { src: localPath, assetHash: hash };
+}
+
 export async function loadStudioSnapshot(): Promise<{
   sources: SourceConversation[];
-  books: TextbookDocument[];
-  lastActiveBookId: string | null;
+  projects: StudioProject[];
+  lastActiveProjectId: string | null;
 }> {
   const mode = await detectAndBootstrapBackend();
   if (mode === "memory") {
     return {
       sources: Array.from(memorySources.values()).sort((a, b) => b.importedAt.localeCompare(a.importedAt)),
-      books: Array.from(memoryBooks.values()).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
-      lastActiveBookId: getLastActiveBookId()
+      projects: Array.from(memoryProjects.values()).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+      lastActiveProjectId: getLastActiveProjectId()
     };
   }
 
@@ -278,13 +315,13 @@ export async function loadStudioSnapshot(): Promise<{
   if (!res.ok) throw new Error(`loadSnapshot failed: ${res.status}`);
   const data = (await res.json()) as {
     sources?: SourceConversation[];
-    books?: TextbookDocument[];
-    lastActiveBookId?: string | null;
+    projects?: StudioProject[];
+    lastActiveProjectId?: string | null;
   };
   return {
     sources: data.sources || [],
-    books: data.books || [],
-    lastActiveBookId: data.lastActiveBookId ?? null
+    projects: data.projects || [],
+    lastActiveProjectId: data.lastActiveProjectId ?? null
   };
 }
 
@@ -330,56 +367,56 @@ export async function deleteSourceFromDb(id: string): Promise<void> {
   if (!res.ok) throw new Error(`deleteSource failed: ${res.status}`);
 }
 
-export async function saveBookToDb(book: TextbookDocument): Promise<void> {
+export async function saveProjectToDb(project: StudioProject): Promise<void> {
   const mode = await detectAndBootstrapBackend();
   if (mode === "memory") {
-    memoryBooks.set(book.id, book);
+    memoryProjects.set(project.id, project);
     return;
   }
-  const res = await apiFetch(`/api/books/${encodeURIComponent(book.id)}`, {
+  const res = await apiFetch(`/api/projects/${encodeURIComponent(project.id)}`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(book)
+    body: JSON.stringify(project)
   });
-  if (!res.ok) throw new Error(`saveBook failed: ${res.status}`);
+  if (!res.ok) throw new Error(`saveProject failed: ${res.status}`);
 }
 
-export async function deleteBookFromDb(id: string): Promise<void> {
+export async function deleteProjectFromDb(id: string): Promise<void> {
   const mode = await detectAndBootstrapBackend();
   if (mode === "memory") {
-    memoryBooks.delete(id);
+    memoryProjects.delete(id);
     return;
   }
-  const res = await apiFetch(`/api/books/${encodeURIComponent(id)}`, { method: "DELETE" });
-  if (!res.ok) throw new Error(`deleteBook failed: ${res.status}`);
+  const res = await apiFetch(`/api/projects/${encodeURIComponent(id)}`, { method: "DELETE" });
+  if (!res.ok) throw new Error(`deleteProject failed: ${res.status}`);
 }
 
-export function getLastActiveBookId(): string | null {
+export function getLastActiveProjectId(): string | null {
   try {
     if (typeof localStorage !== "undefined") {
-      return localStorage.getItem(LAST_BOOK_KEY) || memoryLastBookId;
+      return localStorage.getItem(LAST_PROJECT_KEY) || memoryLastProjectId;
     }
   } catch {
     // Ignore storage errors.
   }
-  return memoryLastBookId;
+  return memoryLastProjectId;
 }
 
-export function setLastActiveBookId(id: string | null): void {
-  memoryLastBookId = id;
+export function setLastActiveProjectId(id: string | null): void {
+  memoryLastProjectId = id;
   try {
     if (typeof localStorage !== "undefined") {
-      if (id) localStorage.setItem(LAST_BOOK_KEY, id);
-      else localStorage.removeItem(LAST_BOOK_KEY);
+      if (id) localStorage.setItem(LAST_PROJECT_KEY, id);
+      else localStorage.removeItem(LAST_PROJECT_KEY);
     }
   } catch {
     // Ignore storage errors.
   }
   if (detectedMode && detectedMode !== "memory") {
-    void apiFetch("/api/state/last-active-book", {
+    void apiFetch("/api/state/last-active-project", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ bookId: id })
+      body: JSON.stringify({ projectId: id })
     }).catch(() => undefined);
   }
 }

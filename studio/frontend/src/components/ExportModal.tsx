@@ -4,9 +4,9 @@ import type { ExportFormat, ExportSettings, ExportSplitMode } from "@core/contra
 import { Button } from "./ui";
 
 type ExportModalProps = {
-  bookTitle: string;
-  chapterCount: number;
-  lessonCount: number;
+  projectTitle: string;
+  sectionCount: number;
+  pageCount: number;
   initialSettings: ExportSettings;
   onExport: (format: ExportFormat, settings: ExportSettings) => void;
   onClose: () => void;
@@ -15,9 +15,9 @@ type ExportModalProps = {
 const FORMAT_CARDS: Array<{ id: ExportFormat; title: string; badge: string; desc: string }> = [
   {
     id: "html-package",
-    title: "离线 HTML 课程包",
+    title: "离线 HTML 交互包",
     badge: "高保真交互",
-    desc: "完整保留所有交互实验、图表、公式与高清原图，双击 index.html 即可离线阅读"
+    desc: "完整保留所有交互组件、图表、公式与高清原图，双击 index.html 即可离线阅读"
   },
   {
     id: "markdown-package",
@@ -39,25 +39,25 @@ const FORMAT_CARDS: Array<{ id: ExportFormat; title: string; badge: string; desc
   },
   {
     id: "source-package",
-    title: "教材无损工程源包 (-source.zip)",
+    title: "项目无损工程包 (-source.zip)",
     badge: "备份 / 迁移",
-    desc: "仅打包本教材结构与引用的原始会话及原图，可拖入任意 Studio 继续无损编辑"
+    desc: "打包本项目全部内容块、关联原始会话与本地图片，可拖入任意 Studio 继续无损编辑"
   }
 ];
 
 export function ExportModal({
-  bookTitle,
-  chapterCount,
-  lessonCount,
+  projectTitle,
+  sectionCount,
+  pageCount,
   initialSettings,
   onExport,
   onClose
 }: ExportModalProps) {
   const [format, setFormat] = useState<ExportFormat>("html-package");
   const [splitMode, setSplitMode] = useState<ExportSplitMode>(
-    initialSettings.splitMode === "single" || initialSettings.splitMode === "per-chapter"
+    initialSettings.splitMode === "single" || initialSettings.splitMode === "per-section"
       ? initialSettings.splitMode
-      : "per-lesson"
+      : "per-page"
   );
   const [includeIndex, setIncludeIndex] = useState(initialSettings.includeIndex);
 
@@ -78,9 +78,9 @@ export function ExportModal({
       >
         <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
           <div>
-            <h2 className="text-sm font-semibold text-foreground">导出《{bookTitle || "未命名教材"}》</h2>
+            <h2 className="text-sm font-semibold text-foreground">导出《{projectTitle || "未命名项目"}》</h2>
             <p className="mt-0.5 text-[11px] text-muted-foreground">
-              当前包含 {chapterCount} 章 · {lessonCount} 讲（已自动应用块级裁剪与正文改写）
+              当前包含 {sectionCount} 个分组 · {pageCount} 个页面（已自动跳过隐藏块并应用所有编辑）
             </p>
           </div>
           <button type="button" onClick={onClose} aria-label="关闭" className="cursor-pointer rounded-lg p-1 text-muted-foreground hover:bg-secondary">
@@ -116,15 +116,15 @@ export function ExportModal({
             </div>
           </div>
 
-          {/* File Granularity (hidden for source-package) */}
+          {/* File Granularity */}
           {format !== "source-package" && (
             <div className="space-y-2">
               <div className="font-semibold text-foreground">2. 选择文件拆分粒度</div>
               <div className="grid grid-cols-3 gap-2">
                 {([
-                  ["per-lesson", "按「讲」分文件", "每讲独立文件，多章自动建目录（推荐）"],
-                  ["per-chapter", "按「章」分文件", "每章合并为 1 个文件，适合长文阅读"],
-                  ["single", "整本单文件", "全部章与讲合并为 1 个文件"]
+                  ["per-page", "按「页面」分文件", "每页独立文件，多分组自动建目录（推荐）"],
+                  ["per-section", "按「分组」分文件", "每组合并为 1 个文件，适合长文阅读"],
+                  ["single", "合并单文件", "全部内容合并为 1 个文件"]
                 ] as const).map(([mode, label, desc]) => (
                   <button
                     key={mode}

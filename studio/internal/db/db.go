@@ -50,7 +50,7 @@ type SourceRecord struct {
 	Payload      json.RawMessage `json:"payload"`
 }
 
-type BookRecord struct {
+type ProjectRecord struct {
 	ID          string          `json:"id"`
 	Title       string          `json:"title"`
 	Description string          `json:"description"`
@@ -126,7 +126,7 @@ func (s *Store) migrate() error {
 			title,
 			content
 		);`,
-		`CREATE TABLE IF NOT EXISTS books (
+		`CREATE TABLE IF NOT EXISTS projects (
 			id TEXT PRIMARY KEY,
 			title TEXT NOT NULL DEFAULT '',
 			description TEXT NOT NULL DEFAULT '',
@@ -134,7 +134,7 @@ func (s *Store) migrate() error {
 			updated_at TEXT NOT NULL,
 			payload_json TEXT NOT NULL
 		);`,
-		`CREATE INDEX IF NOT EXISTS idx_books_updated_at ON books(updated_at DESC);`,
+		`CREATE INDEX IF NOT EXISTS idx_projects_updated_at ON projects(updated_at DESC);`,
 	}
 	for _, stmt := range stmts {
 		if _, err := s.db.Exec(stmt); err != nil {
@@ -205,12 +205,12 @@ func (s *Store) GetOrCreateInstanceID() (string, error) {
 	return instanceID, nil
 }
 
-func (s *Store) GetLastActiveBookID() (string, error) {
-	return s.GetMeta("last_active_book_id")
+func (s *Store) GetLastActiveProjectID() (string, error) {
+	return s.GetMeta("last_active_project_id")
 }
 
-func (s *Store) SetLastActiveBookID(id string) error {
-	return s.SetMeta("last_active_book_id", strings.TrimSpace(id))
+func (s *Store) SetLastActiveProjectID(id string) error {
+	return s.SetMeta("last_active_project_id", strings.TrimSpace(id))
 }
 
 // ---------- Tokens ----------
@@ -499,9 +499,9 @@ func (s *Store) DeleteSource(id string) error {
 	return tx.Commit()
 }
 
-// ---------- Books ----------
+// ---------- Projects ----------
 
-type bookEnvelope struct {
+type projectEnvelope struct {
 	ID          string `json:"id"`
 	Title       string `json:"title"`
 	Description string `json:"description"`
@@ -509,17 +509,17 @@ type bookEnvelope struct {
 	UpdatedAt   string `json:"updatedAt"`
 }
 
-func (s *Store) UpsertBook(id string, raw json.RawMessage) error {
-	var env bookEnvelope
+func (s *Store) UpsertProject(id string, raw json.RawMessage) error {
+	var env projectEnvelope
 	if err := json.Unmarshal(raw, &env); err != nil {
-		return fmt.Errorf("invalid book json: %w", err)
+		return fmt.Errorf("invalid project json: %w", err)
 	}
-	bookID := strings.TrimSpace(id)
-	if bookID == "" {
-		bookID = strings.TrimSpace(env.ID)
+	projectID := strings.TrimSpace(id)
+	if projectID == "" {
+		projectID = strings.TrimSpace(env.ID)
 	}
-	if bookID == "" {
-		return errors.New("book id is required")
+	if projectID == "" {
+		return errors.New("project id is required")
 	}
 	createdAt := env.CreatedAt
 	if createdAt == "" {
@@ -530,20 +530,20 @@ func (s *Store) UpsertBook(id string, raw json.RawMessage) error {
 		updatedAt = nowISO()
 	}
 	_, err := s.db.Exec(
-		`INSERT INTO books(id, title, description, created_at, updated_at, payload_json)
+		`INSERT INTO projects(id, title, description, created_at, updated_at, payload_json)
 		 VALUES(?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(id) DO UPDATE SET
 		   title = excluded.title,
 		   description = excluded.description,
 		   updated_at = excluded.updated_at,
 		   payload_json = excluded.payload_json`,
-		bookID, env.Title, env.Description, createdAt, updatedAt, string(raw),
+		projectID, env.Title, env.Description, createdAt, updatedAt, string(raw),
 	)
 	return err
 }
 
-func (s *Store) ListBooks() ([]json.RawMessage, error) {
-	rows, err := s.db.Query(`SELECT payload_json FROM books ORDER BY updated_at DESC`)
+func (s *Store) ListProjects() ([]json.RawMessage, error) {
+	rows, err := s.db.Query(`SELECT payload_json FROM projects ORDER BY updated_at DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -559,7 +559,7 @@ func (s *Store) ListBooks() ([]json.RawMessage, error) {
 	return out, rows.Err()
 }
 
-func (s *Store) DeleteBook(id string) error {
-	_, err := s.db.Exec(`DELETE FROM books WHERE id = ?`, id)
+func (s *Store) DeleteProject(id string) error {
+	_, err := s.db.Exec(`DELETE FROM projects WHERE id = ?`, id)
 	return err
 }

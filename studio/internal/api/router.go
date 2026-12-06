@@ -89,6 +89,8 @@ func (h *Handler) RejectPair(id string) (PairRequest, error) {
 func (h *Handler) registerRoutes() {
 	// Public health check for local discovery & remote connection testing
 	h.mux.HandleFunc("GET /api/health", h.handleHealth)
+	// Dedicated auth verification probe (decoupled from domain resource routes)
+	h.mux.HandleFunc("GET /api/auth/verify", h.requireAuth(h.handleAuthVerify))
 
 	// Local-only session bootstrap (never available in remote mode or to chrome-extension://)
 	h.mux.HandleFunc("GET /api/session/local", h.handleLocalSession)
@@ -116,11 +118,11 @@ func (h *Handler) registerRoutes() {
 	h.mux.HandleFunc("PUT /api/assets/{hash}", h.requireAuth(h.handlePutAsset))
 	h.mux.HandleFunc("GET /api/assets/{hash}", h.handleGetAsset)
 
-	// Books CRUD & state
-	h.mux.HandleFunc("GET /api/books", h.requireAuth(h.handleListBooks))
-	h.mux.HandleFunc("PUT /api/books/{id}", h.requireAuth(h.handleUpsertBook))
-	h.mux.HandleFunc("DELETE /api/books/{id}", h.requireAuth(h.handleDeleteBook))
-	h.mux.HandleFunc("PUT /api/state/last-active-book", h.requireAuth(h.handleSetLastActiveBook))
+	// Projects CRUD & state
+	h.mux.HandleFunc("GET /api/projects", h.requireAuth(h.handleListProjects))
+	h.mux.HandleFunc("PUT /api/projects/{id}", h.requireAuth(h.handleUpsertProject))
+	h.mux.HandleFunc("DELETE /api/projects/{id}", h.requireAuth(h.handleDeleteProject))
+	h.mux.HandleFunc("PUT /api/state/last-active-project", h.requireAuth(h.handleSetLastActiveProject))
 
 	// Pure backend streaming ZIP packager (zero rendering logic)
 	h.mux.HandleFunc("POST /api/export/zip", h.requireAuth(h.handleExportZip))
@@ -269,6 +271,16 @@ func (h *Handler) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	})
 }
 
+func (h *Handler) handleAuthVerify(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":         true,
+		"app":        config.AppID,
+		"version":    h.cfg.Version,
+		"instanceId": h.instanceID,
+		"mode":       string(h.cfg.Mode),
+	})
+}
+
 func (h *Handler) handleLocalSession(w http.ResponseWriter, r *http.Request) {
 	if h.cfg.Mode == config.ModeRemote || h.cfg.LocalSessionToken == "" {
 		writeJSONError(w, http.StatusNotFound, "NOT_AVAILABLE", "local session bootstrap disabled in remote mode")
@@ -411,24 +423,24 @@ func (h *Handler) handleGetSnapshot(w http.ResponseWriter, _ *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, "DB_ERROR", err.Error())
 		return
 	}
-	books, err := h.store.ListBooks()
+	projects, err := h.store.ListProjects()
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "DB_ERROR", err.Error())
 		return
 	}
-	lastBookID, err := h.store.GetLastActiveBookID()
+	lastProjectID, err := h.store.GetLastActiveProjectID()
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "DB_ERROR", err.Error())
 		return
 	}
-	var lastBook any = nil
-	if lastBookID != "" {
-		lastBook = lastBookID
+	var lastProject any = nil
+	if lastProjectID != "" {
+		lastProject = lastProjectID
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"sources":          sources,
-		"books":            books,
-		"lastActiveBookId": lastBook,
+		"sources":             sources,
+		"projects":            projects,
+		"lastActiveProjectId": lastProject,
 	})
 }
 
@@ -591,57 +603,57 @@ func (h *Handler) handleDeleteSource(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-func (h *Handler) handleListBooks(w http.ResponseWriter, _ *http.Request) {
-	books, err := h.store.ListBooks()
+func (h *Handler) handleListProjects(w http.ResponseWriter, _ *http.Request) {
+	projects, err := h.store.ListProjects()
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "DB_ERROR", err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"books": books})
+	writeJSON(w, http.StatusOK, map[string]any{"projects": projects})
 }
 
-func (h *Handler) handleUpsertBook(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) handleUpsertProject(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	raw, err := io.ReadAll(io.LimitReader(r.Body, 32<<20))
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, "READ_BODY_FAILED", err.Error())
 		return
 	}
-	if err := h.store.UpsertBook(id, json.RawMessage(raw)); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "UPSERT_BOOK_FAILED", err.Error())
+	if err := h.store.UpsertProject(id, json.RawMessage(raw)); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "UPSERT_PROJECT_FAILED", err.Error())
 		return
 	}
 	if h.onChanged != nil {
-		h.onChanged("books")
+		h.onChanged("projects")
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": id})
 }
 
-func (h *Handler) handleDeleteBook(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	if err := h.store.DeleteBook(id); err != nil {
+	if err := h.store.DeleteProject(id); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "DB_ERROR", err.Error())
 		return
 	}
 	if h.onChanged != nil {
-		h.onChanged("books")
+		h.onChanged("projects")
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-func (h *Handler) handleSetLastActiveBook(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) handleSetLastActiveProject(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		BookID *string `json:"bookId"`
+		ProjectID *string `json:"projectId"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "INVALID_JSON", err.Error())
 		return
 	}
 	val := ""
-	if body.BookID != nil {
-		val = *body.BookID
+	if body.ProjectID != nil {
+		val = *body.ProjectID
 	}
-	if err := h.store.SetLastActiveBookID(val); err != nil {
+	if err := h.store.SetLastActiveProjectID(val); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "DB_ERROR", err.Error())
 		return
 	}

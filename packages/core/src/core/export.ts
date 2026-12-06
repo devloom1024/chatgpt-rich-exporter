@@ -31,6 +31,7 @@ export function exportSelected(
       case "svg": return Boolean(block.markup.trim());
       case "link": return Boolean((block.label || block.href).trim());
       case "image": return Boolean(block.src.trim());
+      case "image-gallery": return block.images.some((img) => Boolean(img.src.trim()));
       case "table": return block.headers.length > 0 || block.rows.length > 0;
       case "unknown": return Boolean(block.fallback.trim());
     }
@@ -218,7 +219,7 @@ export function buildExportFilename(options: {
       return `${base}-markdown.zip`;
     case "markdown":
       if (
-        (options.splitMode === "per-message" || options.splitMode === "per-lesson" || options.splitMode === "per-chapter")
+        (options.splitMode === "per-message" || options.splitMode === "per-page" || options.splitMode === "per-section")
         && (options.selectedMessages?.length ?? 0) >= 2
       ) {
         return `${base}-markdown-files.zip`;

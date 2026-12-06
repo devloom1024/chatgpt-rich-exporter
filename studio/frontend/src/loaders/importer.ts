@@ -7,7 +7,7 @@ import {
   parseAnyZipToStudioImport,
   parseJsonToStudioImport,
   type StudioImportResult
-} from "@core/textbook-export";
+} from "@core/project-export";
 
 export async function importStudioFile(file: File): Promise<StudioImportResult> {
   const lower = file.name.toLowerCase();
@@ -112,6 +112,17 @@ export function hydrateDocumentWithAssets(
         if (block.type === "image") {
           const hit = urlMap[block.src] || urlMap[block.src.replace(/^\.\.?\//, "")];
           return hit ? { ...block, src: hit } : block;
+        }
+        if (block.type === "image-gallery") {
+          return {
+            ...block,
+            images: block.images.map((img) => {
+              const hit = urlMap[img.src]
+                || urlMap[img.src.replace(/^\.\.?\//, "")]
+                || (img.assetHash ? urlMap[img.assetHash] : undefined);
+              return hit ? { ...img, src: hit } : img;
+            })
+          };
         }
         if (block.type === "markdown") {
           let value = block.value;

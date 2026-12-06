@@ -1,25 +1,33 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   Archive,
+  ArrowDown,
+  ArrowUp,
   ChevronDown,
   ChevronRight,
   FilePlus2,
+  ImageUp,
+  Layers,
   Plus,
   RotateCcw,
+  Scissors,
   Search,
   Sparkles,
+  Star,
   Trash2,
   X
 } from "lucide-react";
 import type {
-  Block,
-  LessonBlock,
-  Message,
+  ImageGalleryLayout,
+  PageBlock,
+  PageCalloutBlock,
   SourceConversation,
-  TextbookDocument
+  StudioProject
 } from "@core/contracts";
 import { extractMessageTitle } from "@core/bundle";
-import { renderMarkdown } from "@core/render";
+import { MathFormula } from "@core/math";
+import { splitMarkdownIntoBlocks } from "@core/segments";
+import { uploadImageAssetFile } from "../storage/studio-db";
 import { Badge, Button, Input, Textarea } from "./ui";
 
 type RightDrawerProps = {
@@ -27,23 +35,30 @@ type RightDrawerProps = {
   onChangeTab: (tab: "sources" | "editor") => void;
   onClose: () => void;
   sources: SourceConversation[];
-  allBooks: TextbookDocument[];
-  currentBook: TextbookDocument;
-  activeLessonId: string | null;
-  activeChapterId: string | null;
-  editingBlock?: { lessonId: string; block: LessonBlock };
+  allProjects: StudioProject[];
+  currentProject: StudioProject;
+  activePageId: string | null;
+  assetUrlMap: Record<string, string>;
+  editingBlock?: { pageId: string; block: PageBlock };
   onExportSourcesPack: () => void;
-  onQuickCreateChapterFromSource: (source: SourceConversation) => void;
+  onQuickCreateSectionFromSource: (source: SourceConversation) => void;
   onDeleteSource: (sourceId: string) => void;
-  onAddMessageToCurrentLesson: (source: SourceConversation, messageId: string) => void;
-  onAddMessageAsNewLesson: (source: SourceConversation, messageId: string) => void;
-  onUpdateMarkdownBlock: (lessonId: string, blockId: string, title: string | undefined, markdown: string) => void;
-  onUpdateMessageRefBlocks: (lessonId: string, blockId: string, blocks: Block[] | undefined) => void;
-  onResetBlockExclusions: (lessonId: string, blockId: string) => void;
+  onAddMessageToCurrentPage: (source: SourceConversation, messageId: string) => void;
+  onAddMessageAsNewPage: (source: SourceConversation, messageId: string) => void;
+  onUpdateBlock: (pageId: string, blockId: string, updater: (block: PageBlock) => PageBlock) => void;
+  onRestoreBlock: (pageId: string, blockId: string) => void;
+  onSplitMarkdownBlock: (pageId: string, blockId: string) => void;
+  onSplitGalleryBlock: (pageId: string, blockId: string) => void;
+  onConvertBlockToEditable: (pageId: string, blockId: string) => void;
 };
 
-function messageToMarkdown(message: Message): string {
-  return renderMarkdown([message]).replace(/^## (?:user|assistant|system|未知角色)\n\n/, "").trim();
+function markModified<T extends PageBlock>(block: T): T {
+  if (!block.origin) return block;
+  if (block.origin.isModified) return block;
+  return {
+    ...block,
+    origin: { ...block.origin, isModified: true }
+  };
 }
 
 export function RightDrawer({
@@ -51,49 +66,56 @@ export function RightDrawer({
   onChangeTab,
   onClose,
   sources,
-  allBooks,
-  currentBook,
-  activeLessonId,
+  allProjects,
+  currentProject,
+  activePageId,
+  assetUrlMap,
   editingBlock,
   onExportSourcesPack,
-  onQuickCreateChapterFromSource,
+  onQuickCreateSectionFromSource,
   onDeleteSource,
-  onAddMessageToCurrentLesson,
-  onAddMessageAsNewLesson,
-  onUpdateMarkdownBlock,
-  onUpdateMessageRefBlocks,
-  onResetBlockExclusions
+  onAddMessageToCurrentPage,
+  onAddMessageAsNewPage,
+  onUpdateBlock,
+  onRestoreBlock,
+  onSplitMarkdownBlock,
+  onSplitGalleryBlock,
+  onConvertBlockToEditable
 }: RightDrawerProps) {
   const [search, setSearch] = useState("");
   const [expandedSourceIds, setExpandedSourceIds] = useState<Record<string, boolean>>({});
+  const [showSvgSource, setShowSvgSource] = useState(false);
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const galleryUploadRef = useRef<HTMLInputElement | null>(null);
 
-  const citedInCurrentBook = useMemo(() => {
+  const citedInCurrentProject = useMemo(() => {
     const set = new Set<string>();
-    for (const ch of currentBook.chapters) {
-      for (const l of ch.lessons) {
-        for (const b of l.blocks) {
-          if (b.kind === "message-ref") set.add(`${b.conversationId}::${b.messageId}`);
+    for (const sec of currentProject.sections) {
+      for (const p of sec.pages) {
+        for (const b of p.blocks) {
+          if (b.origin) set.add(`${b.origin.conversationId}::${b.origin.messageId}`);
         }
       }
     }
     return set;
-  }, [currentBook]);
+  }, [currentProject]);
 
   const referenceCountBySource = useMemo(() => {
     const map = new Map<string, number>();
-    for (const b of allBooks) {
-      const seenInBook = new Set<string>();
-      for (const ch of b.chapters) {
-        for (const l of ch.lessons) {
-          for (const blk of l.blocks) {
-            if (blk.kind === "message-ref") seenInBook.add(blk.conversationId);
+    for (const proj of allProjects) {
+      const seenInProj = new Set<string>();
+      for (const sec of proj.sections) {
+        for (const p of sec.pages) {
+          for (const blk of p.blocks) {
+            if (blk.origin?.conversationId) seenInProj.add(blk.origin.conversationId);
           }
         }
       }
-      for (const srcId of seenInBook) map.set(srcId, (map.get(srcId) || 0) + 1);
+      for (const srcId of seenInProj) map.set(srcId, (map.get(srcId) || 0) + 1);
     }
     return map;
-  }, [allBooks]);
+  }, [allProjects]);
 
   const filteredSources = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -108,18 +130,60 @@ export function RightDrawer({
     setExpandedSourceIds((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
-  // Resolve editing block source message if in editor tab
-  const editingSourceMsg = useMemo(() => {
-    if (!editingBlock || editingBlock.block.kind !== "message-ref") return undefined;
-    const { conversationId, messageId } = editingBlock.block;
-    const src = sources.find((s) => s.id === conversationId);
-    return src?.document.messages.find((m) => m.id === messageId);
+  const editingOriginSourceExists = useMemo(() => {
+    const origin = editingBlock?.block.origin;
+    if (!origin) return false;
+    const src = sources.find((s) => s.id === origin.conversationId);
+    return Boolean(src?.document.messages.some((m) => m.id === origin.messageId));
   }, [editingBlock, sources]);
 
-  const editingIsDil = Boolean(editingSourceMsg?.interactive?.kind === "dil" && editingSourceMsg.interactive.code);
+  const handleReplaceImage = async (file: File, pageId: string, blockId: string) => {
+    setUploadingImage(true);
+    try {
+      const uploaded = await uploadImageAssetFile(file);
+      onUpdateBlock(pageId, blockId, (blk) => {
+        if (blk.kind !== "image") return blk;
+        return markModified({
+          ...blk,
+          src: uploaded.src,
+          ...(uploaded.assetHash ? { assetHash: uploaded.assetHash } : {})
+        });
+      });
+    } finally {
+      setUploadingImage(false);
+    }
+  };
+
+  const handleAppendGalleryImages = async (files: FileList, pageId: string, blockId: string) => {
+    setUploadingImage(true);
+    try {
+      const added: Array<{ src: string; assetHash?: string; alt: string }> = [];
+      for (const file of Array.from(files)) {
+        const uploaded = await uploadImageAssetFile(file);
+        added.push({
+          src: uploaded.src,
+          ...(uploaded.assetHash ? { assetHash: uploaded.assetHash } : {}),
+          alt: file.name.replace(/\.[^.]+$/, "")
+        });
+      }
+      if (!added.length) return;
+      onUpdateBlock(pageId, blockId, (blk) => {
+        if (blk.kind !== "image-gallery") return blk;
+        return markModified({
+          ...blk,
+          images: [...blk.images, ...added]
+        });
+      });
+    } finally {
+      setUploadingImage(false);
+    }
+  };
+
+  const block = editingBlock?.block;
+  const pageId = editingBlock?.pageId;
 
   return (
-    <aside className="flex h-full w-90 shrink-0 flex-col border-l border-border bg-card/80">
+    <aside className="flex h-full w-92 shrink-0 flex-col border-l border-border bg-card/80">
       {/* Drawer header tabs */}
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-2">
         <div className="flex items-center gap-1 rounded-full bg-muted p-0.5">
@@ -186,13 +250,13 @@ export function RightDrawer({
             {filteredSources.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-border px-4 py-10 text-center text-xs text-muted-foreground">
                 {sources.length === 0
-                  ? "素材库为空。导入的会话只会存入这里，不会自动打乱教材目录。"
+                  ? "素材库为空。导入的会话会以只读归档形式存于此处，随时可拆解加入任意项目。"
                   : "没有匹配的素材会话"}
               </div>
             ) : (
               filteredSources.map((src) => {
                 const expanded = Boolean(expandedSourceIds[src.id]);
-                const refBooks = referenceCountBySource.get(src.id) || 0;
+                const refProjects = referenceCountBySource.get(src.id) || 0;
                 const selectedSet = src.selectedMessageIds?.length ? new Set(src.selectedMessageIds) : null;
 
                 return (
@@ -215,16 +279,16 @@ export function RightDrawer({
                         <div className="mt-1 flex flex-wrap items-center gap-1.5 pl-5 text-[10.5px] text-muted-foreground">
                           <span>{src.document.messages.length} 条消息</span>
                           {selectedSet && <span>· 已选 {selectedSet.size}</span>}
-                          {refBooks > 0 && <span>· 引用 {refBooks} 本</span>}
+                          {refProjects > 0 && <span>· 关联 {refProjects} 个项目</span>}
                         </div>
                       </button>
 
                       <div className="flex shrink-0 items-center gap-0.5 pt-0.5">
                         <button
                           type="button"
-                          onClick={() => onQuickCreateChapterFromSource(src)}
-                          title="将此会话一键转为当前教材新章节"
-                          aria-label="转为新章"
+                          onClick={() => onQuickCreateSectionFromSource(src)}
+                          title="将此会话一键转为当前项目新分组"
+                          aria-label="转为新分组"
                           className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
                         >
                           <Sparkles className="size-3.5" />
@@ -234,7 +298,7 @@ export function RightDrawer({
                           title="删除此素材"
                           aria-label="删除此素材"
                           onClick={() => {
-                            if (refBooks > 0 && !window.confirm(`此会话正被 ${refBooks} 本教材引用，删除后对应引用块将失效，确定删除吗？`)) {
+                            if (refProjects > 0 && !window.confirm(`此会话曾被导入到 ${refProjects} 个项目中。删除原始素材不会破坏项目里已拆解的内容，但将无法再「恢复原文」。确定删除吗？`)) {
                               return;
                             }
                             onDeleteSource(src.id);
@@ -249,7 +313,7 @@ export function RightDrawer({
                     {expanded && (
                       <div className="space-y-1 border-t border-border/70 p-2">
                         {src.document.messages.map((msg, idx) => {
-                          const isCited = citedInCurrentBook.has(`${src.id}::${msg.id}`);
+                          const isCited = citedInCurrentProject.has(`${src.id}::${msg.id}`);
                           const isPicked = selectedSet ? selectedSet.has(msg.id) : false;
                           const title = extractMessageTitle(msg).slice(0, 48);
 
@@ -267,7 +331,7 @@ export function RightDrawer({
                                   {isPicked && <Badge className="px-1.5 py-0 text-[9.5px]">原勾选</Badge>}
                                   {isCited && (
                                     <Badge className="border-emerald-500/20 bg-emerald-500/10 px-1.5 py-0 text-[9.5px] text-emerald-700 dark:text-emerald-300">
-                                      已引用
+                                      已加入
                                     </Badge>
                                   )}
                                 </div>
@@ -278,21 +342,21 @@ export function RightDrawer({
                                   variant="secondary"
                                   size="sm"
                                   className="h-6 flex-1 gap-1 px-2 text-[10.5px]"
-                                  disabled={!activeLessonId}
-                                  onClick={() => onAddMessageToCurrentLesson(src, msg.id)}
-                                  title={activeLessonId ? "将此消息追加为当前讲的一个内容块" : "请先在左侧选择或新建一讲"}
+                                  disabled={!activePageId}
+                                  onClick={() => onAddMessageToCurrentPage(src, msg.id)}
+                                  title={activePageId ? "将此消息拆解为原子块并追加到当前页" : "请先在左侧选择或新建页面"}
                                 >
                                   <Plus className="size-3" />
-                                  <span>加入本讲</span>
+                                  <span>加入本页</span>
                                 </Button>
                                 <Button
                                   variant="outline"
                                   size="sm"
                                   className="h-6 flex-1 gap-1 px-2 text-[10.5px]"
-                                  onClick={() => onAddMessageAsNewLesson(src, msg.id)}
+                                  onClick={() => onAddMessageAsNewPage(src, msg.id)}
                                 >
                                   <FilePlus2 className="size-3" />
-                                  <span>独立建讲</span>
+                                  <span>独立建页</span>
                                 </Button>
                               </div>
                             </div>
@@ -308,120 +372,740 @@ export function RightDrawer({
         </div>
       )}
 
-      {/* Tab B: Live Block Editor */}
+      {/* Tab B: Atomic Block Editor */}
       {tab === "editor" && (
-        <div className="flex min-h-0 flex-1 flex-col p-4">
-          {!editingBlock ? (
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-4">
+          {!block || !pageId ? (
             <div className="flex flex-1 flex-col items-center justify-center text-center text-xs text-muted-foreground">
-              <p>点击中间画布任意内容块右上角的「编辑」</p>
-              <p className="mt-1 text-[11px]">支持实时改写 Markdown 正文，改动即时同步到左侧预览</p>
-            </div>
-          ) : editingBlock.block.kind === "markdown" ? (
-            <div className="flex min-h-0 flex-1 flex-col space-y-3">
-              <div className="space-y-1">
-                <label className="text-[11px] font-medium text-muted-foreground" htmlFor="note-title-input">
-                  笔记小标题（可选）
-                </label>
-                <Input
-                  id="note-title-input"
-                  value={editingBlock.block.title || ""}
-                  onChange={(e) => onUpdateMarkdownBlock(
-                    editingBlock.lessonId,
-                    editingBlock.block.id,
-                    e.target.value || undefined,
-                    editingBlock.block.kind === "markdown" ? editingBlock.block.markdown : ""
-                  )}
-                  placeholder="例如：本讲导语 / 课后思考"
-                  className="w-full"
-                />
-              </div>
-              <div className="flex min-h-0 flex-1 flex-col space-y-1">
-                <span className="text-[11px] font-medium text-muted-foreground">Markdown 内容（实时同步）</span>
-                <div className="min-h-0 flex-1 overflow-hidden rounded-xl border border-input bg-background">
-                  <Textarea
-                    value={editingBlock.block.markdown}
-                    onChange={(e) => onUpdateMarkdownBlock(
-                      editingBlock.lessonId,
-                      editingBlock.block.id,
-                      editingBlock.block.kind === "markdown" ? editingBlock.block.title : undefined,
-                      e.target.value
-                    )}
-                    aria-label="编辑笔记 Markdown"
-                    spellCheck={false}
-                    className="p-3 text-xs leading-5"
-                  />
-                </div>
-              </div>
+              <p>点击或双击画布中任意内容块即可编辑</p>
+              <p className="mt-1 text-[11px]">支持按块精准改写 Markdown、代码、公式、表格、提示卡片与媒体属性</p>
             </div>
           ) : (
             <div className="flex min-h-0 flex-1 flex-col space-y-3">
-              <div className="rounded-xl border border-border bg-background/80 p-3 text-xs space-y-1.5">
-                <div className="font-semibold text-foreground">引用来源信息</div>
-                <div className="text-[11px] text-muted-foreground">
-                  会话：{(() => {
-                    const convId = editingBlock.block.conversationId;
-                    return sources.find((s) => s.id === convId)?.document.title || convId;
-                  })()}
-                </div>
-                {(editingBlock.block.excludedSegments?.length ?? 0) > 0 && (
-                  <div className="flex items-center justify-between pt-1">
-                    <span className="text-[11px] text-destructive">
-                      已裁剪 {editingBlock.block.excludedSegments!.length} 个段落
-                    </span>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="h-6 gap-1 px-2 text-[11px]"
-                      onClick={() => onResetBlockExclusions(editingBlock.lessonId, editingBlock.block.id)}
-                    >
-                      <RotateCcw className="size-3" />
-                      <span>恢复裁剪</span>
-                    </Button>
-                  </div>
-                )}
-              </div>
-
-              {editingIsDil ? (
-                <div className="rounded-xl border border-border bg-muted/40 p-3.5 text-xs leading-5 text-muted-foreground">
-                  该内容块包含 ChatGPT 交互式 DIL 实验组件。请直接在中间画布悬停并点击段落或卡片右上角的剔除按钮进行非破坏性裁剪；如需重排，可直接调整块顺序或补充手写导语块。
-                </div>
-              ) : editingSourceMsg ? (
-                <div className="flex min-h-0 flex-1 flex-col space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-medium text-muted-foreground">
-                      改写正文（不影响素材库原文）
-                    </span>
-                    {editingBlock.block.editedBlocks && (
+              {/* Origin provenance bar */}
+              {block.origin && (
+                <div className="rounded-xl border border-border bg-background/80 p-3 text-xs space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-foreground">来源溯源</span>
+                    {block.origin.isModified && editingOriginSourceExists && (
                       <Button
                         variant="outline"
                         size="sm"
                         className="h-6 gap-1 px-2 text-[11px]"
-                        onClick={() => onUpdateMessageRefBlocks(editingBlock.lessonId, editingBlock.block.id, undefined)}
+                        onClick={() => onRestoreBlock(pageId, block.id)}
                       >
                         <RotateCcw className="size-3" />
                         <span>恢复原文</span>
                       </Button>
                     )}
                   </div>
-                  <div className="min-h-0 flex-1 overflow-hidden rounded-xl border border-input bg-background">
-                    <Textarea
-                      value={messageToMarkdown({
-                        ...editingSourceMsg,
-                        blocks: editingBlock.block.editedBlocks || editingSourceMsg.blocks
-                      })}
-                      onChange={(e) => onUpdateMessageRefBlocks(
-                        editingBlock.lessonId,
-                        editingBlock.block.id,
-                        [{ type: "markdown", value: e.target.value }]
+                  <div className="truncate text-[11px] text-muted-foreground">
+                    会话：{sources.find((s) => s.id === block.origin!.conversationId)?.document.title
+                      || block.origin.sourceTitle
+                      || block.origin.conversationId}
+                  </div>
+                  {!editingOriginSourceExists && (
+                    <div className="text-[10.5px] text-muted-foreground">
+                      原始会话已从素材库移除，本块内容已独立保存不受影响。
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* 1. Markdown Block Editor */}
+              {block.kind === "markdown" && (
+                <div className="flex min-h-0 flex-1 flex-col space-y-3">
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-medium text-muted-foreground" htmlFor="md-title-input">
+                      块小标题（可选）
+                    </label>
+                    <Input
+                      id="md-title-input"
+                      value={block.title || ""}
+                      onChange={(e) => onUpdateBlock(pageId, block.id, (b) =>
+                        b.kind === "markdown" ? markModified({ ...b, title: e.target.value || undefined }) : b
                       )}
-                      aria-label="改写消息 Markdown"
-                      spellCheck={false}
-                      className="p-3 text-xs leading-5"
+                      placeholder="例如：本节导语 / 核心总结"
+                      className="w-full"
                     />
                   </div>
+                  <div className="flex min-h-0 flex-1 flex-col space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-medium text-muted-foreground">Markdown 正文（实时同步）</span>
+                      {splitMarkdownIntoBlocks(block.markdown).length > 1 && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="h-6 gap-1 px-2 text-[11px]"
+                          onClick={() => onSplitMarkdownBlock(pageId, block.id)}
+                          title="按段落拆分为多个独立内容块"
+                        >
+                          <Scissors className="size-3" />
+                          <span>拆分为多块</span>
+                        </Button>
+                      )}
+                    </div>
+                    <div className="min-h-60 flex-1 overflow-hidden rounded-xl border border-input bg-background">
+                      <Textarea
+                        value={block.markdown}
+                        onChange={(e) => onUpdateBlock(pageId, block.id, (b) =>
+                          b.kind === "markdown" ? markModified({ ...b, markdown: e.target.value }) : b
+                        )}
+                        aria-label="编辑 Markdown 内容"
+                        spellCheck={false}
+                        className="p-3 text-xs leading-5"
+                      />
+                    </div>
+                  </div>
                 </div>
-              ) : (
-                <div className="text-xs text-destructive">无法定位原始消息</div>
+              )}
+
+              {/* 2. Code Block Editor */}
+              {block.kind === "code" && (
+                <div className="flex min-h-0 flex-1 flex-col space-y-3">
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-medium text-muted-foreground" htmlFor="code-lang-input">
+                        语言标识
+                      </label>
+                      <Input
+                        id="code-lang-input"
+                        value={block.language || ""}
+                        onChange={(e) => onUpdateBlock(pageId, block.id, (b) =>
+                          b.kind === "code" ? markModified({ ...b, language: e.target.value || undefined }) : b
+                        )}
+                        placeholder="如 typescript / python"
+                        className="w-full"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-medium text-muted-foreground" htmlFor="code-file-input">
+                        文件名 / 标题（可选）
+                      </label>
+                      <Input
+                        id="code-file-input"
+                        value={block.filename || ""}
+                        onChange={(e) => onUpdateBlock(pageId, block.id, (b) =>
+                          b.kind === "code" ? markModified({ ...b, filename: e.target.value || undefined }) : b
+                        )}
+                        placeholder="如 main.ts"
+                        className="w-full"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex min-h-0 flex-1 flex-col space-y-1">
+                    <span className="text-[11px] font-medium text-muted-foreground">代码源码</span>
+                    <div className="min-h-60 flex-1 overflow-hidden rounded-xl border border-input bg-background">
+                      <Textarea
+                        value={block.code}
+                        onChange={(e) => onUpdateBlock(pageId, block.id, (b) =>
+                          b.kind === "code" ? markModified({ ...b, code: e.target.value }) : b
+                        )}
+                        aria-label="编辑代码块源码"
+                        spellCheck={false}
+                        className="p-3 font-mono text-xs leading-5"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* 3. Formula Block Editor */}
+              {block.kind === "formula" && (
+                <div className="flex min-h-0 flex-1 flex-col space-y-3">
+                  <div className="space-y-1">
+                    <span className="text-[11px] font-medium text-muted-foreground">LaTeX 公式表达式</span>
+                    <div className="h-36 overflow-hidden rounded-xl border border-input bg-background">
+                      <Textarea
+                        value={block.latex}
+                        onChange={(e) => onUpdateBlock(pageId, block.id, (b) =>
+                          b.kind === "formula" ? markModified({ ...b, latex: e.target.value }) : b
+                        )}
+                        aria-label="编辑 LaTeX 公式"
+                        spellCheck={false}
+                        placeholder="例如：\int_0^\infty e^{-x^2}\,dx = \frac{\sqrt{\pi}}{2}"
+                        className="p-3 font-mono text-xs leading-5"
+                      />
+                    </div>
+                  </div>
+                  <div className="space-y-1">
+                    <span className="text-[11px] font-medium text-muted-foreground">KaTeX 实时预览</span>
+                    <div className="min-h-20 overflow-x-auto rounded-xl border border-border bg-background/80 p-3">
+                      {block.latex.trim() ? (
+                        <MathFormula value={block.latex} display="block" />
+                      ) : (
+                        <p className="text-center text-xs text-muted-foreground">输入 LaTeX 公式以查看预览</p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* 4. Structured Table Editor */}
+              {block.kind === "table" && (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium text-muted-foreground">
+                      表格数据 ({block.rows.length} 行 × {block.headers.length} 列)
+                    </span>
+                    <div className="flex items-center gap-1">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-6 px-2 text-[11px]"
+                        onClick={() => onUpdateBlock(pageId, block.id, (b) => {
+                          if (b.kind !== "table") return b;
+                          return markModified({
+                            ...b,
+                            headers: [...b.headers, `列 ${b.headers.length + 1}`],
+                            rows: b.rows.map((r) => [...r, ""])
+                          });
+                        })}
+                      >
+                        + 列
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-6 px-2 text-[11px]"
+                        onClick={() => onUpdateBlock(pageId, block.id, (b) => {
+                          if (b.kind !== "table") return b;
+                          return markModified({
+                            ...b,
+                            rows: [...b.rows, b.headers.map(() => "")]
+                          });
+                        })}
+                      >
+                        + 行
+                      </Button>
+                    </div>
+                  </div>
+
+                  <div className="overflow-x-auto rounded-xl border border-border bg-background p-2">
+                    <table className="w-full border-collapse text-xs">
+                      <thead>
+                        <tr>
+                          {block.headers.map((header, colIdx) => (
+                            <th key={colIdx} className="p-1">
+                              <div className="flex items-center gap-1">
+                                <Input
+                                  value={header}
+                                  onChange={(e) => onUpdateBlock(pageId, block.id, (b) => {
+                                    if (b.kind !== "table") return b;
+                                    const nextHeaders = [...b.headers];
+                                    nextHeaders[colIdx] = e.target.value;
+                                    return markModified({ ...b, headers: nextHeaders });
+                                  })}
+                                  className="h-7 min-w-20 px-2 text-xs font-semibold"
+                                />
+                                {block.headers.length > 1 && (
+                                  <button
+                                    type="button"
+                                    title="删除此列"
+                                    onClick={() => onUpdateBlock(pageId, block.id, (b) => {
+                                      if (b.kind !== "table") return b;
+                                      return markModified({
+                                        ...b,
+                                        headers: b.headers.filter((_, i) => i !== colIdx),
+                                        rows: b.rows.map((r) => r.filter((_, i) => i !== colIdx))
+                                      });
+                                    })}
+                                    className="cursor-pointer rounded p-0.5 text-muted-foreground hover:text-destructive"
+                                  >
+                                    <X className="size-3" />
+                                  </button>
+                                )}
+                              </div>
+                            </th>
+                          ))}
+                          <th className="w-6" />
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {block.rows.map((row, rowIdx) => (
+                          <tr key={rowIdx}>
+                            {block.headers.map((_, colIdx) => (
+                              <td key={colIdx} className="p-1">
+                                <Input
+                                  value={row[colIdx] || ""}
+                                  onChange={(e) => onUpdateBlock(pageId, block.id, (b) => {
+                                    if (b.kind !== "table") return b;
+                                    const nextRows = b.rows.map((r, rIdx) => {
+                                      if (rIdx !== rowIdx) return r;
+                                      const copy = [...r];
+                                      copy[colIdx] = e.target.value;
+                                      return copy;
+                                    });
+                                    return markModified({ ...b, rows: nextRows });
+                                  })}
+                                  className="h-7 min-w-20 px-2 text-xs"
+                                />
+                              </td>
+                            ))}
+                            <td className="p-1 text-center">
+                              <button
+                                type="button"
+                                title="删除此行"
+                                onClick={() => onUpdateBlock(pageId, block.id, (b) => {
+                                  if (b.kind !== "table") return b;
+                                  return markModified({ ...b, rows: b.rows.filter((_, i) => i !== rowIdx) });
+                                })}
+                                className="cursor-pointer rounded p-1 text-muted-foreground hover:text-destructive"
+                              >
+                                <Trash2 className="size-3" />
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {/* 5. Callout Block Editor */}
+              {block.kind === "callout" && (
+                <div className="flex min-h-0 flex-1 flex-col space-y-3">
+                  <div className="space-y-1">
+                    <span className="text-[11px] font-medium text-muted-foreground">卡片类型</span>
+                    <div className="grid grid-cols-4 gap-1">
+                      {([
+                        ["note", "笔记"],
+                        ["tip", "提示"],
+                        ["info", "说明"],
+                        ["warning", "注意"]
+                      ] as Array<[NonNullable<PageCalloutBlock["variant"]>, string]>).map(([variant, label]) => (
+                        <button
+                          key={variant}
+                          type="button"
+                          onClick={() => onUpdateBlock(pageId, block.id, (b) =>
+                            b.kind === "callout" ? markModified({ ...b, variant }) : b
+                          )}
+                          className={`cursor-pointer rounded-lg border py-1 text-[11px] font-medium transition-colors ${
+                            (block.variant || "note") === variant
+                              ? "border-primary bg-secondary text-foreground"
+                              : "border-border bg-background text-muted-foreground hover:text-foreground"
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-medium text-muted-foreground" htmlFor="callout-title-input">
+                      卡片标题（可选）
+                    </label>
+                    <Input
+                      id="callout-title-input"
+                      value={block.title || ""}
+                      onChange={(e) => onUpdateBlock(pageId, block.id, (b) =>
+                        b.kind === "callout" ? markModified({ ...b, title: e.target.value || undefined }) : b
+                      )}
+                      placeholder="例如：核心结论 / 思考题"
+                      className="w-full"
+                    />
+                  </div>
+                  <div className="flex min-h-0 flex-1 flex-col space-y-1">
+                    <span className="text-[11px] font-medium text-muted-foreground">卡片正文（Markdown）</span>
+                    <div className="min-h-52 flex-1 overflow-hidden rounded-xl border border-input bg-background">
+                      <Textarea
+                        value={block.markdown}
+                        onChange={(e) => onUpdateBlock(pageId, block.id, (b) =>
+                          b.kind === "callout" ? markModified({ ...b, markdown: e.target.value }) : b
+                        )}
+                        aria-label="编辑提示卡片正文"
+                        spellCheck={false}
+                        className="p-3 text-xs leading-5"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* 6. Image Block Editor */}
+              {block.kind === "image" && (
+                <div className="space-y-3">
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-medium text-muted-foreground" htmlFor="img-alt-input">
+                      替代文本（Alt）
+                    </label>
+                    <Input
+                      id="img-alt-input"
+                      value={block.alt}
+                      onChange={(e) => onUpdateBlock(pageId, block.id, (b) =>
+                        b.kind === "image" ? markModified({ ...b, alt: e.target.value }) : b
+                      )}
+                      placeholder="图片描述"
+                      className="w-full"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-medium text-muted-foreground" htmlFor="img-caption-input">
+                      图注（可选）
+                    </label>
+                    <Input
+                      id="img-caption-input"
+                      value={block.caption || ""}
+                      onChange={(e) => onUpdateBlock(pageId, block.id, (b) =>
+                        b.kind === "image" ? markModified({ ...b, caption: e.target.value || undefined }) : b
+                      )}
+                      placeholder="显示在图片下方的说明文字"
+                      className="w-full"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <span className="text-[11px] font-medium text-muted-foreground">替换图片文件</span>
+                    <input
+                      ref={imageInputRef}
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) void handleReplaceImage(file, pageId, block.id);
+                        e.target.value = "";
+                      }}
+                    />
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={uploadingImage}
+                      className="w-full gap-1.5"
+                      onClick={() => imageInputRef.current?.click()}
+                    >
+                      <ImageUp className="size-3.5" />
+                      <span>{uploadingImage ? "上传中…" : "选择本地图片替换"}</span>
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {/* 6.5 Image Gallery Block Editor */}
+              {block.kind === "image-gallery" && (
+                <div className="space-y-3">
+                  <div className="space-y-1">
+                    <span className="text-[11px] font-medium text-muted-foreground">图集排版方式</span>
+                    <div className="grid grid-cols-3 gap-1">
+                      {([
+                        ["bento", "Bento 拼图"],
+                        ["grid", "双列宫格"],
+                        ["stack", "纵向排列"]
+                      ] as Array<[ImageGalleryLayout, string]>).map(([layoutKey, label]) => (
+                        <button
+                          key={layoutKey}
+                          type="button"
+                          onClick={() => onUpdateBlock(pageId, block.id, (b) =>
+                            b.kind === "image-gallery" ? markModified({ ...b, layout: layoutKey }) : b
+                          )}
+                          className={`cursor-pointer rounded-lg border py-1.5 text-[11px] font-medium transition-colors ${
+                            block.layout === layoutKey
+                              ? "border-primary bg-secondary text-foreground"
+                              : "border-border bg-background text-muted-foreground hover:text-foreground"
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-medium text-muted-foreground" htmlFor="gallery-caption-input">
+                      图集总说明（可选）
+                    </label>
+                    <Input
+                      id="gallery-caption-input"
+                      value={block.caption || ""}
+                      onChange={(e) => onUpdateBlock(pageId, block.id, (b) =>
+                        b.kind === "image-gallery" ? markModified({ ...b, caption: e.target.value || undefined }) : b
+                      )}
+                      placeholder="显示在图集下方的统一说明"
+                      className="w-full"
+                    />
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-medium text-muted-foreground">
+                        图集图片 ({block.images.length} 张 · 第 1 张为主图)
+                      </span>
+                      <input
+                        ref={galleryUploadRef}
+                        type="file"
+                        accept="image/*"
+                        multiple
+                        className="hidden"
+                        onChange={(e) => {
+                          if (e.target.files?.length) void handleAppendGalleryImages(e.target.files, pageId, block.id);
+                          e.target.value = "";
+                        }}
+                      />
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={uploadingImage}
+                        className="h-6 gap-1 px-2 text-[10.5px]"
+                        onClick={() => galleryUploadRef.current?.click()}
+                      >
+                        <ImageUp className="size-3" />
+                        <span>{uploadingImage ? "上传中…" : "+ 添加图片"}</span>
+                      </Button>
+                    </div>
+
+                    <div className="max-h-72 space-y-1.5 overflow-y-auto pr-0.5">
+                      {block.images.map((img, idx) => {
+                        const thumbUrl = assetUrlMap[img.src]
+                          || assetUrlMap[img.src.replace(/^\.\.?\//, "")]
+                          || (img.assetHash ? assetUrlMap[img.assetHash] : undefined)
+                          || img.src;
+                        return (
+                          <div
+                            key={`${img.src}-${idx}`}
+                            className="flex items-center gap-2 rounded-xl border border-border bg-background/80 p-1.5"
+                          >
+                            <div className="relative h-11 w-14 shrink-0 overflow-hidden rounded-lg bg-muted">
+                              <img src={thumbUrl} alt={img.alt} className="h-full w-full object-cover" referrerPolicy="no-referrer" />
+                              {idx === 0 && (
+                                <span className="absolute left-0.5 top-0.5 rounded bg-black/70 px-1 py-0 text-[9px] font-medium text-white">
+                                  主图
+                                </span>
+                              )}
+                            </div>
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <Input
+                                value={img.alt}
+                                onChange={(e) => onUpdateBlock(pageId, block.id, (b) => {
+                                  if (b.kind !== "image-gallery") return b;
+                                  const nextImgs = b.images.map((item, i) => (i === idx ? { ...item, alt: e.target.value } : item));
+                                  return markModified({ ...b, images: nextImgs });
+                                })}
+                                placeholder={`图片 ${idx + 1} 描述`}
+                                className="h-6 w-full px-1.5 text-[11px]"
+                              />
+                              <div className="flex items-center gap-0.5">
+                                {idx > 0 && (
+                                  <button
+                                    type="button"
+                                    title="设为第 1 张主图"
+                                    onClick={() => onUpdateBlock(pageId, block.id, (b) => {
+                                      if (b.kind !== "image-gallery") return b;
+                                      const copy = [...b.images];
+                                      const [picked] = copy.splice(idx, 1);
+                                      if (!picked) return b;
+                                      copy.unshift(picked);
+                                      return markModified({ ...b, images: copy });
+                                    })}
+                                    className="inline-flex cursor-pointer items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] text-muted-foreground hover:bg-secondary hover:text-foreground"
+                                  >
+                                    <Star className="size-2.5" />
+                                    <span>主图</span>
+                                  </button>
+                                )}
+                                {idx > 0 && (
+                                  <button
+                                    type="button"
+                                    title="上移"
+                                    onClick={() => onUpdateBlock(pageId, block.id, (b) => {
+                                      if (b.kind !== "image-gallery") return b;
+                                      const copy = [...b.images];
+                                      const [m] = copy.splice(idx, 1);
+                                      copy.splice(idx - 1, 0, m!);
+                                      return markModified({ ...b, images: copy });
+                                    })}
+                                    className="cursor-pointer rounded p-0.5 text-muted-foreground hover:bg-secondary hover:text-foreground"
+                                  >
+                                    <ArrowUp className="size-3" />
+                                  </button>
+                                )}
+                                {idx < block.images.length - 1 && (
+                                  <button
+                                    type="button"
+                                    title="下移"
+                                    onClick={() => onUpdateBlock(pageId, block.id, (b) => {
+                                      if (b.kind !== "image-gallery") return b;
+                                      const copy = [...b.images];
+                                      const [m] = copy.splice(idx, 1);
+                                      copy.splice(idx + 1, 0, m!);
+                                      return markModified({ ...b, images: copy });
+                                    })}
+                                    className="cursor-pointer rounded p-0.5 text-muted-foreground hover:bg-secondary hover:text-foreground"
+                                  >
+                                    <ArrowDown className="size-3" />
+                                  </button>
+                                )}
+                                {block.images.length > 1 && (
+                                  <button
+                                    type="button"
+                                    title="从图集中删除此图"
+                                    onClick={() => onUpdateBlock(pageId, block.id, (b) => {
+                                      if (b.kind !== "image-gallery") return b;
+                                      return markModified({ ...b, images: b.images.filter((_, i) => i !== idx) });
+                                    })}
+                                    className="ml-auto cursor-pointer rounded p-0.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                                  >
+                                    <Trash2 className="size-3" />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {block.images.length > 1 && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="w-full gap-1.5 text-xs"
+                      onClick={() => onSplitGalleryBlock(pageId, block.id)}
+                    >
+                      <Scissors className="size-3.5" />
+                      <span>拆分为 {block.images.length} 个独立图片块</span>
+                    </Button>
+                  )}
+                </div>
+              )}
+
+              {/* 7. SVG Block Editor */}
+              {block.kind === "svg" && (
+                <div className="space-y-3">
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-medium text-muted-foreground" htmlFor="svg-title-input">
+                      图形标题（可选）
+                    </label>
+                    <Input
+                      id="svg-title-input"
+                      value={block.title || ""}
+                      onChange={(e) => onUpdateBlock(pageId, block.id, (b) =>
+                        b.kind === "svg" ? markModified({ ...b, title: e.target.value || undefined }) : b
+                      )}
+                      placeholder="例如：架构示意图"
+                      className="w-full"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-medium text-muted-foreground" htmlFor="svg-caption-input">
+                      图注说明（可选）
+                    </label>
+                    <Input
+                      id="svg-caption-input"
+                      value={block.caption || ""}
+                      onChange={(e) => onUpdateBlock(pageId, block.id, (b) =>
+                        b.kind === "svg" ? markModified({ ...b, caption: e.target.value || undefined }) : b
+                      )}
+                      placeholder="显示在图形下方的说明"
+                      className="w-full"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setShowSvgSource((v) => !v)}
+                      className="flex items-center gap-1 text-[11px] font-medium text-muted-foreground hover:text-foreground cursor-pointer"
+                    >
+                      {showSvgSource ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+                      <span>高级：编辑 SVG XML 源码</span>
+                    </button>
+                    {showSvgSource && (
+                      <div className="h-56 overflow-hidden rounded-xl border border-input bg-background">
+                        <Textarea
+                          value={block.markup}
+                          onChange={(e) => onUpdateBlock(pageId, block.id, (b) =>
+                            b.kind === "svg" ? markModified({ ...b, markup: e.target.value }) : b
+                          )}
+                          aria-label="编辑 SVG 源码"
+                          spellCheck={false}
+                          className="p-3 font-mono text-[11px] leading-4"
+                        />
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* 8. DIL Interactive Widget (v1: keep interactive widget intact) */}
+              {block.kind === "dil-widget" && (
+                <div className="space-y-3">
+                  <div className="rounded-xl border border-border bg-muted/40 p-3.5 text-xs leading-5 text-muted-foreground">
+                    此内容块为独立的 ChatGPT 交互式 DIL 组件。为保证交互逻辑完整性，当前版本不支持修改组件内部控件代码；你可以调整它的标题、说明、排序，或将其隐藏/删除。
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-medium text-muted-foreground" htmlFor="widget-title-input">
+                      组件标题（可选）
+                    </label>
+                    <Input
+                      id="widget-title-input"
+                      value={block.title || ""}
+                      onChange={(e) => onUpdateBlock(pageId, block.id, (b) =>
+                        b.kind === "dil-widget" ? markModified({ ...b, title: e.target.value || undefined }) : b
+                      )}
+                      placeholder="组件标题"
+                      className="w-full"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-medium text-muted-foreground" htmlFor="widget-caption-input">
+                      下方说明文字（可选）
+                    </label>
+                    <Input
+                      id="widget-caption-input"
+                      value={block.caption || ""}
+                      onChange={(e) => onUpdateBlock(pageId, block.id, (b) =>
+                        b.kind === "dil-widget" ? markModified({ ...b, caption: e.target.value || undefined }) : b
+                      )}
+                      placeholder="补充操作指引或说明"
+                      className="w-full"
+                    />
+                  </div>
+                  <div className="pt-1">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="w-full gap-1.5 text-xs"
+                      onClick={() => onConvertBlockToEditable(pageId, block.id)}
+                    >
+                      <Layers className="size-3.5" />
+                      <span>转为静态可编辑块（移除交互）</span>
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {/* 9. MathML Block */}
+              {block.kind === "mathml" && (
+                <div className="space-y-3">
+                  <div className="rounded-xl border border-border bg-muted/40 p-3.5 text-xs leading-5 text-muted-foreground">
+                    此公式来自原始 DOM MathML 标记，不建议直接手改 XML。如需修改，可将其转换为 LaTeX 公式块后重写。
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="w-full gap-1.5"
+                    onClick={() => onConvertBlockToEditable(pageId, block.id)}
+                  >
+                    <span>转换为 LaTeX 公式块</span>
+                  </Button>
+                </div>
+              )}
+
+              {/* 10. Unknown Component Block */}
+              {block.kind === "unknown" && (
+                <div className="space-y-3">
+                  <div className="rounded-xl border border-border bg-muted/40 p-3.5 text-xs leading-5 text-muted-foreground">
+                    未适配组件（<code className="font-mono">{block.component}</code>）。你可以隐藏或删除它，或转为普通 Markdown 块手动补写内容。
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="w-full gap-1.5"
+                    onClick={() => onConvertBlockToEditable(pageId, block.id)}
+                  >
+                    <span>转换为 Markdown 块</span>
+                  </Button>
+                </div>
               )}
             </div>
           )}

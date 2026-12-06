@@ -1,5 +1,5 @@
-import type { ClientDefinedWidgetData, InteractiveData } from "./contracts";
-import { splitDilTopLevelFragment } from "./segments";
+import type { ClientDefinedWidgetData, GalleryImageItem, ImageGalleryLayout, InteractiveData } from "./contracts";
+import { pruneUnreferencedAppData, splitDilTopLevelFragment } from "./segments";
 
 export type SplitTarget = "mdx" | "markdown";
 
@@ -875,4 +875,381 @@ export function splitDilToMarkdown(
   options: Omit<SplitDilOptions, "target"> = {}
 ): MdxSplitResult | null {
   return splitDilToIdiomaticMdx(messageId, interactive, { ...options, target: "markdown" });
+}
+
+export type AtomicBlockPayload =
+  | { kind: "markdown"; title?: string; markdown: string }
+  | { kind: "code"; language?: string; code: string; filename?: string }
+  | { kind: "formula"; latex: string; display?: "block" }
+  | { kind: "table"; headers: string[]; rows: string[][] }
+  | { kind: "callout"; variant?: "note" | "tip" | "info" | "warning"; title?: string; markdown: string }
+  | { kind: "image"; src: string; assetHash?: string; alt: string; caption?: string }
+  | { kind: "image-gallery"; layout: ImageGalleryLayout; images: GalleryImageItem[]; caption?: string }
+  | { kind: "svg"; markup: string; assetHash?: string; title?: string; caption?: string }
+  | { kind: "dil-widget"; title?: string; caption?: string; interactive: InteractiveData };
+
+export type DecomposedDilSegment = {
+  segmentIndex: number;
+  payload: AtomicBlockPayload;
+};
+
+function extractStructuredTable(
+  node: VNode,
+  appData: Record<string, unknown> | undefined
+): { headers: string[]; rows: string[][] } | null {
+  const rows = node.children.filter((c): c is VNode => isVNode(c) && c.tag === "table-row");
+  if (!rows.length) return null;
+  const used = new Set<string>();
+  const matrix = rows.map((row) =>
+    row.children
+      .filter((c): c is VNode => isVNode(c) && c.tag === "table-cell")
+      .map((cell) =>
+        cell.children
+          .map((c) => renderInlineMarkdown(c, appData, used, "markdown"))
+          .join("")
+          .replace(/\r?\n/g, " ")
+          .trim()
+      )
+  );
+  if (!matrix.length || !matrix[0]?.length) return null;
+  const colCount = Math.max(...matrix.map((r) => r.length));
+  const pad = (r: string[]) => Array.from({ length: colCount }, (_, idx) => r[idx] || "");
+  return {
+    headers: pad(matrix[0]!),
+    rows: matrix.slice(1).map(pad)
+  };
+}
+
+function normalizeAssetKey(src: string): string {
+  return src.trim().replace(/^\.\.?\//, "");
+}
+
+function lookupAssetHash(src: string, assetHashByPath?: Map<string, string>): string | undefined {
+  if (!assetHashByPath) return undefined;
+  return assetHashByPath.get(src.trim()) || assetHashByPath.get(normalizeAssetKey(src));
+}
+
+export function decomposeDilToAtomicBlocks(
+  interactive: InteractiveData,
+  options: {
+    assetHashByPath?: Map<string, string>;
+    fallbackTitle?: string;
+  } = {}
+): DecomposedDilSegment[] | null {
+  if (!interactive.code) return null;
+  const split = splitTopLevelFragment(interactive.code);
+  if (!split) return null;
+
+  let vnodes: VChild[] | null = null;
+  try {
+    vnodes = evaluateDilToVNodes(interactive);
+  } catch {
+    return null;
+  }
+  if (!vnodes || vnodes.length !== split.expressions.length) return null;
+
+  const segments: DecomposedDilSegment[] = [];
+  let widgetCounter = 0;
+
+  for (let i = 0; i < vnodes.length; i += 1) {
+    const node = vnodes[i];
+    const expr = split.expressions[i];
+    if (!node || !expr) continue;
+
+    // 1. Direct code block or ChatGPT client-defined code widget
+    if (isVNode(node) && node.tag === "code-block") {
+      const code = plainTextOf(node);
+      const language = typeof node.props.language === "string" ? node.props.language : undefined;
+      if (code.trim()) {
+        segments.push({
+          segmentIndex: i,
+          payload: { kind: "code", code, ...(language ? { language } : {}) }
+        });
+      }
+      continue;
+    }
+    if (isVNode(node) && node.tag === "__chatgptClientDefinedWidget") {
+      const invocationId = typeof node.props.invocationId === "string" ? node.props.invocationId : "";
+      const widget = invocationId ? interactive.clientDefinedWidgets?.[invocationId] : undefined;
+      if (widget && typeof widget.content === "string") {
+        segments.push({
+          segmentIndex: i,
+          payload: {
+            kind: "code",
+            code: widget.content,
+            ...(widget.language ? { language: widget.language } : {})
+          }
+        });
+        continue;
+      }
+    }
+
+    // 2. Block math
+    if (isVNode(node) && node.tag === "math" && node.props.block) {
+      const latex = (typeof node.props.value === "string" ? node.props.value : plainTextOf(node)).trim();
+      if (latex) {
+        segments.push({
+          segmentIndex: i,
+          payload: { kind: "formula", latex, display: "block" }
+        });
+      }
+      continue;
+    }
+
+    // 3. Structured table
+    if (isVNode(node) && node.tag === "table") {
+      const tbl = extractStructuredTable(node, interactive.appData);
+      if (tbl) {
+        segments.push({
+          segmentIndex: i,
+          payload: { kind: "table", headers: tbl.headers, rows: tbl.rows }
+        });
+        continue;
+      }
+    }
+
+    // 4. Single AsyncImage
+    if (isVNode(node) && node.tag === "AsyncImage") {
+      const state = resolveComponentState(interactive.appData, node.props);
+      const first = extractResolvedImages(state)[0];
+      if (first) {
+        const alt = (first.title || String(node.props.query || "")).replace(/[\[\]\r\n]/g, " ").trim();
+        const assetHash = lookupAssetHash(first.src, options.assetHashByPath);
+        segments.push({
+          segmentIndex: i,
+          payload: {
+            kind: "image",
+            src: normalizeAssetKey(first.src).startsWith("assets/") ? normalizeAssetKey(first.src) : first.src,
+            ...(assetHash ? { assetHash } : {}),
+            alt
+          }
+        });
+        continue;
+      }
+    }
+
+    // 4.5 Multi-image AsyncImageGroup -> first-class editable image-gallery block (preserves Bento/Grid + Lightbox!)
+    if (isVNode(node) && node.tag === "AsyncImageGroup") {
+      const state = resolveComponentState(interactive.appData, node.props);
+      const resolved = extractResolvedImages(state);
+      if (resolved.length > 0) {
+        const rawLayout = String(state?.layout || node.props.layout || "bento").toLowerCase();
+        const layout: ImageGalleryLayout = rawLayout === "grid" || rawLayout === "pair"
+          ? "grid"
+          : rawLayout === "stack"
+            ? "stack"
+            : "bento";
+        const images: GalleryImageItem[] = resolved.map((img, idx) => {
+          const norm = normalizeAssetKey(img.src);
+          const src = norm.startsWith("assets/") ? norm : img.src;
+          const assetHash = lookupAssetHash(img.src, options.assetHashByPath);
+          const alt = (img.title || `图片 ${idx + 1}`).replace(/[\[\]\r\n]/g, " ").trim();
+          return {
+            src,
+            ...(assetHash ? { assetHash } : {}),
+            alt,
+            ...(img.sourceUrl ? { sourceUrl: img.sourceUrl } : {})
+          };
+        });
+        if (images.length === 1) {
+          const only = images[0]!;
+          segments.push({
+            segmentIndex: i,
+            payload: {
+              kind: "image",
+              src: only.src,
+              ...(only.assetHash ? { assetHash: only.assetHash } : {}),
+              alt: only.alt
+            }
+          });
+        } else {
+          segments.push({
+            segmentIndex: i,
+            payload: {
+              kind: "image-gallery",
+              layout,
+              images
+            }
+          });
+        }
+        continue;
+      }
+    }
+
+    // 5. Direct SVG
+    if (isVNode(node) && node.tag === "svg") {
+      segments.push({
+        segmentIndex: i,
+        payload: { kind: "svg", markup: serializeSvgNode(node, true) }
+      });
+      continue;
+    }
+
+    const isInteractive = hasInteractiveDescendant(node);
+    const isContainer = isVNode(node) && (node.tag === "card" || node.tag === "box" || node.tag === "grid");
+    const svgCount = countNodes(node, (n) => n.tag === "svg");
+    const isVisualContainer = isContainer && (node.tag === "grid" || hasVisualLayout(node));
+
+    // 6. Interactive or complex visual DIL card -> self-contained dil-widget block (intact)
+    if (isInteractive || isVisualContainer) {
+      widgetCounter += 1;
+      const titleNode = findFirstNode(node, (n) => n.tag === "title");
+      const title = titleNode
+        ? plainTextOf(titleNode).trim()
+        : (isInteractive ? `交互组件 ${widgetCounter}` : `可视化卡片 ${widgetCounter}`);
+      const widgetCode = buildWidgetCode(split.preamble, expr);
+      const widgetConstants = pruneConstantsForExpression(split.preamble, expr, interactive.constants);
+      const widgetAppData = pruneUnreferencedAppData(interactive.appData, widgetCode, widgetConstants);
+      const widgetInteractive: InteractiveData = {
+        kind: "dil",
+        code: widgetCode,
+        constants: widgetConstants,
+        ...(interactive.requiredComponents?.length ? { requiredComponents: [...interactive.requiredComponents] } : {}),
+        ...(widgetAppData ? { appData: widgetAppData } : {}),
+        ...(interactive.clientDefinedWidgets ? { clientDefinedWidgets: interactive.clientDefinedWidgets } : {})
+      };
+      segments.push({
+        segmentIndex: i,
+        payload: {
+          kind: "dil-widget",
+          title,
+          interactive: widgetInteractive
+        }
+      });
+      continue;
+    }
+
+    // 7. Container with a single SVG diagram -> editable SVG block
+    if (isContainer && svgCount === 1) {
+      const svgNode = findFirstNode(node, (n) => n.tag === "svg");
+      if (svgNode) {
+        const titleNode = findFirstNode(node, (n) => n.tag === "title");
+        const captionNode = findFirstNode(node, (n) => n.tag === "caption");
+        const title = titleNode ? plainTextOf(titleNode).trim() : undefined;
+        const caption = captionNode ? plainTextOf(captionNode).trim() : undefined;
+        segments.push({
+          segmentIndex: i,
+          payload: {
+            kind: "svg",
+            markup: serializeSvgNode(svgNode, true),
+            ...(title ? { title } : {}),
+            ...(caption ? { caption } : {})
+          }
+        });
+        continue;
+      }
+    }
+
+    // 8. Static card -> editable Callout block
+    if (isVNode(node) && node.tag === "card") {
+      const used = new Set<string>();
+      const titleNode = node.children.find((c): c is VNode => isVNode(c) && c.tag === "title");
+      const title = titleNode ? plainTextOf(titleNode).trim() : undefined;
+      const bodyChildren = titleNode ? node.children.filter((c) => c !== titleNode) : node.children;
+      const bodyMd = bodyChildren
+        .map((c) => renderStaticBlockMarkdown(c, interactive.appData, used, "markdown", interactive.clientDefinedWidgets))
+        .filter(Boolean)
+        .join("\n\n")
+        .trim();
+      if (title || bodyMd) {
+        segments.push({
+          segmentIndex: i,
+          payload: {
+            kind: "callout",
+            variant: "note",
+            ...(title ? { title } : {}),
+            markdown: bodyMd || title || ""
+          }
+        });
+      }
+      continue;
+    }
+
+    // 9. Static markdown (headings, paragraphs, lists, dividers, captions, etc.)
+    const used = new Set<string>();
+    const md = renderStaticBlockMarkdown(node, interactive.appData, used, "markdown", interactive.clientDefinedWidgets).trim();
+    if (md) {
+      segments.push({
+        segmentIndex: i,
+        payload: { kind: "markdown", markdown: md }
+      });
+    }
+  }
+
+  return segments.length > 0 ? segments : null;
+}
+
+export function flattenDilWidgetToStaticBlocks(
+  interactive: InteractiveData,
+  options: { title?: string } = {}
+): AtomicBlockPayload[] {
+  const out: AtomicBlockPayload[] = [];
+  let vnodes: VChild[] | null = null;
+  try {
+    vnodes = evaluateDilToVNodes(interactive);
+  } catch {
+    vnodes = null;
+  }
+
+  if (vnodes && vnodes.length > 0) {
+    const svgAssets: ExtractedSvgAsset[] = [];
+    for (const node of vnodes) {
+      if (!isVNode(node)) {
+        const txt = plainTextOf(node).trim();
+        if (txt) out.push({ kind: "markdown", markdown: txt });
+        continue;
+      }
+      const barMd = !hasInteractiveDescendant(node) ? tryRenderBarChartAsMarkdown(node) : null;
+      if (barMd) {
+        out.push({ kind: "markdown", markdown: barMd });
+        continue;
+      }
+      const svgCount = countNodes(node, (n) => n.tag === "svg");
+      if (svgCount === 1) {
+        const svgNode = findFirstNode(node, (n) => n.tag === "svg");
+        const titleNode = findFirstNode(node, (n) => n.tag === "title");
+        const captionNode = findFirstNode(node, (n) => n.tag === "caption");
+        if (svgNode) {
+          out.push({
+            kind: "svg",
+            markup: serializeSvgNode(svgNode, true),
+            ...(titleNode ? { title: plainTextOf(titleNode).trim() } : options.title ? { title: options.title } : {}),
+            ...(captionNode ? { caption: plainTextOf(captionNode).trim() } : {})
+          });
+          continue;
+        }
+      }
+      const calloutText = renderInteractiveCardAsObsidianCallout(
+        node,
+        interactive.appData,
+        svgAssets,
+        "widget",
+        false,
+        interactive.clientDefinedWidgets
+      );
+      const cleaned = calloutText
+        .replace(/^>\s*\[!\w+\]\s*[^\n]*\n?/, "")
+        .replace(/^>\s?/gm, "")
+        .trim();
+      const titleNode = findFirstNode(node, (n) => n.tag === "title");
+      const title = titleNode ? plainTextOf(titleNode).trim() : options.title;
+      out.push({
+        kind: "callout",
+        variant: "note",
+        ...(title ? { title } : {}),
+        markdown: cleaned || "（由交互组件转换）"
+      });
+    }
+  }
+
+  if (out.length === 0) {
+    out.push({
+      kind: "callout",
+      variant: "note",
+      ...(options.title ? { title: options.title } : {}),
+      markdown: interactive.fallbackMarkdown?.trim() || "（由交互组件转换）"
+    });
+  }
+
+  return out;
 }
