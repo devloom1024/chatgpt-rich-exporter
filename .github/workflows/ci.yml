@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   verify-and-package:
-    name: Typecheck, Test (TS + Go) & Build Artifacts
+    name: Typecheck, Test & Build Extension ZIP
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
