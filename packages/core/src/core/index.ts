@@ -1,3 +1,4 @@
+export * from "./adapters";
 export * from "./bundle";
 export * from "./contracts";
 export * from "./document";

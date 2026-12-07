@@ -2,20 +2,34 @@ import type {
   ConversationDocument,
   ExportAsset,
   Message,
-  ParseResult
+  ParseResult,
+  SourceContentKind,
+  SourceProvider
 } from "./contracts";
+
+export type CreateDocumentOptions = {
+  provider?: SourceProvider;
+  contentKind?: SourceContentKind;
+  providerMeta?: Record<string, unknown>;
+};
 
 export function createConversationDocument(
   url: string,
   title: string,
   result: ParseResult,
-  assets: ExportAsset[] = []
+  assets: ExportAsset[] = [],
+  options: CreateDocumentOptions = {}
 ): ConversationDocument {
+  const provider = options.provider ?? result.provider;
+  const contentKind = options.contentKind ?? result.contentKind;
   return {
     id: conversationId(url, title),
     title,
     sourceUrl: url,
     source: result.source,
+    ...(provider ? { provider } : {}),
+    ...(contentKind ? { contentKind } : {}),
+    ...(options.providerMeta ? { providerMeta: options.providerMeta } : {}),
     messages: result.messages,
     assets,
     metadata: {
