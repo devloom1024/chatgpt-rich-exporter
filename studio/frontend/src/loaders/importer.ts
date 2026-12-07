@@ -76,7 +76,7 @@ export function buildAssetUrlMap(assets: ExportAsset[]): Record<string, string> 
 
 function rewriteInteractiveUrls(interactive: InteractiveData, urlMap: Record<string, string>): InteractiveData {
   if (!interactive.appData) return interactive;
-  const cloned = JSON.parse(JSON.stringify(interactive)) as InteractiveData;
+  const cloned = structuredClone(interactive);
   const results = (cloned.appData?.opGenui as Record<string, unknown> | undefined)?.componentResults as Record<string, unknown> | undefined;
   if (results && typeof results === "object") {
     for (const entry of Object.values(results)) {

@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { ConversationDocument, MessageExclusions } from "@core/contracts";
 import { DIL_RUNTIME_CSS } from "@core/dil-runtime";
 import { splitDilToIdiomaticMdx, type MdxSplitResult, type SplitTarget } from "@core/mdx-splitter";
 import { clearMessageExclusions, toggleMessageExclusion } from "@core/segments";
+import { LONG_TASK_BUDGET_MS, yieldToMain } from "@core/yield";
 import { ConversationPreview, EXPORT_PAGE_CSS, type PreviewTrimConfig } from "@runtime/ConversationPreview";
 
 type SandboxMessage =
@@ -37,9 +38,14 @@ function SandboxApp() {
   const [showTrimControls, setShowTrimControls] = useState(true);
   const [hideExcluded, setHideExcluded] = useState(false);
   const [emptyMessage, setEmptyMessage] = useState("请在消息列表中勾选需要导出的消息");
+  const parentOriginRef = useRef("*");
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
+      if (window.parent && window.parent !== window && event.source !== window.parent) return;
+      if (event.origin && event.origin !== "null") {
+        parentOriginRef.current = event.origin;
+      }
       const payload = event.data as SandboxMessage | undefined;
       if (!payload || typeof payload !== "object") return;
       if (payload.type === "RENDER_PREVIEW" && payload.document) {
@@ -58,7 +64,8 @@ function SandboxApp() {
       if (payload.type === "SCROLL_TO_MESSAGE" && payload.messageId) {
         const target = Array.from(document.querySelectorAll<HTMLElement>("[data-message-id]"))
           .find((el) => el.getAttribute("data-message-id") === payload.messageId);
-        target?.scrollIntoView({ behavior: "smooth", block: "start" });
+        const reduceMotion = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+        target?.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
         return;
       }
       if (payload.type === "CLEAR_PREVIEW") {
@@ -67,26 +74,35 @@ function SandboxApp() {
         return;
       }
       if (payload.type === "SPLIT_MDX" && payload.requestId && payload.document) {
-        const results: Record<string, MdxSplitResult | null> = {};
         const target: SplitTarget = payload.target || "mdx";
         const extractSvgFiles = payload.extractSvgFiles ?? true;
         const assetPrefix = payload.assetPrefix ?? "./";
-        let nextWidgetIndex = 1;
-        for (const message of payload.document.messages || []) {
-          if (message.interactive?.kind === "dil" && message.interactive.code) {
-            const split = splitDilToIdiomaticMdx(message.id, message.interactive, {
-              target,
-              widgetStartIndex: nextWidgetIndex,
-              extractSvgFiles,
-              assetPrefix
-            });
-            results[message.id] = split;
-            if (split) nextWidgetIndex += split.widgetAssets.length;
+        const requestId = payload.requestId;
+        const messages = payload.document.messages || [];
+        void (async () => {
+          const results: Record<string, MdxSplitResult | null> = {};
+          let nextWidgetIndex = 1;
+          let deadline = performance.now() + LONG_TASK_BUDGET_MS;
+          for (const message of messages) {
+            if (message.interactive?.kind === "dil" && message.interactive.code) {
+              const split = splitDilToIdiomaticMdx(message.id, message.interactive, {
+                target,
+                widgetStartIndex: nextWidgetIndex,
+                extractSvgFiles,
+                assetPrefix
+              });
+              results[message.id] = split;
+              if (split) nextWidgetIndex += split.widgetAssets.length;
+              if (performance.now() >= deadline) {
+                await yieldToMain();
+                deadline = performance.now() + LONG_TASK_BUDGET_MS;
+              }
+            }
           }
-        }
-        if (window.parent && window.parent !== window) {
-          window.parent.postMessage({ type: "SPLIT_MDX_RESULT", requestId: payload.requestId, results }, "*");
-        }
+          if (window.parent && window.parent !== window) {
+            window.parent.postMessage({ type: "SPLIT_MDX_RESULT", requestId, results }, parentOriginRef.current);
+          }
+        })();
       }
     };
 
@@ -100,14 +116,14 @@ function SandboxApp() {
   const handleToggleSegment = useCallback((messageId: string, segmentIndex: number) => {
     setExclusions((current) => toggleMessageExclusion(current, messageId, segmentIndex));
     if (window.parent && window.parent !== window) {
-      window.parent.postMessage({ type: "TOGGLE_SEGMENT_EXCLUSION", messageId, segmentIndex }, "*");
+      window.parent.postMessage({ type: "TOGGLE_SEGMENT_EXCLUSION", messageId, segmentIndex }, parentOriginRef.current);
     }
   }, []);
 
   const handleResetMessage = useCallback((messageId: string) => {
     setExclusions((current) => clearMessageExclusions(current, messageId));
     if (window.parent && window.parent !== window) {
-      window.parent.postMessage({ type: "RESET_MESSAGE_EXCLUSIONS", messageId }, "*");
+      window.parent.postMessage({ type: "RESET_MESSAGE_EXCLUSIONS", messageId }, parentOriginRef.current);
     }
   }, []);
 

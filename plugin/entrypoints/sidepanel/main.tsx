@@ -17,7 +17,14 @@ import {
   Trash2,
   X
 } from "lucide-react";
-import { Button, Checkbox, Select } from "../../src/components/ui";
+import { Button } from "@ui/button";
+import { Checkbox } from "@ui/checkbox";
+import { Input } from "@ui/input";
+import { NativeSelect, NativeSelectOption } from "@ui/native-select";
+import { Progress, ProgressLabel, ProgressValue } from "@ui/progress";
+import { Tabs, TabsList, TabsTrigger } from "@ui/tabs";
+import { Textarea } from "@ui/textarea";
+import { yieldToMain } from "@core/yield";
 import {
   serializeSourcesForTransport,
   type PairStartResult,
@@ -515,6 +522,7 @@ function App() {
         resolve(value);
       };
       const onResult = (event: MessageEvent) => {
+        if (!sandboxRef.current?.contentWindow || event.source !== sandboxRef.current.contentWindow) return;
         const data = event.data as { type?: string; requestId?: string; results?: Record<string, MdxSplitResult | null> } | undefined;
         if (data?.type === "SPLIT_MDX_RESULT" && data.requestId === requestId) finish(data.results);
       };
@@ -568,9 +576,35 @@ function App() {
   }, [updateSubView, previewDoc]);
 
   useEffect(() => {
+    type WebOriginLike = { isSameOrigin(other: WebOriginLike): boolean };
+    const OriginCtor = (globalThis as { Origin?: { new (): WebOriginLike; from(input: unknown): WebOriginLike } }).Origin;
+    let pinnedSandboxOrigin: WebOriginLike | null = OriginCtor ? new OriginCtor() : null;
+    let isSandboxPinned = false;
+
+    const isTrustedSandboxEvent = (event: MessageEvent, dataType?: string): boolean => {
+      const expectedWindow = sandboxRef.current?.contentWindow;
+      if (!expectedWindow || event.source !== expectedWindow) return false;
+      if (OriginCtor && pinnedSandboxOrigin) {
+        try {
+          const senderOrigin = OriginCtor.from(event);
+          if (!isSandboxPinned && dataType === "PREVIEW_SANDBOX_READY") {
+            pinnedSandboxOrigin = senderOrigin;
+            isSandboxPinned = true;
+            return true;
+          }
+          return isSandboxPinned ? senderOrigin.isSameOrigin(pinnedSandboxOrigin) : true;
+        } catch {
+          // Synthetic MessageEvent in tests lacks an internal browser origin; fall back to event.source check.
+          return true;
+        }
+      }
+      return true;
+    };
+
     const onWindowMessage = (event: MessageEvent) => {
       if (!event.data || typeof event.data !== "object") return;
       const data = event.data as { type?: string; messageId?: string; segmentIndex?: number };
+      if (!isTrustedSandboxEvent(event, data.type)) return;
       if (data.type === "PREVIEW_SANDBOX_READY") {
         sandboxReadyRef.current = true;
         setSandboxReady(true);
@@ -1271,7 +1305,7 @@ function App() {
       });
 
       setExportProgress({ stage: "packing", completed: 1, total: 1, failed: failedCount, label: "正在打包资源包…" });
-      await new Promise((r) => setTimeout(r, 20));
+      await yieldToMain();
 
       const assetPrefix = currentSettings.splitMode === "per-message" ? "../" : "./";
       const preSplit = format === "mdx-package"
@@ -1348,6 +1382,7 @@ function App() {
           <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
+              aria-expanded={studioPanelOpen}
               onClick={() => setStudioPanelOpen((v) => !v)}
               title={
                 studioState?.status === "connected"
@@ -1394,40 +1429,28 @@ function App() {
               title="刷新"
               aria-label="刷新当前对话"
             >
-              <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} />
+              <RefreshCw className={`size-3.5 ${loading ? "motion-safe:animate-spin" : ""}`} aria-hidden="true" />
             </Button>
           </div>
         </div>
 
-        {/* Clean 2-Way Top-Level Mode Switch */}
-        <div className="mt-2.5 grid w-full grid-cols-2 gap-1 rounded-full bg-muted p-1" role="tablist">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={panelMode === "current"}
-            onClick={() => setPanelMode("current")}
-            className={`cursor-pointer truncate rounded-full px-2.5 py-1.5 text-xs font-medium transition-all ${
-              panelMode === "current"
-                ? "bg-tab-active text-foreground shadow-xs ring-1 ring-border"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            当前会话{selected.length > 0 ? ` (${selected.length}/${totalCount})` : totalCount > 0 ? ` (${totalCount})` : ""}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={panelMode === "batch"}
-            onClick={() => setPanelMode("batch")}
-            className={`cursor-pointer truncate rounded-full px-2.5 py-1.5 text-xs font-medium transition-all ${
-              panelMode === "batch"
-                ? "bg-tab-active text-foreground shadow-xs ring-1 ring-border"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            批量采集
-          </button>
-        </div>
+        {/* Clean 2-Way Top-Level Mode Switch (Base UI Tabs) */}
+        <Tabs
+          value={panelMode}
+          onValueChange={(next) => {
+            if (next === "current" || next === "batch") setPanelMode(next);
+          }}
+          className="mt-2.5 w-full gap-0"
+        >
+          <TabsList className="grid h-auto w-full grid-cols-2 gap-1 rounded-full bg-muted p-1">
+            <TabsTrigger value="current" className="truncate rounded-full px-2.5 py-1.5 text-xs font-medium">
+              当前会话{selected.length > 0 ? ` (${selected.length}/${totalCount})` : totalCount > 0 ? ` (${totalCount})` : ""}
+            </TabsTrigger>
+            <TabsTrigger value="batch" className="truncate rounded-full px-2.5 py-1.5 text-xs font-medium">
+              批量采集
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
       </header>
 
       {/* Studio Connection & Multi-Profile Drawer */}
@@ -1479,9 +1502,10 @@ function App() {
                         type="button"
                         onClick={() => openExternalUrl(prof.url)}
                         title="在浏览器标签页打开 Studio"
-                        className="cursor-pointer rounded p-1 text-muted-foreground hover:bg-secondary hover:text-foreground"
+                        aria-label={`打开 ${prof.name}`}
+                        className="inline-flex min-h-6 min-w-6 cursor-pointer items-center justify-center rounded p-1 text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
                       >
-                        <ExternalLink className="size-3" />
+                        <ExternalLink className="size-3" aria-hidden="true" />
                       </button>
                     )}
                     {prof.kind === "remote" && (
@@ -1489,9 +1513,10 @@ function App() {
                         type="button"
                         onClick={() => { void deleteStudioProfile(prof.id); }}
                         title="删除远程配置"
-                        className="cursor-pointer rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                        aria-label={`删除远程配置 ${prof.name}`}
+                        className="inline-flex min-h-6 min-w-6 cursor-pointer items-center justify-center rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive focus-visible:outline-2 focus-visible:outline-ring"
                       >
-                        <Trash2 className="size-3" />
+                        <Trash2 className="size-3" aria-hidden="true" />
                       </button>
                     )}
                   </div>
@@ -1507,44 +1532,55 @@ function App() {
           )}
 
           {addingRemote ? (
-            <div className="space-y-1.5 rounded-xl border border-border bg-background p-2.5">
+            <form
+              className="space-y-1.5 rounded-xl border border-border bg-background p-2.5"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (remoteUrl.trim() && !studioChecking) void saveRemoteProfile();
+              }}
+            >
               <div className="text-[11px] font-medium text-foreground">添加远程 Studio（按需动态申请单域名权限）</div>
-              <input
+              <Input
                 type="text"
+                aria-label="远程 Studio 名称"
                 value={remoteName}
                 onChange={(e) => setRemoteName(e.target.value)}
                 placeholder="名称（如：我的 NAS Studio）"
-                className="w-full rounded-lg border border-input bg-card px-2 py-1 text-xs outline-none focus:ring-1 focus:ring-ring"
+                className="h-7 bg-card text-xs"
               />
-              <input
+              <Input
                 type="url"
+                required
+                aria-label="远程 Studio 地址"
                 value={remoteUrl}
                 onChange={(e) => setRemoteUrl(e.target.value)}
                 placeholder="https://studio.example.com"
-                className="w-full rounded-lg border border-input bg-card px-2 py-1 font-mono text-xs outline-none focus:ring-1 focus:ring-ring"
+                className="h-7 bg-card font-mono text-xs"
               />
-              <input
+              <Input
                 type="password"
+                aria-label="Bearer API Token"
+                autoComplete="current-password"
                 value={remoteToken}
                 onChange={(e) => setRemoteToken(e.target.value)}
                 placeholder="Bearer API Token (cgs_...)"
-                className="w-full rounded-lg border border-input bg-card px-2 py-1 font-mono text-xs outline-none focus:ring-1 focus:ring-ring"
+                className="h-7 bg-card font-mono text-xs"
               />
               <div className="flex items-center justify-end gap-1.5 pt-0.5">
-                <Button variant="ghost" size="sm" className="h-6 px-2 text-[11px]" onClick={() => setAddingRemote(false)}>
+                <Button type="button" variant="ghost" size="sm" className="h-6 px-2 text-[11px]" onClick={() => setAddingRemote(false)}>
                   取消
                 </Button>
                 <Button
+                  type="submit"
                   variant="default"
                   size="sm"
                   className="h-6 px-3 text-[11px]"
                   disabled={!remoteUrl.trim() || studioChecking}
-                  onClick={() => { void saveRemoteProfile(); }}
                 >
                   授权并保存
                 </Button>
               </div>
-            </div>
+            </form>
           ) : (
             <div className="flex items-center justify-between gap-2">
               <button
@@ -1582,8 +1618,8 @@ function App() {
       {studioBanner && (
         <div role="status" className="flex w-full shrink-0 items-center justify-between gap-2 border-b border-border bg-secondary/70 px-3 py-1.5 text-xs text-foreground">
           <span className="truncate">{studioBanner}</span>
-          <button type="button" onClick={() => setStudioBanner("")} className="cursor-pointer rounded p-0.5 opacity-70 hover:opacity-100">
-            <X className="size-3" />
+          <button type="button" onClick={() => setStudioBanner("")} aria-label="关闭通知" className="inline-flex min-h-6 min-w-6 cursor-pointer items-center justify-center rounded p-0.5 opacity-70 hover:opacity-100 focus-visible:outline-2 focus-visible:outline-ring">
+            <X className="size-3" aria-hidden="true" />
           </button>
         </div>
       )}
@@ -1666,7 +1702,7 @@ function App() {
                         className="mt-0.5"
                         checked={checked}
                         onClick={(e) => e.stopPropagation()}
-                        onChange={toggleMessage}
+                        onCheckedChange={toggleMessage}
                         aria-label={`选择第 ${index + 1} 条消息`}
                       />
                       <div className="min-w-0 flex-1">
@@ -1801,12 +1837,13 @@ function App() {
             <div className="rounded-2xl border border-border bg-card">
               <button
                 type="button"
+                aria-expanded={tabsPanelOpen}
                 onClick={() => setTabsPanelOpen((v) => !v)}
-                className="flex w-full cursor-pointer items-center justify-between px-3 py-2.5 text-xs font-semibold text-foreground"
+                className="flex w-full cursor-pointer items-center justify-between rounded-2xl px-3 py-2.5 text-xs font-semibold text-foreground focus-visible:outline-2 focus-visible:outline-ring"
               >
                 <span className="flex items-center gap-1.5">
-                  {tabsPanelOpen ? <ChevronDown className="size-3.5 text-muted-foreground" /> : <ChevronRight className="size-3.5 text-muted-foreground" />}
-                  <Layers className="size-3.5 text-muted-foreground" />
+                  {tabsPanelOpen ? <ChevronDown className="size-3.5 text-muted-foreground" aria-hidden="true" /> : <ChevronRight className="size-3.5 text-muted-foreground" aria-hidden="true" />}
+                  <Layers className="size-3.5 text-muted-foreground" aria-hidden="true" />
                   <span>批量采集已打开的 ChatGPT 标签页</span>
                 </span>
                 <span className="text-[11px] font-normal text-muted-foreground">扫描当前窗口</span>
@@ -1814,8 +1851,8 @@ function App() {
               {tabsPanelOpen && (
                 <div className="space-y-2 border-t border-border/70 p-3">
                   <div className="flex items-center justify-between text-[11px]">
-                    <label className="flex cursor-pointer items-center gap-1.5 text-muted-foreground">
-                      <Checkbox checked={batchAssistantOnly} onChange={(e) => setBatchAssistantOnly(e.target.checked)} />
+                    <label htmlFor="batch-assistant-only" className="flex cursor-pointer items-center gap-1.5 text-muted-foreground">
+                      <Checkbox id="batch-assistant-only" checked={batchAssistantOnly} onCheckedChange={(c) => setBatchAssistantOnly(Boolean(c))} />
                       <span>默认仅勾选助手回复</span>
                     </label>
                     <button
@@ -1832,10 +1869,11 @@ function App() {
                     <>
                       <div className="max-h-36 space-y-1 overflow-y-auto">
                         {openChatTabs.map((tab) => (
-                          <label key={tab.id} className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-xs hover:bg-muted/60">
+                          <label key={tab.id} htmlFor={`batch-tab-${tab.id}`} className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-xs hover:bg-muted/60">
                             <Checkbox
+                              id={`batch-tab-${tab.id}`}
                               checked={selectedTabIds.includes(tab.id)}
-                              onChange={() => setSelectedTabIds((cur) =>
+                              onCheckedChange={() => setSelectedTabIds((cur) =>
                                 cur.includes(tab.id) ? cur.filter((id) => id !== tab.id) : [...cur, tab.id]
                               )}
                             />
@@ -1864,24 +1902,26 @@ function App() {
             <div className="rounded-2xl border border-border bg-card">
               <button
                 type="button"
+                aria-expanded={urlsPanelOpen}
                 onClick={() => setUrlsPanelOpen((v) => !v)}
-                className="flex w-full cursor-pointer items-center justify-between px-3 py-2.5 text-xs font-semibold text-foreground"
+                className="flex w-full cursor-pointer items-center justify-between rounded-2xl px-3 py-2.5 text-xs font-semibold text-foreground focus-visible:outline-2 focus-visible:outline-ring"
               >
                 <span className="flex items-center gap-1.5">
-                  {urlsPanelOpen ? <ChevronDown className="size-3.5 text-muted-foreground" /> : <ChevronRight className="size-3.5 text-muted-foreground" />}
-                  <Link2 className="size-3.5 text-muted-foreground" />
+                  {urlsPanelOpen ? <ChevronDown className="size-3.5 text-muted-foreground" aria-hidden="true" /> : <ChevronRight className="size-3.5 text-muted-foreground" aria-hidden="true" />}
+                  <Link2 className="size-3.5 text-muted-foreground" aria-hidden="true" />
                   <span>粘贴多个会话链接批量抓取</span>
                 </span>
                 <span className="text-[11px] font-normal text-muted-foreground">复用登录态</span>
               </button>
               {urlsPanelOpen && (
                 <div className="space-y-2 border-t border-border/70 p-3">
-                  <textarea
+                  <Textarea
                     value={batchUrlsText}
                     onChange={(e) => setBatchUrlsText(e.target.value)}
+                    aria-label="批量会话链接列表"
                     rows={3}
                     placeholder={"每行一条链接：\nhttps://chatgpt.com/c/xxxx\nhttps://chatgpt.com/c/yyyy"}
-                    className="w-full resize-none rounded-xl border border-input bg-background p-2 font-mono text-[11px] text-foreground outline-none focus:ring-2 focus:ring-ring"
+                    className="max-h-40 min-h-20 w-full resize-y rounded-xl bg-background p-2 font-mono text-[11px]"
                   />
                   <Button
                     variant="default"
@@ -1914,11 +1954,12 @@ function App() {
             </button>
           </div>
           <div className="space-y-2">
-            <div className="grid grid-cols-2 gap-1 rounded-full bg-muted p-0.5">
+            <div className="grid grid-cols-2 gap-1 rounded-full bg-muted p-0.5" role="group" aria-label="文件拆分模式">
               <button
                 type="button"
+                aria-pressed={settings.splitMode === "single"}
                 onClick={() => updateSettings({ splitMode: "single" })}
-                className={`cursor-pointer rounded-full px-2 py-1 text-[11.5px] font-medium ${
+                className={`cursor-pointer rounded-full px-2 py-1 text-[11.5px] font-medium focus-visible:outline-2 focus-visible:outline-ring ${
                   settings.splitMode === "single" ? "bg-tab-active text-foreground shadow-xs" : "text-muted-foreground"
                 }`}
               >
@@ -1926,8 +1967,9 @@ function App() {
               </button>
               <button
                 type="button"
+                aria-pressed={settings.splitMode === "per-message"}
                 onClick={() => updateSettings({ splitMode: "per-message" })}
-                className={`cursor-pointer rounded-full px-2 py-1 text-[11.5px] font-medium ${
+                className={`cursor-pointer rounded-full px-2 py-1 text-[11.5px] font-medium focus-visible:outline-2 focus-visible:outline-ring ${
                   settings.splitMode === "per-message" ? "bg-tab-active text-foreground shadow-xs" : "text-muted-foreground"
                 }`}
               >
@@ -1936,24 +1978,26 @@ function App() {
             </div>
             {settings.splitMode === "per-message" && (
               <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-background/60 p-2">
-                <Select
-                  className="h-7 flex-1 rounded-lg pl-2 pr-6 text-xs"
+                <NativeSelect
+                  size="sm"
+                  aria-label="单条消息文件命名方式"
+                  className="flex-1 text-xs"
                   value={settings.perMessageNaming}
                   onChange={(e) => updateSettings({ perMessageNaming: e.target.value as PerMessageNaming })}
                 >
-                  <option value="index-title">序号 + 标题</option>
-                  <option value="index-role">序号 + 角色</option>
-                  <option value="title-only">仅标题</option>
-                </Select>
-                <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-[11px]">
-                  <Checkbox checked={settings.includeIndex} onChange={(e) => updateSettings({ includeIndex: e.target.checked })} />
+                  <NativeSelectOption value="index-title">序号 + 标题</NativeSelectOption>
+                  <NativeSelectOption value="index-role">序号 + 角色</NativeSelectOption>
+                  <NativeSelectOption value="title-only">仅标题</NativeSelectOption>
+                </NativeSelect>
+                <label htmlFor="sidepanel-include-index" className="flex shrink-0 cursor-pointer items-center gap-1.5 text-[11px]">
+                  <Checkbox id="sidepanel-include-index" checked={settings.includeIndex} onCheckedChange={(c) => updateSettings({ includeIndex: Boolean(c) })} />
                   <span>目录页</span>
                 </label>
               </div>
             )}
-            <label className="flex cursor-pointer items-center justify-between gap-2">
+            <label htmlFor="sidepanel-reset-selection" className="flex cursor-pointer items-center justify-between gap-2">
               <span className="text-[11.5px] text-foreground">导出完成后自动重置选择</span>
-              <Checkbox checked={settings.resetSelectionAfterExport} onChange={(e) => updateSettings({ resetSelectionAfterExport: e.target.checked })} />
+              <Checkbox id="sidepanel-reset-selection" checked={settings.resetSelectionAfterExport} onCheckedChange={(c) => updateSettings({ resetSelectionAfterExport: Boolean(c) })} />
             </label>
           </div>
         </section>
@@ -1962,15 +2006,18 @@ function App() {
       {/* Mode-Aware Uncluttered Footer */}
       <footer className="w-full shrink-0 border-t border-border bg-card px-3 py-2.5 space-y-2">
         {exportProgress && (
-          <div className="space-y-1" role="status" aria-live="polite">
-            <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-              <span className="truncate">{exportProgress.label}</span>
-              <span className="shrink-0 font-mono">{progressPercent}%</span>
-            </div>
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-              <div className="h-full rounded-full bg-primary transition-[width] duration-200" style={{ width: `${progressPercent}%` }} />
-            </div>
-          </div>
+          <Progress
+            value={exportProgress.stage === "fetching" ? null : progressPercent}
+            max={100}
+            className="gap-1.5"
+          >
+            <ProgressLabel className="truncate text-[11px] font-normal text-muted-foreground">
+              {exportProgress.label}
+            </ProgressLabel>
+            <ProgressValue className="shrink-0 font-mono text-[11px]">
+              {() => `${progressPercent}%`}
+            </ProgressValue>
+          </Progress>
         )}
 
         {panelMode === "current" ? (
@@ -1982,43 +2029,44 @@ function App() {
                 disabled={pageBlocked || !selected.length || isExporting}
                 onClick={() => { void sendCurrentToStudio(); }}
               >
-                <Send className="size-3.5" />
+                <Send className="size-3.5" aria-hidden="true" />
                 <span>{isExporting ? "处理中…" : `发送到 Studio${selected.length > 0 ? `（已选 ${selected.length} 条）` : ""}`}</span>
               </Button>
             )}
             <div className="flex min-w-0 items-center gap-1.5">
-              <Select
-                className="min-w-0 flex-1 rounded-full pl-3 pr-8 text-xs"
+              <NativeSelect
+                className="min-w-0 flex-1 text-xs"
                 value={format}
                 disabled={isExporting}
                 onChange={(e) => setFormat(e.target.value as ExportFormat)}
                 aria-label="单页导出格式"
               >
-                <option value="html-package">HTML 资源包</option>
-                <option value="markdown-package">Markdown 资源包</option>
-                <option value="mdx-package">MDX 资源包</option>
-                <option value="markdown">Markdown</option>
-                <option value="source-package">原始素材包 (-source.zip)</option>
-              </Select>
+                <NativeSelectOption value="html-package">HTML 资源包</NativeSelectOption>
+                <NativeSelectOption value="markdown-package">Markdown 资源包</NativeSelectOption>
+                <NativeSelectOption value="mdx-package">MDX 资源包</NativeSelectOption>
+                <NativeSelectOption value="markdown">Markdown</NativeSelectOption>
+                <NativeSelectOption value="source-package">原始素材包 (-source.zip)</NativeSelectOption>
+              </NativeSelect>
               <Button
                 variant={settingsOpen || settings.splitMode === "per-message" ? "secondary" : "outline"}
-                size="md"
+                size="default"
+                aria-expanded={settingsOpen}
                 className="shrink-0 rounded-full px-2.5 text-xs"
                 disabled={isExporting}
                 onClick={() => setSettingsOpen((v) => !v)}
                 title="单页导出设置"
                 aria-label="单页导出设置"
               >
-                <Settings2 className="size-3.5" />
+                <Settings2 className="size-3.5" aria-hidden="true" />
               </Button>
               <Button
                 variant={studioState?.status === "connected" ? "outline" : "default"}
-                size="md"
+                size="default"
                 className="shrink-0 gap-1 rounded-full px-4 text-xs"
                 disabled={pageBlocked || !selected.length || isExporting}
                 onClick={download}
               >
-                <Download className="size-3.5" />
+                <Download className="size-3.5" aria-hidden="true" />
                 <span>{isExporting ? "处理中…" : "导出"}</span>
               </Button>
             </div>

@@ -140,12 +140,14 @@ export async function checkStudioHealth(
   const cleanUrl = normalizeBaseUrl(baseUrl);
   if (!cleanUrl) return null;
 
-  const controller = typeof AbortController !== "undefined" ? new AbortController() : undefined;
+  const hasNativeTimeout = typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function";
+  const controller = !hasNativeTimeout && typeof AbortController !== "undefined" ? new AbortController() : undefined;
   const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : undefined;
+  const signal = hasNativeTimeout ? AbortSignal.timeout(timeoutMs) : controller?.signal;
   try {
     const res = await fetchImpl(`${cleanUrl}/api/health`, {
       method: "GET",
-      signal: controller?.signal
+      signal
     });
     if (!res.ok) return null;
     const data = (await res.json()) as Partial<StudioHealth>;

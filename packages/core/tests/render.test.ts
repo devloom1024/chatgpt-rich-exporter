@@ -149,4 +149,27 @@ describe("内容归一化与组件降级", () => {
     expect(html).toContain("<math>");
     expect(html).not.toContain("onload");
   });
+
+  it("SP-030C Sanitizer strips dangerous SVG vectors (foreignObject, animate, entity-encoded javascript URLs, external use)", () => {
+    const hostileSvg = [
+      '<svg viewBox="0 0 100 100">',
+      '<foreignObject><iframe src="https://evil.example"></iframe></foreignObject>',
+      '<animate onbegin="alert(1)" attributeName="x"/>',
+      '<a xlink:href="&#x6a;avascript:alert(1)"><rect width="10" height="10"/></a>',
+      '<use href="https://evil.example/sprite.svg#x"/>',
+      '<use href="#local-shape"/>',
+      '<circle cx="10" cy="10" r="5" fill="red"/>',
+      "</svg>"
+    ].join("");
+    const html = renderHtml([message("m1", "assistant", [{ type: "svg", markup: hostileSvg }])]);
+
+    expect(html).not.toMatch(/foreignobject/i);
+    expect(html).not.toMatch(/<iframe/i);
+    expect(html).not.toMatch(/<animate/i);
+    expect(html).not.toMatch(/onbegin/i);
+    expect(html).not.toMatch(/javascript:/i);
+    expect(html).not.toContain("evil.example");
+    expect(html).toContain('href="#local-shape"');
+    expect(html).toContain('<circle cx="10" cy="10" r="5" fill="red">');
+  });
 });

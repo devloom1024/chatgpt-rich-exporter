@@ -116,13 +116,15 @@ async function fetchSingleImage(
 ): Promise<{ bytes: Uint8Array; mime: string; downloadedUrl: string } | undefined> {
   const attempts = [candidate.primaryUrl, ...candidate.fallbackUrls];
   for (const url of attempts) {
-    const controller = typeof AbortController !== "undefined" ? new AbortController() : undefined;
+    const hasNativeTimeout = typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function";
+    const controller = !hasNativeTimeout && typeof AbortController !== "undefined" ? new AbortController() : undefined;
     const timer = controller ? setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS) : undefined;
+    const signal = hasNativeTimeout ? AbortSignal.timeout(FETCH_TIMEOUT_MS) : controller?.signal;
     try {
       const response = await fetchImpl(url, {
         credentials: "omit",
         referrerPolicy: "no-referrer",
-        signal: controller?.signal
+        signal
       });
       if (!response.ok) continue;
       const mime = response.headers?.get?.("content-type") || "image/jpeg";
@@ -144,7 +146,7 @@ function rewriteInteractiveImages(
   urlToLocalPath: Map<string, string>
 ): InteractiveData | undefined {
   if (!interactive || !interactive.appData || urlToLocalPath.size === 0) return interactive;
-  const cloned = JSON.parse(JSON.stringify(interactive)) as InteractiveData;
+  const cloned = structuredClone(interactive);
   const opGenui = cloned.appData?.opGenui;
   const results = opGenui && typeof opGenui === "object"
     ? (opGenui as Record<string, unknown>).componentResults

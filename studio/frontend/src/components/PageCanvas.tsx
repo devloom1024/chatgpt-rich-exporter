@@ -35,7 +35,10 @@ import {
 } from "@core/project";
 import { ConversationPreview } from "@runtime/ConversationPreview";
 import { hydrateDocumentWithAssets } from "../loaders/importer";
-import { Badge, Button, Input } from "./ui";
+import { Badge } from "@ui/badge";
+import { Button } from "@ui/button";
+import { Input } from "@ui/input";
+import { Textarea } from "@ui/textarea";
 
 type PageCanvasProps = {
   mode: "page" | "overview";
@@ -90,28 +93,32 @@ function InlineMarkdownEditor({
   onOpenDrawer: () => void;
 }) {
   const ref = useRef<HTMLTextAreaElement | null>(null);
+  const supportsFieldSizing = typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("field-sizing", "content");
 
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
     el.focus();
-    el.style.height = "auto";
-    el.style.height = `${Math.max(72, el.scrollHeight + 4)}px`;
-  }, []);
+    if (!supportsFieldSizing) {
+      el.style.height = "auto";
+      el.style.height = `${Math.max(72, el.scrollHeight + 4)}px`;
+    }
+  }, [supportsFieldSizing]);
 
   useEffect(() => {
+    if (supportsFieldSizing) return;
     const el = ref.current;
     if (!el) return;
     el.style.height = "auto";
     el.style.height = `${Math.max(72, el.scrollHeight + 4)}px`;
-  }, [value]);
+  }, [value, supportsFieldSizing]);
 
   return (
     <div
       className="rounded-xl border border-primary/50 bg-background/95 p-3 shadow-xs ring-2 ring-primary/10"
       onClick={(e) => e.stopPropagation()}
     >
-      <textarea
+      <Textarea
         ref={ref}
         value={value}
         onChange={(e) => onChange(e.target.value)}
@@ -123,7 +130,7 @@ function InlineMarkdownEditor({
         }}
         spellCheck={false}
         aria-label="原地编辑 Markdown"
-        className="w-full resize-none bg-transparent font-mono text-[13px] leading-6 text-foreground outline-none"
+        className="min-h-18 max-h-[60vh] w-full resize-y border-0 bg-transparent p-0 font-mono text-[13px] leading-6 text-foreground shadow-none focus-visible:ring-0"
       />
       <div className="mt-2 flex items-center justify-between gap-2 border-t border-border/60 pt-2 text-[11px] text-muted-foreground">
         <span>支持 Markdown / 行内公式 · Esc 或 ⌘Enter 完成</span>
@@ -264,7 +271,7 @@ export function PageCanvas({
                     assetUrlMap
                   );
                   return (
-                    <article key={page.id} className="rounded-2xl border border-border bg-card p-6 shadow-xs">
+                    <article key={page.id} className="studio-overview-page rounded-2xl border border-border bg-card p-6 shadow-xs">
                       <div className="mb-4 flex items-center justify-between gap-3 border-b border-border/70 pb-3">
                         <h3 className="text-base font-semibold text-foreground">{page.title}</h3>
                         <Button variant="outline" size="sm" onClick={() => onSelectPage(page.id)}>
@@ -406,7 +413,21 @@ export function PageCanvas({
                     return (
                       <div
                         key={block.id}
+                        tabIndex={isInlineEditing ? undefined : 0}
                         onClick={() => onSelectBlock(activePage.id, block.id)}
+                        onKeyDown={(e) => {
+                          if (e.target !== e.currentTarget) return;
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            if (block.kind === "markdown") {
+                              setInlineEditBlockId(block.id);
+                              onSelectBlock(activePage.id, block.id);
+                            } else {
+                              setInlineEditBlockId(null);
+                              onEditBlock(activePage.id, block.id);
+                            }
+                          }
+                        }}
                         onDoubleClick={(e) => {
                           e.stopPropagation();
                           if (block.kind === "markdown") {
@@ -417,7 +438,7 @@ export function PageCanvas({
                             onEditBlock(activePage.id, block.id);
                           }
                         }}
-                        className={`group relative rounded-xl border px-3 py-2 transition-colors ${
+                        className={`group relative rounded-xl border px-3 py-2 transition-colors focus-visible:outline-2 focus-visible:outline-ring ${
                           isInlineEditing
                             ? "border-transparent px-0 py-1"
                             : isSelected
@@ -427,14 +448,14 @@ export function PageCanvas({
                                 : "border-transparent hover:border-border/70 hover:bg-secondary/35"
                         }`}
                       >
-                        {/* Floating action pill: hidden during calm reading, revealed on hover or selection */}
+                        {/* Floating action pill: hidden during calm reading, revealed on hover, focus, or selection */}
                         {!isInlineEditing && (
                           <div
                             onClick={(e) => e.stopPropagation()}
                             className={`absolute -top-3 right-2 z-10 flex items-center gap-0.5 rounded-full border border-border bg-card/95 px-1.5 py-0.5 text-[10.5px] shadow-sm backdrop-blur-xs transition-opacity ${
                               isSelected
                                 ? "opacity-100"
-                                : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100"
+                                : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100"
                             }`}
                           >
                             <Badge className={`px-1.5 py-0 text-[10px] ${kindInfo.style}`}>
@@ -459,18 +480,20 @@ export function PageCanvas({
                               type="button"
                               onClick={() => onAddBlockToPage(activePage.id, { kind: "markdown", markdown: "" }, realIdx + 1)}
                               title="在此块下方插入文本块"
-                              className="cursor-pointer rounded-full p-1 text-muted-foreground hover:bg-secondary hover:text-foreground"
+                              aria-label="在此块下方插入文本块"
+                              className="inline-flex min-h-6 min-w-6 cursor-pointer items-center justify-center rounded-full p-1 text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
                             >
-                              <Plus className="size-3" />
+                              <Plus className="size-3" aria-hidden="true" />
                             </button>
                             {canMergeWithPrev && (
                               <button
                                 type="button"
                                 onClick={() => onMergeBlockWithPrev(activePage.id, block.id)}
                                 title="合并到上一个文本块"
-                                className="cursor-pointer rounded-full p-1 text-muted-foreground hover:bg-secondary hover:text-foreground"
+                                aria-label="合并到上一个文本块"
+                                className="inline-flex min-h-6 min-w-6 cursor-pointer items-center justify-center rounded-full p-1 text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
                               >
-                                <ArrowUpToLine className="size-3" />
+                                <ArrowUpToLine className="size-3" aria-hidden="true" />
                               </button>
                             )}
                             {realIdx > 0 && (
@@ -478,9 +501,10 @@ export function PageCanvas({
                                 type="button"
                                 onClick={() => onReorderBlock(activePage.id, realIdx, realIdx - 1)}
                                 title="上移此块"
-                                className="cursor-pointer rounded-full p-1 text-muted-foreground hover:bg-secondary hover:text-foreground"
+                                aria-label="上移此块"
+                                className="inline-flex min-h-6 min-w-6 cursor-pointer items-center justify-center rounded-full p-1 text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
                               >
-                                <ArrowUp className="size-3" />
+                                <ArrowUp className="size-3" aria-hidden="true" />
                               </button>
                             )}
                             {realIdx < activePage.blocks.length - 1 && (
@@ -488,18 +512,20 @@ export function PageCanvas({
                                 type="button"
                                 onClick={() => onReorderBlock(activePage.id, realIdx, realIdx + 1)}
                                 title="下移此块"
-                                className="cursor-pointer rounded-full p-1 text-muted-foreground hover:bg-secondary hover:text-foreground"
+                                aria-label="下移此块"
+                                className="inline-flex min-h-6 min-w-6 cursor-pointer items-center justify-center rounded-full p-1 text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
                               >
-                                <ArrowDown className="size-3" />
+                                <ArrowDown className="size-3" aria-hidden="true" />
                               </button>
                             )}
                             <button
                               type="button"
                               onClick={() => onToggleBlockIncluded(activePage.id, block.id)}
                               title={isHidden ? "恢复导出此块" : "导出时跳过此块"}
-                              className="cursor-pointer rounded-full p-1 text-muted-foreground hover:bg-secondary hover:text-foreground"
+                              aria-label={isHidden ? "恢复导出此块" : "导出时跳过此块"}
+                              className="inline-flex min-h-6 min-w-6 cursor-pointer items-center justify-center rounded-full p-1 text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
                             >
-                              {isHidden ? <Eye className="size-3" /> : <EyeOff className="size-3" />}
+                              {isHidden ? <Eye className="size-3" aria-hidden="true" /> : <EyeOff className="size-3" aria-hidden="true" />}
                             </button>
                             <button
                               type="button"
@@ -508,18 +534,19 @@ export function PageCanvas({
                                 onEditBlock(activePage.id, block.id);
                               }}
                               title={block.kind === "dil-widget" ? "查看组件属性" : "在右侧编辑器中打开"}
-                              className="inline-flex cursor-pointer items-center gap-0.5 rounded-full px-1.5 py-0.5 font-medium text-foreground hover:bg-secondary"
+                              className="inline-flex min-h-6 cursor-pointer items-center gap-0.5 rounded-full px-1.5 py-0.5 font-medium text-foreground hover:bg-secondary focus-visible:outline-2 focus-visible:outline-ring"
                             >
-                              <Pencil className="size-2.5" />
+                              <Pencil className="size-2.5" aria-hidden="true" />
                               <span>{block.kind === "dil-widget" ? "属性" : "编辑"}</span>
                             </button>
                             <button
                               type="button"
                               onClick={() => onRemoveBlock(activePage.id, block.id)}
                               title="删除此块（不影响素材库原件）"
-                              className="cursor-pointer rounded-full p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                              aria-label="删除此块"
+                              className="inline-flex min-h-6 min-w-6 cursor-pointer items-center justify-center rounded-full p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive focus-visible:outline-2 focus-visible:outline-ring"
                             >
-                              <Trash2 className="size-3" />
+                              <Trash2 className="size-3" aria-hidden="true" />
                             </button>
                           </div>
                         )}

@@ -5,6 +5,7 @@
   "private": true,
   "workspaces": [
     "packages/core",
+    "packages/ui",
     "plugin",
     "studio/frontend"
   ],
@@ -15,8 +16,9 @@
     "test:plugin": "npm --workspace plugin run test",
     "test:studio": "npm --workspace studio/frontend run test",
     "test:go": "cd studio && go test ./internal/... ./cmd/server/...",
-    "typecheck": "npm run typecheck:core && npm run typecheck:plugin && npm run typecheck:studio",
+    "typecheck": "npm run typecheck:core && npm run typecheck:ui && npm run typecheck:plugin && npm run typecheck:studio",
     "typecheck:core": "npm --workspace packages/core run typecheck",
+    "typecheck:ui": "npm --workspace packages/ui run typecheck",
     "typecheck:plugin": "npm --workspace plugin run typecheck",
     "typecheck:studio": "npm --workspace studio/frontend run typecheck",
     "build": "npm run build:runtime && npm run build:studio && npm run build:plugin",

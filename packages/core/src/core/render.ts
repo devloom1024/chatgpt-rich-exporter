@@ -1,6 +1,7 @@
 import type { ConversationDocument, ExportFormat, Message } from "./contracts";
 import { DIL_RUNTIME_CSS } from "./dil-runtime";
 import { INTERACTIVE_HTML_RUNTIME_JS } from "./generated-html-runtime";
+import { sanitizeMarkup } from "./sanitize";
 import { EXPORT_PAGE_CSS } from "../runtime/ConversationPreview";
 
 const roleLabel = (message: Message) => message.role === "user" || message.role === "assistant" || message.role === "system" ? message.role : "未知角色";
@@ -76,7 +77,7 @@ function htmlBlock(block: Message["blocks"][number]): string {
     case "markdown": return markdownToHtml(block.value);
     case "mathml": return sanitizeMarkup(block.markup);
     case "svg": return sanitizeMarkup(block.markup);
-    case "table": return `<table><thead><tr>${block.headers.map((cell) => `<th>${htmlEscape(cell)}</th>`).join("")}</tr></thead><tbody>${block.rows.map((row) => `<tr>${row.map((cell) => `<td>${htmlEscape(cell)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+    case "table": return `<table><thead><tr>${block.headers.map((cell) => `<th scope="col">${htmlEscape(cell)}</th>`).join("")}</tr></thead><tbody>${block.rows.map((row) => `<tr>${row.map((cell) => `<td>${htmlEscape(cell)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
     case "formula": return `<code class="formula" data-display="${block.display}">${htmlEscape(block.value)}</code>`;
     case "image": { const url = safeImageUrl(block.src); return url ? `<img src="${htmlEscape(url)}" alt="${htmlEscape(block.alt || "")}" referrerpolicy="no-referrer">` : `<span>${htmlEscape(block.alt || "图片地址不受支持")}</span>`; }
     case "image-gallery": {
@@ -155,17 +156,10 @@ function markdownToHtml(value: string): string {
 
 export function renderHtml(messages: Message[]): string {
   const body = messages.map((message) => `<article data-message-id="${htmlEscape(message.id)}"><h2>${htmlEscape(roleLabel(message))}</h2>${message.blocks.map(htmlBlock).join("")}</article>`).join("\n");
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: http:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><title>ChatGPT 对话导出</title><style>body{font:15px/1.65 system-ui;color:#17202a;margin:24px auto;padding:0 16px;max-width:860px;overflow-wrap:anywhere}article{border-bottom:1px solid #ddd;padding:12px 0}table{border-collapse:collapse;display:block;overflow:auto}td,th{border:1px solid #ccc;padding:6px 10px;white-space:pre-wrap}img{max-width:100%;height:auto}pre{overflow:auto;padding:12px;background:#f5f5f5;border-radius:6px}code{font-family:ui-monospace,monospace}.formula{white-space:pre-wrap}.unknown-component{color:#59636e}a{color:#0969da}</style></head><body>${body}</body></html>`;
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: http:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><title>ChatGPT 对话导出</title><style>:root{color-scheme:light dark;--bg:#ffffff;--fg:#17202a;--border:#dddddd;--cell-border:#cccccc;--code-bg:#f5f5f5;--muted:#59636e;--link:#0969da}@media (prefers-color-scheme:dark){:root{--bg:#0e0e0e;--fg:#ededed;--border:#2b2b2f;--cell-border:#3a3a40;--code-bg:#1a1a1d;--muted:#a3a3a3;--link:#58a6ff}}body{font:15px/1.65 system-ui;background:var(--bg);color:var(--fg);margin:24px auto;padding:0 16px;max-width:860px;overflow-wrap:anywhere}h1,h2,h3{text-wrap:balance}article{border-bottom:1px solid var(--border);padding:12px 0}article:nth-child(n+5){content-visibility:auto;contain-intrinsic-size:auto none auto 220px}table{border-collapse:collapse;display:block;overflow:auto}td,th{border:1px solid var(--cell-border);padding:6px 10px;white-space:pre-wrap}img{max-width:100%;height:auto}pre{overflow:auto;padding:12px;background:var(--code-bg);border-radius:6px}code{font-family:ui-monospace,monospace}.formula{white-space:pre-wrap}.unknown-component{color:var(--muted)}a{color:var(--link)}</style></head><body>${body}</body></html>`;
 }
 
 function safeImageUrl(value: string): string { const url = safeUrl(value); return /^https?:/i.test(url) ? url : ""; }
-
-function sanitizeMarkup(value: string): string {
-  return value
-    .replace(/<script[\s\S]*?<\/script>/gi, "")
-    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
-    .replace(/\s(?:href|xlink:href)\s*=\s*["']\s*javascript:[^"']*["']/gi, "");
-}
 
 export function render(_messages: Message[], format: Extract<ExportFormat, "markdown" | "html">): string {
   return format === "markdown" ? renderMarkdown(_messages) : renderHtml(_messages);

@@ -56,13 +56,15 @@ import {
   type NewPageBlockDraft
 } from "@core/project";
 import { extractMessageTitle } from "@core/bundle";
+import { LONG_TASK_BUDGET_MS, yieldToMain } from "@core/yield";
 import { EXPORT_PAGE_CSS } from "@runtime/ConversationPreview";
+import { Button } from "@ui/button";
+import { Input } from "@ui/input";
 import { ExportModal } from "./components/ExportModal";
 import { OutlineSidebar } from "./components/OutlineSidebar";
 import { PageCanvas } from "./components/PageCanvas";
 import { QuickInitModal } from "./components/QuickInitModal";
 import { RightDrawer } from "./components/RightDrawer";
-import { Button, FileInput, Input } from "./components/ui";
 import { exportProjectAsync, exportSourcesPackAsync, triggerStudioDownload } from "./loaders/exporter";
 import { buildAssetUrlMap, importStudioFile } from "./loaders/importer";
 import {
@@ -265,6 +267,7 @@ export function App() {
       const addedSources: SourceConversation[] = [];
       let importedProject: StudioProject | null = null;
 
+      let deadline = performance.now() + LONG_TASK_BUDGET_MS;
       for (const file of files) {
         const result = await importStudioFile(file);
         for (const src of result.sources) {
@@ -275,6 +278,10 @@ export function App() {
         }
         if (result.kind === "project") {
           importedProject = result.project;
+        }
+        if (performance.now() >= deadline) {
+          await yieldToMain();
+          deadline = performance.now() + LONG_TASK_BUDGET_MS;
         }
       }
 
@@ -511,7 +518,7 @@ export function App() {
               >
                 {saveState === "saving" && (
                   <>
-                    <Loader2 className="size-3 animate-spin text-muted-foreground" />
+                    <Loader2 className="size-3 motion-safe:animate-spin text-muted-foreground" aria-hidden="true" />
                     <span>保存中…</span>
                   </>
                 )}
@@ -540,8 +547,9 @@ export function App() {
               <button
                 key={mode}
                 type="button"
+                aria-pressed={canvasMode === mode}
                 onClick={() => setCanvasMode(mode)}
-                className={`cursor-pointer rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                className={`cursor-pointer rounded-full px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring ${
                   canvasMode === mode ? "bg-card text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
                 }`}
               >
@@ -552,8 +560,10 @@ export function App() {
 
           {/* Right: Import + Source Drawer + Primary Export */}
           <div className="flex flex-1 shrink-0 items-center justify-end gap-1.5">
-            <FileInput
+            <input
               ref={fileInputRef}
+              type="file"
+              className="sr-only"
               aria-label="导入会话源包或项目工程"
               multiple
               accept=".zip,.json,application/zip,application/json"
@@ -602,22 +612,31 @@ export function App() {
 
         {/* Remote Studio Bearer Token bar */}
         {needsRemoteToken && getStudioBackendMode() === "remote" && (
-          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border bg-secondary px-4 py-2 text-xs">
-            <span className="font-medium text-foreground">远程 Studio 需要 API Token 认证：</span>
+          <form
+            className="flex shrink-0 items-center justify-between gap-3 border-b border-border bg-secondary px-4 py-2 text-xs"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleSubmitRemoteToken();
+            }}
+          >
+            <label htmlFor="remote-studio-token" className="font-medium text-foreground">
+              远程 Studio 需要 API Token 认证：
+            </label>
             <div className="flex items-center gap-2">
               <Input
+                id="remote-studio-token"
                 type="password"
+                autoComplete="current-password"
                 value={tokenInput}
                 onChange={(e) => setTokenInput(e.target.value)}
-                onKeyDown={(e) => { if (e.key === "Enter") void handleSubmitRemoteToken(); }}
                 placeholder="输入 Bearer Token (cgs_...)"
                 className="h-7 w-64 text-xs"
               />
-              <Button size="sm" variant="default" className="h-7 px-3 text-xs" onClick={() => { void handleSubmitRemoteToken(); }}>
+              <Button type="submit" size="sm" variant="default" className="h-7 px-3 text-xs">
                 连接
               </Button>
             </div>
-          </div>
+          </form>
         )}
 
         {/* Pending Chrome Extension pairing requests */}
