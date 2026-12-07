@@ -15,7 +15,7 @@ import {
 } from "@ui/dialog";
 import { Input } from "@ui/input";
 import { Textarea } from "@ui/textarea";
-import type { SitePublishStatus } from "../storage/studio-db";
+import { isDesktopRuntime, openExternalUrl, type SitePublishStatus } from "../storage/studio-db";
 import { resolveSitePreviewUrl } from "../loaders/site-publisher";
 
 type ProjectPublishDraft = {
@@ -179,6 +179,12 @@ export function PublishSiteModal({
                 href={previewUrl}
                 target="_blank"
                 rel="noopener noreferrer"
+                onClick={(e) => {
+                  if (isDesktopRuntime()) {
+                    e.preventDefault();
+                    void openExternalUrl(previewUrl);
+                  }
+                }}
                 className="inline-flex items-center gap-1 rounded-lg border border-border bg-card px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-secondary"
               >
                 <span>打开读者端站点</span>

@@ -78,9 +78,11 @@ import {
   deleteSourceFromDb,
   getSitePublishStatus,
   getStudioBackendMode,
+  isDesktopRuntime,
   listPendingPairRequests,
   loadSiteConfig,
   loadStudioSnapshot,
+  openExternalUrl,
   rejectPairRequest,
   saveProjectToDb,
   saveSiteConfig,
@@ -482,6 +484,21 @@ export function App() {
     }
   };
 
+  useEffect(() => {
+    const onDocumentClick = (event: MouseEvent) => {
+      if (event.defaultPrevented || !isDesktopRuntime()) return;
+      const target = event.target as HTMLElement | null;
+      const anchor = target?.closest<HTMLAnchorElement>('a[target="_blank"][href]');
+      if (!anchor) return;
+      const href = anchor.getAttribute("href")?.trim() || "";
+      if (!/^https?:\/\//i.test(href)) return;
+      event.preventDefault();
+      void openExternalUrl(href);
+    };
+    document.addEventListener("click", onDocumentClick);
+    return () => document.removeEventListener("click", onDocumentClick);
+  }, []);
+
   const handlePublishStaticSite = async (
     nextConfig: SiteConfig,
     updatedProjects: StudioProject[],
@@ -495,7 +512,7 @@ export function App() {
     flashBanner(
       `静态教程站已发布（${result.stats.projectCount} 个项目 · ${result.stats.pageCount} 页）`,
       "打开读者端",
-      () => { window.open(previewUrl, "_blank", "noopener,noreferrer"); }
+      () => { void openExternalUrl(previewUrl); }
     );
   };
 

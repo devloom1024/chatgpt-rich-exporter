@@ -549,3 +549,39 @@ export async function publishSiteToBackend(req: BackendPublishRequest): Promise<
   const data = (await res.json()) as { status: SitePublishStatus };
   return data.status;
 }
+
+export function isDesktopRuntime(): boolean {
+  if (getStudioBackendMode() === "desktop") return true;
+  if (typeof window !== "undefined" && window.location?.protocol === "wails:") return true;
+  return false;
+}
+
+export async function openExternalUrl(rawUrl: string): Promise<boolean> {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return false;
+
+  let targetUrl = trimmed;
+  if (trimmed.startsWith("/") && isDesktopRuntime() && cachedHealth?.port) {
+    targetUrl = `http://127.0.0.1:${cachedHealth.port}${trimmed}`;
+  }
+
+  if (isDesktopRuntime()) {
+    try {
+      const base = getStudioApiBaseUrl();
+      const res = await fetch(`${base}/api/desktop/open-url`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: targetUrl })
+      });
+      if (res.ok) return true;
+    } catch {
+      // Fall through to window.open fallback.
+    }
+  }
+
+  if (typeof window !== "undefined") {
+    window.open(targetUrl, "_blank", "noopener,noreferrer");
+    return true;
+  }
+  return false;
+}
