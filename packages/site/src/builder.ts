@@ -332,6 +332,11 @@ export function buildStaticSite(input: SiteBuildInput): SiteBuildResult {
       content: JSON.stringify(searchEntries)
     },
     {
+      path: "assets/search-index.js",
+      mime: "application/javascript;charset=utf-8",
+      content: `window.__REFOLIO_SEARCH_INDEX__=${JSON.stringify(searchEntries).replace(/</g, "\\u003c")};\n`
+    },
+    {
       path: "site-manifest.json",
       mime: "application/json;charset=utf-8",
       content: JSON.stringify(manifest, null, 2)

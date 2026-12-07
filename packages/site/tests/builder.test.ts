@@ -175,6 +175,7 @@ describe("packages/site 静态教程站编译器", () => {
     expect(fileMap.has("sitemap.xml")).toBe(true);
     expect(fileMap.has("rss.xml")).toBe(true);
     expect(fileMap.has("search-index.json")).toBe(true);
+    expect(fileMap.has("assets/search-index.js")).toBe(true);
     expect(fileMap.has("assets/site.css")).toBe(true);
     expect(fileMap.has("assets/site-runtime.js")).toBe(true);
 

@@ -277,6 +277,11 @@ function initSearchDialog(): void {
 
   const loadIndex = async (): Promise<SearchEntry[]> => {
     if (cachedIndex) return cachedIndex;
+    const preloaded = (window as unknown as { __REFOLIO_SEARCH_INDEX__?: SearchEntry[] }).__REFOLIO_SEARCH_INDEX__;
+    if (Array.isArray(preloaded)) {
+      cachedIndex = preloaded;
+      return cachedIndex;
+    }
     const inlineEl = document.getElementById("site-search-inline-index");
     if (inlineEl?.textContent) {
       try {

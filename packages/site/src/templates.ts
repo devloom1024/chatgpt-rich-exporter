@@ -111,6 +111,7 @@ function renderHtmlDocument(params: {
 }): string {
   const prefix = rootPrefixForPath(params.fromPath);
   const cssHref = relativeHref(params.fromPath, "assets/site.css");
+  const searchIndexJsHref = relativeHref(params.fromPath, "assets/search-index.js");
   const runtimeHref = relativeHref(params.fromPath, "assets/site-runtime.js");
   const canonicalUrl = params.config.siteUrl
     ? joinPublicUrl(params.config.siteUrl, params.config.basePath, params.fromPath === "index.html" ? "" : params.fromPath)
@@ -139,6 +140,7 @@ function renderHtmlDocument(params: {
       ? `<footer class="site-footer">${escapeHtml(params.config.footerText)}</footer>`
       : "",
     renderSharedDialogs(params.drawerContent),
+    `<script src="${searchIndexJsHref}" defer></script>`,
     `<script src="${runtimeHref}" defer></script>`,
     "</body>",
     "</html>"
