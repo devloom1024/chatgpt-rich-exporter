@@ -46,15 +46,22 @@ function run(cmd, cmdArgs, options = {}) {
   execFileSync(cmd, cmdArgs, { stdio: "inherit", ...options });
 }
 
+function runNpm(npmArgs) {
+  if (process.platform === "win32") {
+    run(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", "npm", ...npmArgs], { cwd: rootDir });
+  } else {
+    run("npm", npmArgs, { cwd: rootDir });
+  }
+}
+
 function main() {
   const version = resolveVersion();
   const ext = process.platform === "win32" ? ".exe" : "";
   const outputPath = path.join(binDir, `refolio-server${ext}`);
 
   if (!skipFrontend) {
-    const npmCmd = process.platform === "win32" ? "npm.cmd" : "npm";
-    run(npmCmd, ["run", "build:runtime"], { cwd: rootDir });
-    run(npmCmd, ["run", "build:studio"], { cwd: rootDir });
+    runNpm(["run", "build:runtime"]);
+    runNpm(["run", "build:studio"]);
   }
 
   fs.mkdirSync(binDir, { recursive: true });
