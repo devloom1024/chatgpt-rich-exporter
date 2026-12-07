@@ -99,7 +99,7 @@ export function createWorkspaceFromConversation(
   return {
     schemaVersion: 1,
     id: shortId("ws", `${convId}|${now}`),
-    title: (options.title || normalizedConv.title || "ChatGPT 教程工程").trim() || "ChatGPT 教程工程",
+    title: (options.title || normalizedConv.title || "Refolio 项目").trim() || "Refolio 项目",
     createdAt: now,
     updatedAt: now,
     conversations: { [convId]: normalizedConv },

@@ -175,7 +175,7 @@ describe("WorkspaceDocument 与原始数据包 (source-package)", () => {
   it("兼容导入历史 HTML 资源包 (data.js)、MDX 资源包与纯 JSON", () => {
     const conv = makeConversation("conv-legacy", "历史 HTML 会话", "https://chatgpt.com/c/old", "assets/images/old.png");
     const htmlZip = zipSync({
-      "data.js": strToU8(`window.__CHATGPT_EXPORT_DATA__ = ${JSON.stringify({ ...conv, assets: [{ ...conv.assets[0], content: undefined }] })};\n`),
+      "data.js": strToU8(`window.__REFOLIO_DATA__ = ${JSON.stringify({ ...conv, assets: [{ ...conv.assets[0], content: undefined }] })};\n`),
       "assets/images/old.png": new Uint8Array([1, 2, 3])
     });
 

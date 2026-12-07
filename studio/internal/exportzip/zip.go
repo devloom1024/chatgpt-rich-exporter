@@ -9,7 +9,7 @@ import (
 	"path"
 	"strings"
 
-	"github.com/devloom1024/chatgpt-rich-exporter/studio/internal/blob"
+	"github.com/devloom1024/refolio/studio/internal/blob"
 )
 
 // FileEntry represents a frontend-computed file (already rendered as text or base64 bytes).

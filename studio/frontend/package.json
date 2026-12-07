@@ -1,7 +1,7 @@
 {
-  "name": "@chatgpt-rich-exporter/studio",
-  "version": "0.1.0",
-  "description": "Local static web studio for organizing, editing, merging multi-session ChatGPT exports, and exporting HTML, MDX, Markdown, and lossless source bundles.",
+  "name": "@refolio/studio",
+  "version": "0.8.0",
+  "description": "Refolio web & desktop studio frontend for organizing, curating, and publishing offline rich HTML, MDX, Markdown, and lossless source bundles.",
   "license": "MIT",
   "private": true,
   "type": "module",

@@ -12,7 +12,7 @@ declare const chrome: {
   };
 };
 
-const CONTENT_FLAG = "__chatgptExporterContentInitialized__";
+const CONTENT_FLAG = "__refolioClipperContentInitialized__";
 
 export default defineContentScript({
   matches: ["https://chatgpt.com/*"],

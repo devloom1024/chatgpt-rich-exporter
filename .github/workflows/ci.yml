@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   verify-and-package:
-    name: Typecheck, Test & Build Extension ZIP
+    name: Typecheck, Test & Build Artifacts
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -35,7 +35,7 @@ jobs:
       - name: Install npm dependencies
         run: npm ci
 
-      - name: Typecheck (core + plugin + studio frontend)
+      - name: Typecheck (core + ui + clipper + studio frontend)
         run: npm run typecheck
 
       - name: Run TypeScript unit tests
@@ -44,32 +44,32 @@ jobs:
       - name: Run Go backend tests
         run: npm run test:go
 
-      - name: Build plugin, studio frontend, and Go studio server
+      - name: Build Refolio Clipper, Studio web, and Go server
         run: |
           npm run build
-          (cd studio && CGO_ENABLED=0 go build -tags embed_webui -o bin/chatgpt-export-studio-server ./cmd/server)
+          node scripts/build-server.mjs --skip-frontend
 
-      - name: Package Chrome MV3 extension & studio ZIPs
+      - name: Package CI artifacts
         run: |
           mkdir -p artifacts
           SHORT_SHA="${GITHUB_SHA::7}"
-          (cd plugin/.output/chrome-mv3 && zip -r "../../../artifacts/chatgpt-rich-exporter-chrome-mv3-${SHORT_SHA}.zip" .)
-          (cd studio/frontend/dist && zip -r "../../../artifacts/chatgpt-rich-exporter-studio-web-${SHORT_SHA}.zip" .)
-          cp studio/bin/chatgpt-export-studio-server "artifacts/chatgpt-export-studio-server-linux-amd64-${SHORT_SHA}"
+          (cd plugin/.output/chrome-mv3 && zip -r "../../../artifacts/refolio-clipper-chrome-mv3-${SHORT_SHA}.zip" .)
+          (cd studio/frontend/dist && zip -r "../../../artifacts/refolio-studio-web-${SHORT_SHA}.zip" .)
+          cp studio/bin/refolio-server "artifacts/refolio-server-linux-amd64-${SHORT_SHA}"
           ls -lh artifacts/
 
-      - name: Upload Chrome MV3 extension ZIP artifact
+      - name: Upload Refolio Clipper extension ZIP artifact
         uses: actions/upload-artifact@v4
         with:
-          name: chatgpt-rich-exporter-chrome-mv3-${{ github.sha }}
-          path: artifacts/chatgpt-rich-exporter-chrome-mv3-*.zip
+          name: refolio-clipper-chrome-mv3-${{ github.sha }}
+          path: artifacts/refolio-clipper-chrome-mv3-*.zip
           retention-days: 30
 
-      - name: Upload studio artifacts
+      - name: Upload Refolio Studio & Server artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: chatgpt-rich-exporter-studio-${{ github.sha }}
+          name: refolio-studio-${{ github.sha }}
           path: |
-            artifacts/chatgpt-rich-exporter-studio-web-*.zip
-            artifacts/chatgpt-export-studio-server-*
+            artifacts/refolio-studio-web-*.zip
+            artifacts/refolio-server-*
           retention-days: 14

@@ -1,6 +1,7 @@
 {
-  "name": "chatgpt-rich-exporter",
-  "description": "Export ChatGPT conversations (regular, Projects/GPTs, and shared links) with full interactive widgets, charts, SVGs, and offline original images into HTML, VS Code MDX, and Obsidian Markdown bundles.",
+  "name": "refolio",
+  "version": "0.8.0",
+  "description": "Refolio — Local-first multi-source content studio and browser clipper for curating rich AI conversations and web captures into offline HTML, MDX, and Obsidian Markdown.",
   "license": "MIT",
   "private": true,
   "workspaces": [
@@ -24,8 +25,9 @@
     "build": "npm run build:runtime && npm run build:studio && npm run build:plugin",
     "build:plugin": "npm --workspace plugin run build",
     "build:studio": "npm --workspace studio/frontend run build",
-    "build:desktop": "npm run build:runtime && npm run build:studio && (cd studio && go build -tags embed_webui -o bin/chatgpt-export-studio ./cmd/desktop)",
-    "build:server": "npm run build:runtime && npm run build:studio && (cd studio && go build -tags embed_webui -o bin/chatgpt-export-studio-server ./cmd/server)",
+    "build:desktop": "node scripts/package-desktop.mjs",
+    "package:dmg": "node scripts/package-desktop.mjs --dmg",
+    "build:server": "node scripts/build-server.mjs",
     "dev:plugin": "npm --workspace plugin run dev",
     "dev:studio": "npm --workspace studio/frontend run dev"
   }

@@ -91,7 +91,7 @@ describe("Chrome Extension StudioClient", () => {
           JSON.stringify({
             requestId: "pair_1",
             status: "approved",
-            token: "cgs_secret_token",
+            token: "rfl_secret_token",
             instanceId: "studio-1"
           }),
           { status: 200 }
@@ -105,7 +105,7 @@ describe("Chrome Extension StudioClient", () => {
 
     const polled = await pollLocalPairing("http://127.0.0.1:18475", started.requestId, mockFetch);
     expect(polled.status).toBe("approved");
-    expect(polled.token).toBe("cgs_secret_token");
+    expect(polled.token).toBe("rfl_secret_token");
   });
 
   it("通过两阶段去重上传图片并剥离二进制后推送会话元数据，且支持跨 SW 序列化往返", async () => {
@@ -156,8 +156,8 @@ describe("Chrome Extension StudioClient", () => {
     const unauthFetch: FetchLike = async () => new Response("unauthorized", { status: 401 });
     const oldServerFetch: FetchLike = async () => new Response("not found", { status: 404 });
 
-    expect((await verifyStudioTokenDetailed("http://127.0.0.1:18475", "cgs_ok", okFetch)).status).toBe("valid");
-    expect((await verifyStudioTokenDetailed("http://127.0.0.1:18475", "cgs_bad", unauthFetch)).status).toBe("unauthorized");
-    expect((await verifyStudioTokenDetailed("http://127.0.0.1:18475", "cgs_ok", oldServerFetch)).status).toBe("incompatible");
+    expect((await verifyStudioTokenDetailed("http://127.0.0.1:18475", "rfl_ok", okFetch)).status).toBe("valid");
+    expect((await verifyStudioTokenDetailed("http://127.0.0.1:18475", "rfl_bad", unauthFetch)).status).toBe("unauthorized");
+    expect((await verifyStudioTokenDetailed("http://127.0.0.1:18475", "rfl_ok", oldServerFetch)).status).toBe("incompatible");
   });
 });

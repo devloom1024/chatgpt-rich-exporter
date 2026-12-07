@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	_ "embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -10,20 +13,32 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 
-	studio "github.com/devloom1024/chatgpt-rich-exporter/studio"
-	"github.com/devloom1024/chatgpt-rich-exporter/studio/internal/api"
-	"github.com/devloom1024/chatgpt-rich-exporter/studio/internal/config"
-	"github.com/devloom1024/chatgpt-rich-exporter/studio/internal/server"
+	studio "github.com/devloom1024/refolio/studio"
+	"github.com/devloom1024/refolio/studio/internal/api"
+	"github.com/devloom1024/refolio/studio/internal/config"
+	"github.com/devloom1024/refolio/studio/internal/server"
 )
 
-const maxDesktopSaveBytes = 256 << 20 // 256 MiB
+const (
+	maxDesktopSaveBytes = 256 << 20 // 256 MiB
+	maxLogFileBytes     = 5 << 20   // 5 MiB
+	desktopBundleID     = "io.github.devloom1024.refolio"
+)
+
+//go:embed assets/appicon.png
+var appIconPNG []byte
+
+//go:embed assets/tray-template.png
+var trayTemplatePNG []byte
 
 func main() {
 	cfg := config.DefaultLocalConfig()
@@ -32,6 +47,7 @@ func main() {
 	var (
 		port    = flag.Int("port", cfg.Port, "preferred local API port (auto-fallbacks across 18475-18479)")
 		dataDir = flag.String("data", cfg.DataDir, "data directory for SQLite DB and asset blobs")
+		verbose = flag.Bool("verbose", false, "also mirror logs to stderr")
 	)
 	flag.Parse()
 
@@ -39,38 +55,24 @@ func main() {
 	cfg.Port = *port
 	cfg.DataDir = *dataDir
 
-	instanceLock, err := config.AcquireInstanceLock(cfg.DataDir)
-	if err != nil {
-		if errors.Is(err, config.ErrAlreadyRunning) {
-			log.Fatalf("另一个 ChatGPT Export Studio 实例正在运行（数据目录：%s）。请直接切换至已运行窗口，或先彻底退出旧实例后再启动。", cfg.DataDir)
-		}
-		log.Fatalf("failed to acquire studio instance lock: %v", err)
+	logFile := setupDesktopLogger(cfg.DataDir, *verbose)
+	if logFile != nil {
+		defer logFile.Close()
 	}
-	defer instanceLock.Release()
 
 	frontendFS := studio.FrontendFS()
 
 	var mainWindow *application.WebviewWindow
 	var app *application.App
+	var srv *server.StudioServer
 
-	srv, err := server.New(server.Options{
-		Config:   cfg,
-		StaticFS: frontendFS,
-		OnPairRequest: func(req api.PairRequest) {
-			log.Printf("Chrome extension pairing requested: client=%s code=%s", req.ClientName, req.Code)
-			if mainWindow != nil {
-				mainWindow.Show()
-				mainWindow.Focus()
-			}
-		},
-	})
-	if err != nil {
-		log.Fatalf("failed to start studio backend: %v", err)
+	showMainWindow := func() {
+		if mainWindow == nil {
+			return
+		}
+		mainWindow.Show()
+		mainWindow.Focus()
 	}
-
-	// Start local HTTP server so Chrome extension can auto-discover and push sessions.
-	srv.StartBackground()
-	log.Printf("ChatGPT Export Studio Desktop API listening on %s (data: %s)", srv.BaseURL(), cfg.DataDir)
 
 	var assetHandler http.Handler
 	if frontendFS != nil {
@@ -78,15 +80,26 @@ func main() {
 	} else {
 		assetHandler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			_, _ = w.Write([]byte(`<!doctype html><meta charset="utf-8"><body style="font-family:system-ui;padding:32px"><h2>ChatGPT Export Studio</h2><p>未找到前端构建产物（<code>studio/frontend/dist</code>），请先运行 <code>npm run build:studio</code> 或使用 <code>FRONTEND_DEVSERVER_URL=http://127.0.0.1:4175</code> 启动开发模式。</p></body>`))
+			_, _ = w.Write([]byte(`<!doctype html><meta charset="utf-8"><body style="font-family:system-ui;padding:32px"><h2>Refolio</h2><p>未找到前端构建产物（<code>studio/frontend/dist</code>），请先运行 <code>npm run build:studio</code> 或使用 <code>FRONTEND_DEVSERVER_URL=http://127.0.0.1:4175</code> 启动开发模式。</p></body>`))
 		})
 	}
 
+	// Initialize Wails Application first so SingleInstance can notify an existing
+	// running Refolio.app instance and exit cleanly before touching SQLite or TCP ports.
 	app = application.New(application.Options{
-		Name:        "ChatGPT Export Studio",
-		Description: "Local authoring & conversation studio for ChatGPT Rich Exporter.",
+		Name:        "Refolio",
+		Description: "Local-first multi-source content studio for curating and publishing offline rich documents.",
+		Icon:        appIconPNG,
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: false,
+		},
+		SingleInstance: &application.SingleInstanceOptions{
+			UniqueID: singleInstanceUniqueID(cfg.DataDir),
+			OnSecondInstanceLaunch: func(_ application.SecondInstanceData) {
+				log.Printf("Second Refolio launch detected; focusing existing window")
+				showMainWindow()
+			},
+			ExitCode: 0,
 		},
 		Assets: application.AssetOptions{
 			Handler: assetHandler,
@@ -99,7 +112,7 @@ func main() {
 						handleDesktopSaveFile(w, r, app, mainWindow)
 						return
 					}
-					if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/api" {
+					if (strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/api") && srv != nil {
 						r2 := r.Clone(r.Context())
 						r2.Host = fmt.Sprintf("127.0.0.1:%d", srv.Port())
 						r2.RemoteAddr = "127.0.0.1:0"
@@ -113,9 +126,34 @@ func main() {
 		},
 	})
 
+	instanceLock, err := config.AcquireInstanceLock(cfg.DataDir)
+	if err != nil {
+		if errors.Is(err, config.ErrAlreadyRunning) {
+			log.Fatalf("另一个 Refolio 实例正在使用数据目录 %s。请直接切换至已运行窗口，或先彻底退出旧实例后再启动。", cfg.DataDir)
+		}
+		log.Fatalf("failed to acquire refolio instance lock: %v", err)
+	}
+	defer instanceLock.Release()
+
+	srv, err = server.New(server.Options{
+		Config:   cfg,
+		StaticFS: frontendFS,
+		OnPairRequest: func(req api.PairRequest) {
+			log.Printf("Extension pairing requested: client=%s code=%s", req.ClientName, req.Code)
+			showMainWindow()
+		},
+	})
+	if err != nil {
+		log.Fatalf("failed to start refolio backend: %v", err)
+	}
+
+	// Start local HTTP server so browser extensions and local CLI collectors can auto-discover Refolio.
+	srv.StartBackground()
+	log.Printf("Refolio Desktop v%s API listening on %s (data: %s)", cfg.Version, srv.BaseURL(), cfg.DataDir)
+
 	mainWindow = app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name:      "main",
-		Title:     "ChatGPT Export Studio",
+		Title:     "Refolio",
 		Width:     1280,
 		Height:    840,
 		MinWidth:  960,
@@ -126,7 +164,7 @@ func main() {
 		},
 	})
 
-	// Hide window to tray on close so Chrome extension pushes keep working in background.
+	// Hide window to tray on close so background local API stays reachable.
 	var quitting bool
 	mainWindow.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
 		if quitting {
@@ -136,19 +174,33 @@ func main() {
 		mainWindow.Hide()
 	})
 
+	// Clicking the macOS Dock icon restores the hidden main window cleanly.
+	app.Event.OnApplicationEvent(events.Mac.ApplicationShouldHandleReopen, func(_ *application.ApplicationEvent) {
+		showMainWindow()
+	})
+
 	// System Tray for background availability
 	tray := app.SystemTray.New()
-	tray.SetLabel("Studio")
-	tray.SetTooltip(fmt.Sprintf("ChatGPT Export Studio (%s)", srv.BaseURL()))
+	if runtime.GOOS == "darwin" {
+		tray.SetTemplateIcon(trayTemplatePNG)
+	} else {
+		tray.SetIcon(appIconPNG)
+		tray.SetLabel("Refolio")
+	}
+	tray.SetTooltip(fmt.Sprintf("Refolio (%s)", srv.BaseURL()))
 
 	trayMenu := app.NewMenu()
-	trayMenu.Add("打开 Studio 工作台").OnClick(func(_ *application.Context) {
-		mainWindow.Show()
-		mainWindow.Focus()
+	trayMenu.Add("打开 Refolio").OnClick(func(_ *application.Context) {
+		showMainWindow()
 	})
 	trayMenu.Add(fmt.Sprintf("本地接口: 127.0.0.1:%d", srv.Port())).SetEnabled(false)
+	trayMenu.Add("打开数据目录").OnClick(func(_ *application.Context) {
+		if err := openDirectoryInOS(cfg.DataDir); err != nil {
+			log.Printf("failed to open data directory %s: %v", cfg.DataDir, err)
+		}
+	})
 	trayMenu.AddSeparator()
-	trayMenu.Add("退出 Studio").OnClick(func(_ *application.Context) {
+	trayMenu.Add("退出 Refolio").OnClick(func(_ *application.Context) {
 		quitting = true
 		app.Quit()
 	})
@@ -159,12 +211,58 @@ func main() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := srv.Close(ctx); err != nil {
-			log.Printf("studio backend shutdown error: %v", err)
+			log.Printf("refolio backend shutdown error: %v", err)
 		}
 	})
 
 	if err := app.Run(); err != nil {
 		log.Fatalf("desktop app exited with error: %v", err)
+	}
+}
+
+func singleInstanceUniqueID(dataDir string) string {
+	cleaned, err := filepath.Abs(dataDir)
+	if err != nil {
+		cleaned = filepath.Clean(dataDir)
+	}
+	defaultDir, err := filepath.Abs(config.DefaultDataDir())
+	if err == nil && cleaned == defaultDir {
+		return desktopBundleID
+	}
+	sum := sha256.Sum256([]byte(cleaned))
+	return fmt.Sprintf("%s.%s", desktopBundleID, hex.EncodeToString(sum[:6]))
+}
+
+func setupDesktopLogger(dataDir string, verbose bool) *os.File {
+	logsDir := filepath.Join(dataDir, "logs")
+	if err := os.MkdirAll(logsDir, 0o755); err != nil {
+		return nil
+	}
+	logPath := filepath.Join(logsDir, "refolio.log")
+	if info, err := os.Stat(logPath); err == nil && info.Size() > maxLogFileBytes {
+		_ = os.Rename(logPath, logPath+".prev")
+	}
+	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return nil
+	}
+	if verbose {
+		log.SetOutput(io.MultiWriter(os.Stderr, f))
+	} else {
+		log.SetOutput(f)
+	}
+	log.SetFlags(log.LstdFlags | log.Lshortfile)
+	return f
+}
+
+func openDirectoryInOS(dir string) error {
+	switch runtime.GOOS {
+	case "darwin":
+		return exec.Command("open", dir).Start()
+	case "windows":
+		return exec.Command("explorer", dir).Start()
+	default:
+		return exec.Command("xdg-open", dir).Start()
 	}
 }
 
@@ -176,7 +274,7 @@ func handleDesktopSaveFile(
 ) {
 	filename := filepath.Base(strings.TrimSpace(r.URL.Query().Get("filename")))
 	if filename == "" || filename == "." || filename == "/" {
-		filename = "studio-export.zip"
+		filename = "refolio-export.zip"
 	}
 
 	data, err := io.ReadAll(io.LimitReader(r.Body, maxDesktopSaveBytes))

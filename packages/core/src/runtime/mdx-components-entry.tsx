@@ -4,7 +4,7 @@ import type { InteractiveData } from "../core/contracts";
 import { DIL_RUNTIME_CSS, DilRenderer } from "../core/dil-runtime";
 import { MathFormula } from "../core/math";
 
-const STYLE_TAG_ID = "chatgpt-export-mdx-runtime-styles";
+const STYLE_TAG_ID = "refolio-mdx-runtime-styles";
 
 const MDX_EXTRA_CSS = `
 .mdx-widget-wrap { margin: 14px 0; }

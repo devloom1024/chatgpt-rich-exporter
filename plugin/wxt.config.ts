@@ -22,9 +22,15 @@ export default defineConfig({
     }
   },
   manifest: {
-    name: "ChatGPT Rich Exporter",
-    description: "Export selected ChatGPT messages with interactive widgets, charts, SVGs, and offline images, or push directly to ChatGPT Export Studio.",
+    name: "Refolio Clipper",
+    description: "Capture rich interactive ChatGPT conversations (widgets, charts, SVGs, offline images) into Refolio or export offline HTML, MDX, and Obsidian Markdown.",
     minimum_chrome_version: "116",
+    icons: {
+      16: "icon/16.png",
+      32: "icon/32.png",
+      48: "icon/48.png",
+      128: "icon/128.png"
+    },
     permissions: ["sidePanel", "downloads", "tabs", "scripting", "storage"],
     host_permissions: [
       "https://chatgpt.com/*",
@@ -36,7 +42,7 @@ export default defineConfig({
       "https://*/*",
       "http://*/*"
     ],
-    action: { default_title: "打开 ChatGPT 对话导出器" },
+    action: { default_title: "打开 Refolio Clipper" },
     side_panel: { default_path: "sidepanel.html" }
   }
 });

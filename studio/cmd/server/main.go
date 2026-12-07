@@ -11,14 +11,14 @@ import (
 	"syscall"
 	"time"
 
-	studio "github.com/devloom1024/chatgpt-rich-exporter/studio"
-	"github.com/devloom1024/chatgpt-rich-exporter/studio/internal/config"
-	"github.com/devloom1024/chatgpt-rich-exporter/studio/internal/server"
+	studio "github.com/devloom1024/refolio/studio"
+	"github.com/devloom1024/refolio/studio/internal/config"
+	"github.com/devloom1024/refolio/studio/internal/server"
 )
 
 func main() {
 	cfg := config.DefaultLocalConfig()
-	if envMode := strings.TrimSpace(os.Getenv("STUDIO_MODE")); strings.EqualFold(envMode, "remote") {
+	if envMode := strings.TrimSpace(os.Getenv("REFOLIO_MODE")); strings.EqualFold(envMode, "remote") {
 		cfg.Mode = config.ModeRemote
 	}
 
@@ -28,8 +28,8 @@ func main() {
 		dataDir   = flag.String("data", cfg.DataDir, "data directory for SQLite DB and asset blobs")
 		mode      = flag.String("mode", string(cfg.Mode), "run mode: local or remote")
 		staticDir = flag.String("static", "", "optional external directory containing studio frontend dist (defaults to embedded UI)")
-		token     = flag.String("token", "", "comma-separated static API bearer tokens (or STUDIO_AUTH_TOKEN env)")
-		origins   = flag.String("allowed-origins", "", "comma-separated extra allowed CORS origins (or STUDIO_ALLOWED_ORIGINS env)")
+		token     = flag.String("token", "", "comma-separated static API bearer tokens (or REFOLIO_AUTH_TOKEN env)")
+		origins   = flag.String("allowed-origins", "", "comma-separated extra allowed CORS origins (or REFOLIO_ALLOWED_ORIGINS env)")
 	)
 	flag.Parse()
 
@@ -68,7 +68,7 @@ func main() {
 		StaticFS: staticFS,
 	})
 	if err != nil {
-		log.Fatalf("failed to start studio server: %v", err)
+		log.Fatalf("failed to start refolio server: %v", err)
 	}
 
 	if cfg.Mode == config.ModeRemote && len(cfg.StaticTokens) == 0 {
@@ -84,7 +84,7 @@ func main() {
 		}
 	}
 
-	log.Printf("ChatGPT Export Studio Server (%s) listening on %s (data: %s, webui: %v)", cfg.Mode, srv.BaseURL(), cfg.DataDir, staticFS != nil)
+	log.Printf("Refolio Server v%s (%s) listening on %s (data: %s, webui: %v)", cfg.Version, cfg.Mode, srv.BaseURL(), cfg.DataDir, staticFS != nil)
 
 	go func() {
 		if err := srv.Serve(); err != nil {

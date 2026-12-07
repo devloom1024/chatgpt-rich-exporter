@@ -230,7 +230,7 @@ func (s *Store) CreateToken(name, scope string) (plainToken string, rec TokenRec
 	if err != nil {
 		return "", TokenRecord{}, err
 	}
-	plainToken = "cgs_" + raw
+	plainToken = "rfl_" + raw
 	rec = TokenRecord{
 		ID:        "tok_" + idHex,
 		Name:      name,

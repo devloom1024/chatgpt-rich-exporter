@@ -8,12 +8,16 @@ import (
 )
 
 const (
-	AppID           = "chatgpt-export-studio"
-	DefaultVersion  = "0.2.0"
+	AppID           = "refolio"
+	DefaultVersion  = "0.8.0"
 	DefaultHost     = "127.0.0.1"
 	DefaultPortFrom = 18475
 	DefaultPortTo   = 18479
 )
+
+// Version may be overridden at build time via:
+// -ldflags "-X github.com/devloom1024/refolio/studio/internal/config.Version=..."
+var Version = DefaultVersion
 
 type Mode string
 
@@ -33,35 +37,35 @@ type Config struct {
 	Version        string
 	StaticTokens   []string
 	AllowedOrigins []string
-	// AutoApproveLocalTokens allows the local desktop/web frontend served from the same Studio
+	// LocalSessionToken allows the local desktop/web frontend served from the same Refolio
 	// process to authenticate via a per-process local session token.
 	LocalSessionToken string
 }
 
 func DefaultDataDir() string {
-	if env := strings.TrimSpace(os.Getenv("STUDIO_DATA_DIR")); env != "" {
+	if env := strings.TrimSpace(os.Getenv("REFOLIO_DATA_DIR")); env != "" {
 		return env
 	}
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
 		return filepath.Join(".", "data")
 	}
-	return filepath.Join(home, ".chatgpt-export-studio")
+	return filepath.Join(home, ".refolio")
 }
 
 func DefaultLocalConfig() Config {
 	port := DefaultPortFrom
-	if raw := strings.TrimSpace(os.Getenv("STUDIO_PORT")); raw != "" {
+	if raw := strings.TrimSpace(os.Getenv("REFOLIO_PORT")); raw != "" {
 		if parsed, err := strconv.Atoi(raw); err == nil && parsed >= 0 {
 			port = parsed
 		}
 	}
 	host := DefaultHost
-	if env := strings.TrimSpace(os.Getenv("STUDIO_HOST")); env != "" {
+	if env := strings.TrimSpace(os.Getenv("REFOLIO_HOST")); env != "" {
 		host = env
 	}
 	var tokens []string
-	if env := strings.TrimSpace(os.Getenv("STUDIO_AUTH_TOKEN")); env != "" {
+	if env := strings.TrimSpace(os.Getenv("REFOLIO_AUTH_TOKEN")); env != "" {
 		for _, part := range strings.Split(env, ",") {
 			if t := strings.TrimSpace(part); t != "" {
 				tokens = append(tokens, t)
@@ -69,12 +73,16 @@ func DefaultLocalConfig() Config {
 		}
 	}
 	var allowed []string
-	if env := strings.TrimSpace(os.Getenv("STUDIO_ALLOWED_ORIGINS")); env != "" {
+	if env := strings.TrimSpace(os.Getenv("REFOLIO_ALLOWED_ORIGINS")); env != "" {
 		for _, part := range strings.Split(env, ",") {
 			if o := strings.TrimSpace(part); o != "" {
 				allowed = append(allowed, o)
 			}
 		}
+	}
+	ver := strings.TrimSpace(Version)
+	if ver == "" {
+		ver = DefaultVersion
 	}
 	return Config{
 		Mode:           ModeLocal,
@@ -83,7 +91,7 @@ func DefaultLocalConfig() Config {
 		PortFrom:       DefaultPortFrom,
 		PortTo:         DefaultPortTo,
 		DataDir:        DefaultDataDir(),
-		Version:        DefaultVersion,
+		Version:        ver,
 		StaticTokens:   tokens,
 		AllowedOrigins: allowed,
 	}

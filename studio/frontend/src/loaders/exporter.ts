@@ -152,7 +152,7 @@ export async function exportProjectAsync(
   };
 }
 
-export function exportSourcesPack(sources: SourceConversation[], title = "ChatGPT 素材库"): StudioExportOutput {
+export function exportSourcesPack(sources: SourceConversation[], title = "Refolio 素材库"): StudioExportOutput {
   const bundle = createSourcesOnlyBundle(sources, title);
   const bytes = packBundleBytes(bundle);
   return {
@@ -164,7 +164,7 @@ export function exportSourcesPack(sources: SourceConversation[], title = "ChatGP
 
 export async function exportSourcesPackAsync(
   sources: SourceConversation[],
-  title = "ChatGPT 素材库"
+  title = "Refolio 素材库"
 ): Promise<StudioExportOutput> {
   const bundle = createSourcesOnlyBundle(sources, title);
   const filename = buildExportFilename({ documentTitle: title, format: "source-package" });

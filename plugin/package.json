@@ -1,7 +1,7 @@
 {
-  "name": "@chatgpt-rich-exporter/plugin",
-  "version": "0.1.0",
-  "description": "Chrome MV3 extension to export rich interactive ChatGPT conversations into offline HTML, MDX, and Obsidian Markdown bundles.",
+  "name": "@refolio/clipper",
+  "version": "0.8.0",
+  "description": "Chrome MV3 browser clipper for Refolio — capture rich interactive ChatGPT conversations into Refolio or offline HTML, MDX, and Obsidian Markdown bundles.",
   "license": "MIT",
   "private": true,
   "type": "module",

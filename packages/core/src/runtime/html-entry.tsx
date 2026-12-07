@@ -5,7 +5,7 @@ import { ConversationPreview } from "./ConversationPreview";
 
 declare global {
   interface Window {
-    __CHATGPT_EXPORT_DATA__?: ConversationDocument;
+    __REFOLIO_DATA__?: ConversationDocument;
   }
 }
 
@@ -13,9 +13,9 @@ function mount() {
   const rootEl = document.getElementById("app");
   if (!rootEl) return;
   try {
-    let doc = window.__CHATGPT_EXPORT_DATA__;
+    let doc = window.__REFOLIO_DATA__;
     if (!doc) {
-      const dataEl = document.getElementById("chatgpt-export-data");
+      const dataEl = document.getElementById("refolio-data");
       if (dataEl?.textContent) {
         doc = JSON.parse(dataEl.textContent) as ConversationDocument;
       }

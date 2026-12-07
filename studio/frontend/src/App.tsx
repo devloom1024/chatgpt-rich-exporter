@@ -416,7 +416,7 @@ export function App() {
     if (!sourcesList.length) return;
     void (async () => {
       try {
-        const output = await exportSourcesPackAsync(sourcesList, "ChatGPT-素材库备份");
+        const output = await exportSourcesPackAsync(sourcesList, "Refolio-素材库备份");
         await triggerStudioDownload(output);
         flashBanner(`已导出素材库备份：${output.filename}`);
       } catch (reason) {
@@ -629,7 +629,7 @@ export function App() {
                 autoComplete="current-password"
                 value={tokenInput}
                 onChange={(e) => setTokenInput(e.target.value)}
-                placeholder="输入 Bearer Token (cgs_...)"
+                placeholder="输入 Bearer Token (rfl_...)"
                 className="h-7 w-64 text-xs"
               />
               <Button type="submit" size="sm" variant="default" className="h-7 px-3 text-xs">

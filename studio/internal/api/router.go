@@ -12,10 +12,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/devloom1024/chatgpt-rich-exporter/studio/internal/blob"
-	"github.com/devloom1024/chatgpt-rich-exporter/studio/internal/config"
-	"github.com/devloom1024/chatgpt-rich-exporter/studio/internal/db"
-	"github.com/devloom1024/chatgpt-rich-exporter/studio/internal/exportzip"
+	"github.com/devloom1024/refolio/studio/internal/blob"
+	"github.com/devloom1024/refolio/studio/internal/config"
+	"github.com/devloom1024/refolio/studio/internal/db"
+	"github.com/devloom1024/refolio/studio/internal/exportzip"
 )
 
 const maxAssetUploadBytes = 50 << 20 // 50 MiB per asset

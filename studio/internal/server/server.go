@@ -13,10 +13,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/devloom1024/chatgpt-rich-exporter/studio/internal/api"
-	"github.com/devloom1024/chatgpt-rich-exporter/studio/internal/blob"
-	"github.com/devloom1024/chatgpt-rich-exporter/studio/internal/config"
-	"github.com/devloom1024/chatgpt-rich-exporter/studio/internal/db"
+	"github.com/devloom1024/refolio/studio/internal/api"
+	"github.com/devloom1024/refolio/studio/internal/blob"
+	"github.com/devloom1024/refolio/studio/internal/config"
+	"github.com/devloom1024/refolio/studio/internal/db"
 )
 
 type StudioServer struct {
@@ -38,7 +38,7 @@ type Options struct {
 func newLocalSessionToken() string {
 	buf := make([]byte, 24)
 	_, _ = rand.Read(buf)
-	return "cgs_local_" + hex.EncodeToString(buf)
+	return "rfl_local_" + hex.EncodeToString(buf)
 }
 
 func New(opts Options) (*StudioServer, error) {
