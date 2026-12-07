@@ -12,11 +12,11 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/devloom1024/chatgpt-rich-exporter/studio/internal/api"
-	"github.com/devloom1024/chatgpt-rich-exporter/studio/internal/blob"
-	"github.com/devloom1024/chatgpt-rich-exporter/studio/internal/config"
-	"github.com/devloom1024/chatgpt-rich-exporter/studio/internal/db"
-	"github.com/devloom1024/chatgpt-rich-exporter/studio/internal/exportzip"
+	"github.com/devloom1024/refolio/studio/internal/api"
+	"github.com/devloom1024/refolio/studio/internal/blob"
+	"github.com/devloom1024/refolio/studio/internal/config"
+	"github.com/devloom1024/refolio/studio/internal/db"
+	"github.com/devloom1024/refolio/studio/internal/exportzip"
 )
 
 func newTestHandler(t *testing.T, mode config.Mode) (*api.Handler, *db.Store, *blob.Store) {
@@ -39,7 +39,7 @@ func newTestHandler(t *testing.T, mode config.Mode) (*api.Handler, *db.Store, *b
 		Port:              18475,
 		DataDir:           tmp,
 		Version:           "0.2.0-test",
-		LocalSessionToken: "cgs_local_test_token",
+		LocalSessionToken: "rfl_local_test_token",
 	}
 	if mode == config.ModeRemote {
 		cfg.LocalSessionToken = ""

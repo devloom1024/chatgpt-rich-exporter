@@ -186,7 +186,7 @@ export function renderInteractiveHtml(document: ConversationDocument): string {
     "<body>",
     '<div id="app"></div>',
     `<noscript><main class="export-page">${noscriptBody}</main></noscript>`,
-    `<script id="chatgpt-export-data" type="application/json">${safeJson}</script>`,
+    `<script id="refolio-data" type="application/json">${safeJson}</script>`,
     `<script>${safeScript}</script>`,
     "</body>",
     "</html>"

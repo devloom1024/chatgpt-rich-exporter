@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Project instructions and Web Platform standards for **ChatGPT Rich Exporter** (`packages/core`, `plugin`, `studio/frontend`, `studio`).
+Project instructions and Web Platform standards for **Refolio** (`packages/core`, `packages/ui`, `plugin`, `studio/frontend`, `studio`).
 
 ## Workspace Structure & Verification Commands
 

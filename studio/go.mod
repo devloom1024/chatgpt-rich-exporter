@@ -1,4 +1,4 @@
-module github.com/devloom1024/chatgpt-rich-exporter/studio
+module github.com/devloom1024/refolio/studio
 
 go 1.26.0
 

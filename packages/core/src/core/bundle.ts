@@ -613,7 +613,7 @@ function buildStandaloneMessageHtmlPage(
     "<body>",
     '<div id="app"></div>',
     '<noscript><main class="export-page"><p>请启用 JavaScript 以查看完整内容。</p></main></noscript>',
-    `<script id="chatgpt-export-data" type="application/json">${safeJson}</script>`,
+    `<script id="refolio-data" type="application/json">${safeJson}</script>`,
     `<script src="${runtimeHref}"></script>`,
     "</body>",
     "</html>"
@@ -704,7 +704,7 @@ export function createHtmlBundle(
 
   const serializableDoc = stripBinaryAssets(selected, assets.items);
   const title = escapeHtml(selected.title || "ChatGPT 对话导出");
-  const dataJs = `window.__CHATGPT_EXPORT_DATA__ = ${JSON.stringify(serializableDoc)};\n`;
+  const dataJs = `window.__REFOLIO_DATA__ = ${JSON.stringify(serializableDoc)};\n`;
   const indexHtml = [
     "<!doctype html>",
     '<html lang="zh-CN">',

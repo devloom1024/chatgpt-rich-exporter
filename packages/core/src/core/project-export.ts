@@ -127,7 +127,7 @@ function attachAssetsFromZip(declared: ExportAsset[], files: Record<string, Uint
 
 // ---------- V3 Lossless Source / Project Package Pack & Unpack ----------
 
-export function createSourcesOnlyBundle(sources: SourceConversation[], title = "ChatGPT 会话素材包"): ExportBundle {
+export function createSourcesOnlyBundle(sources: SourceConversation[], title = "Refolio 素材包"): ExportBundle {
   const files: ExportBundle["files"] = [];
   const sourceRecord = Object.fromEntries(sources.map((s) => [s.id, s]));
   const allAssets = collectAssetsForSources(sourceRecord);
@@ -179,7 +179,7 @@ export function createSourcesOnlyBundle(sources: SourceConversation[], title = "
   files.push({
     path: "README.md",
     mime: "text/markdown;charset=utf-8",
-    content: `# ${title}\n\n包含 ${sources.length} 个无损原始 ChatGPT 会话素材及本地化高清图。拖入 **ChatGPT Export Studio** 即可存入素材库并按分组/页面编排项目。\n`
+    content: `# ${title}\n\n包含 ${sources.length} 个无损原始素材及本地化高清图。拖入 **Refolio** 即可存入素材库并按分组/页面编排项目。\n`
   });
 
   const writtenAssets = new Set<string>();
@@ -289,7 +289,7 @@ export function parseAnyZipToStudioImport(
   // *-html.zip (data.js)
   if (files["data.js"]) {
     const content = strFromU8(files["data.js"]).trim();
-    const match = /window\.__CHATGPT_EXPORT_DATA__\s*=\s*([\s\S]+?);?\s*$/.exec(content);
+    const match = /window\.__REFOLIO_DATA__\s*=\s*([\s\S]+?);?\s*$/.exec(content);
     if (match?.[1]) {
       const rawDoc = JSON.parse(match[1]) as ConversationDocument;
       if (isConversationDocument(rawDoc)) {
@@ -478,7 +478,7 @@ function relativeHref(fromPath: string, toPath: string): string {
 }
 
 function buildProjectHtmlIndex(title: string, units: UnitDescriptor[], mode: "per-page" | "per-section"): string {
-  const safeTitle = escapeHtml(title || "ChatGPT Export Studio 项目");
+  const safeTitle = escapeHtml(title || "Refolio 项目");
   let lastSection: string | undefined;
   const distinctSections = new Set(units.map((u) => u.sectionTitle).filter(Boolean));
   const groupBySection = mode === "per-page" && distinctSections.size >= 2;
@@ -530,7 +530,7 @@ function buildProjectHtmlIndex(title: string, units: UnitDescriptor[], mode: "pe
 }
 
 function buildProjectMarkdownIndex(title: string, units: UnitDescriptor[], mode: "per-page" | "per-section"): string {
-  const lines = [`# ${title || "ChatGPT Export Studio 项目"}`, "", `共 ${units.length} ${mode === "per-section" ? "个分组" : "个页面"}：`, ""];
+  const lines = [`# ${title || "Refolio 项目"}`, "", `共 ${units.length} ${mode === "per-section" ? "个分组" : "个页面"}：`, ""];
   const distinctSections = new Set(units.map((u) => u.sectionTitle).filter(Boolean));
   const groupBySection = mode === "per-page" && distinctSections.size >= 2;
   let lastSection: string | undefined;
@@ -618,7 +618,7 @@ export function createProjectExportBundle(
         "</head>",
         "<body>",
         '<div id="app"></div>',
-        `<script id="chatgpt-export-data" type="application/json">${safeJson}</script>`,
+        `<script id="refolio-data" type="application/json">${safeJson}</script>`,
         `<script src="${prefix}runtime.js"></script>`,
         "</body>",
         "</html>"

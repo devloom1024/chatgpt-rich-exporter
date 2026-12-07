@@ -1,7 +1,7 @@
 import type { ExportAsset, SourceConversation } from "@core/contracts";
 
 export const LOCAL_STUDIO_PORTS = [18475, 18476, 18477, 18478, 18479] as const;
-export const STUDIO_APP_ID = "chatgpt-export-studio";
+export const STUDIO_APP_ID = "refolio";
 
 export type StudioHealth = {
   app: string;

@@ -1,24 +1,25 @@
-# ChatGPT Rich Exporter
+# Refolio
 
 English | [简体中文](./README.md)
 
-A Chrome Manifest V3 extension and pure-local static web tutorial studio (**ChatGPT Export Studio**) for exporting and organizing rich, interactive ChatGPT conversations.  
-Supports **regular chats (`/c/*`), Projects / GPTs (`/g/*/c/*`), temporary chats, and shared links (`/share/*`)**—with multi-session staging, batch tab/URL collection, lossless source packages (`*-source.zip`), and offline **HTML, VS Code MDX, and Obsidian Markdown** bundles.
+**Refolio** is a local-first **multi-source content studio and offline rich publisher**, consisting of the **Refolio Desktop App / Self-Hosted Server (Wails v3 + Go + SQLite/FTS5)** and **Refolio Clipper (Chrome MV3 extension)**.
+
+It captures rich interactive conversations (currently ChatGPT `/c/*`, Projects/GPTs `/g/*/c/*`, `/share/*`, and batch tabs/URLs, with architecture ready to expand to Claude Code, other AI tools, and arbitrary web pages), stores them in a unified local SQLite + SHA-256 Blob library (`~/.refolio`), lets you curate atomic blocks (`Project → Section → Page → Block`), and publishes **lossless source packages (`*-source.zip`), offline interactive HTML, VS Code MDX, and Obsidian-native Markdown bundles**.
 
 ---
 
 ## Key Features
 
-- **Full Conversation Fetching (No Virtual-Scroll Truncation)**  
-  Reads complete conversation trees and `model_dil_v2` / `source.dil` interactive payloads directly from same-origin backend JSON endpoints (`/backend-api/conversation/:id` and `/backend-api/share/:id`), with automatic DOM parser fallback.
+- **Native Desktop App (`Refolio.app` / `Refolio.exe`) & Self-Hosted Server (`refolio-server`)**  
+  One pure-Go backend (SQLite WAL + FTS5 full-text search + content-addressed Blob deduplication + streaming ZIP packer) powers both a native Wails v3 desktop app (no terminal popup on launch, single-instance window focus, macOS Dock reopen, menu bar tray icon, native Save dialogs) and a single-binary / Docker self-hosted server.
+- **Slim Browser Clipper (`Refolio Clipper`) with Local Auto-Discovery**  
+  Reads full conversation trees and `model_dil_v2` / `source.dil` interactive payloads directly from same-origin JSON endpoints with DOM fallback; auto-discovers local Refolio on `127.0.0.1:18475-18479` with one-click pairing, or falls back offline to `*-source.zip`.
 - **Faithful Interactive DIL Runtime & Visual Charts**  
-  Built-in React `DilRenderer` executes interactive experiments (sliders, buttons, radio/checkboxes, segmented controls, dynamic SVGs) and rich visual layouts (horizontal bar charts, flowcharts, steppers, Bento galleries with lightbox), styled to match ChatGPT's native light and dark themes.
+  Built-in React `DilRenderer` executes interactive experiments (sliders, buttons, radio/checkboxes, segmented controls, dynamic SVGs) and rich visual layouts (horizontal bar charts, flowcharts, steppers, Bento galleries with lightbox), styled for light and dark themes.
 - **Idiomatic Markdown-First MDX for VS Code (Zero `npm install`)**  
-  Splits DIL payloads into clean native Markdown + standalone `.svg` files + lightweight `<InteractiveWidget data={widgetN} />` islands, bundled with a precompiled pure-JS `runtime/components.js` (zero TypeScript syntax, external `react`). Unzip and open directly in **VS Code `MDX Preview`** (Trusted Mode) with working interactivity out of the box.
+  Splits payloads into clean native Markdown + standalone `.svg` files + lightweight `<InteractiveWidget data={widgetN} />` islands with a precompiled pure-JS `runtime/components.js`.
 - **Obsidian-Native Markdown Bundles**  
-  Reuses the same AST splitter to produce clean JSX-free `.md` files with `$...$` / `$$...$$` LaTeX math, external `./assets/svg/*.svg` diagrams, GFM tables for image grids and bar charts, and native Obsidian `> [!note]` callouts—ready to drop straight into any Obsidian Vault.
-- **Offline Original-Resolution Images & Progress Tracking**  
-  Downloads original images (`content_url`) concurrently with automatic fallback, live Side Panel progress bar, and smart format-suffixed filenames (e.g. `<Title>-mdx.zip`, `<Title>-markdown.zip`, `<Title>-html.zip`).
+  Reuses the same AST splitter to produce clean JSX-free `.md` files with `$...$` / `$$...$$` LaTeX math, external `./assets/svg/*.svg` diagrams, GFM tables, and native Obsidian `> [!note]` callouts.
 
 ---
 
@@ -26,9 +27,9 @@ Supports **regular chats (`/c/*`), Projects / GPTs (`/g/*/c/*`), temporary chats
 
 | Format | Filename | Best For | How to Open |
 | :--- | :--- | :--- | :--- |
-| **Source Package** | `<title>-source.zip` | Lossless backup, multi-session merging, and editing outside the extension | Drag into standalone or extension-embedded **ChatGPT Export Studio** |
+| **Source Package** | `<title>-source.zip` | Lossless backup, multi-session merging, and re-editing | Drag directly into **Refolio** |
 | **HTML Bundle** | `<title>-html.zip` | 100% offline archival & sharing with full interactivity | Unzip and double-click `index.html` |
-| **MDX Bundle** | `<title>-mdx.zip` | VS Code MDX Preview, Next.js / Astro / Docusaurus docs | Open folder in VS Code with `MDX Preview` (Trusted Mode), or drop `.zip` into **ChatGPT Export Studio** |
+| **MDX Bundle** | `<title>-mdx.zip` | VS Code MDX Preview, Next.js / Astro / Docusaurus docs | Open folder in VS Code with `MDX Preview` (Trusted Mode), or drop `.zip` into **Refolio** |
 | **Markdown Bundle** | `<title>-markdown.zip` | Obsidian / Typora offline knowledge base | Unzip into your Obsidian Vault and open `conversation.md` / `index.md` |
 | **Markdown** | `<title>.md` | Quick plain-text / lightweight archival | Any Markdown editor |
 
@@ -36,27 +37,40 @@ Supports **regular chats (`/c/*`), Projects / GPTs (`/g/*/c/*`), temporary chats
 
 ## Quick Start
 
-### Option 1: Download Prebuilt Extension
-Download `chatgpt-rich-exporter-*-chrome-mv3.zip` from [Releases](https://github.com/devloom1024/chatgpt-rich-exporter/releases) or GitHub Actions artifacts, unzip it, open `chrome://extensions`, enable **Developer mode**, and click **Load unpacked**.
+### 1. Refolio Desktop App
 
-### Option 2: Build from Source
-
-Requires Node.js 20+ and npm 10+.
+Download from [Releases](https://github.com/devloom1024/refolio/releases) (`refolio-*-macos-arm64.dmg` / `refolio-*-windows-amd64.zip`), or build from source (requires Node.js 20+ and Go 1.26+):
 
 ```bash
 npm install
-npm run build:plugin
+
+# Builds native GUI bundle:
+# - macOS:   studio/bin/Refolio.app
+# - Windows: studio/bin/Refolio.exe (no console window)
+# - Linux:   studio/bin/refolio + refolio.desktop
+npm run build:desktop
+
+# Optional macOS DMG installer
+npm run package:dmg
 ```
 
-Load `plugin/.output/chrome-mv3` in `chrome://extensions`.
+Data is stored in `~/.refolio` by default.
 
-### Launch Local Static Web Studio
+### 2. Refolio Clipper Chrome Extension
+
+Download `refolio-clipper-*-chrome-mv3.zip` from [Releases](https://github.com/devloom1024/refolio/releases), or build locally with `npm run build:plugin` (`plugin/.output/chrome-mv3`), then load unpacked in `chrome://extensions`.
+
+### 3. Self-Hosted Server & Docker
 
 ```bash
-npm run dev:studio
-```
+npm run build:server
+REFOLIO_MODE=remote REFOLIO_HOST=0.0.0.0 REFOLIO_PORT=18475 REFOLIO_AUTH_TOKEN="rfl_your_secret_token" \
+  ./studio/bin/refolio-server
 
-Open `http://127.0.0.1:4175/` and drag-and-drop one or more exported `*-source.zip`, `*-mdx.zip`, `*-html.zip`, `.json`, or `.mdx` files—or click **Studio** directly inside the extension Side Panel.
+# Or Docker
+docker build -f studio/Dockerfile -t refolio-server .
+docker run -d -p 18475:18475 -v refolio-data:/data -e REFOLIO_AUTH_TOKEN="rfl_your_secret_token" refolio-server
+```
 
 ---
 
@@ -65,6 +79,7 @@ Open `http://127.0.0.1:4175/` and drag-and-drop one or more exported `*-source.z
 ```bash
 npm run typecheck
 npm test
+npm run test:go
 npm run build
 ```
 
@@ -72,9 +87,8 @@ npm run build
 
 ## Privacy & Security
 
-This extension runs **100% locally in your browser**:
+**Refolio** and **Refolio Clipper** run **100% locally**:
 - Zero telemetry, zero analytics, and zero third-party data transmission;
-- Only reads the active `https://chatgpt.com/*` conversation when you open the Side Panel, and downloads referenced images locally when exporting a bundle;
 - See [PRIVACY.md](./PRIVACY.md) for full details.
 
 ---

@@ -142,9 +142,9 @@ describe("交互式 DIL 运行时与 HTML / MDX 导出", () => {
     const interactiveHtml = exportDocumentSelected(doc, ["a1"], "html");
     expect(interactiveHtml.ok).toBe(true);
     if (interactiveHtml.ok) {
-      expect(interactiveHtml.content).toContain('id="chatgpt-export-data"');
+      expect(interactiveHtml.content).toContain('id="refolio-data"');
       expect(interactiveHtml.content).toContain('<div id="app"></div>');
-      expect(interactiveHtml.content).toContain("__CHATGPT_EXPORT_DATA__");
+      expect(interactiveHtml.content).toContain("__REFOLIO_DATA__");
       expect(interactiveHtml.content).toContain("prefers-color-scheme: dark");
       expect(interactiveHtml.content).toContain("<noscript>");
     }
@@ -432,7 +432,7 @@ DIL.render(__dil.jsx(() => __dil.jsx(__dil.Fragment, null,
     ]));
     expect(strFromU8(htmlZip["index.html"])).toContain('<script src="./data.js"></script>');
     expect(strFromU8(htmlZip["data.js"])).toContain("assets/images/img-");
-    const dataJson = JSON.parse(strFromU8(htmlZip["data.js"]).replace(/^window\.__CHATGPT_EXPORT_DATA__\s*=\s*/, "").replace(/;\s*$/, ""));
+    const dataJson = JSON.parse(strFromU8(htmlZip["data.js"]).replace(/^window\.__REFOLIO_DATA__\s*=\s*/, "").replace(/;\s*$/, ""));
     const localizedImages = dataJson.messages[0].interactive.appData.opGenui.componentResults.g1.state.images;
     expect(localizedImages[0].content_url).toMatch(/^assets\/images\/img-.*\.png$/);
     expect(localizedImages[1].content_url).toMatch(/^assets\/images\/img-.*\.jpg$/);
@@ -770,7 +770,7 @@ DIL.render(__dil.jsx(()=>{
                 layout: "bento",
                 images: [
                   { content_url: `/api/assets/${hashA}`, title: "铜导线" },
-                  { content_url: `/api/assets/${hashB}?token=cgs_demo`, title: "自由电子" },
+                  { content_url: `/api/assets/${hashB}?token=rfl_demo`, title: "自由电子" },
                   { content_url: "../assets/images/img-demo.jpg", title: "原子模型" },
                   { content_url: `/api/assets/${hashD}`, title: "电路板" }
                 ]
@@ -797,7 +797,7 @@ DIL.render(__dil.jsx(()=>{
     expect(imgs).toHaveLength(3);
     expect(imgs.map((img) => img.getAttribute("src"))).toEqual([
       `/api/assets/${hashA}`,
-      `/api/assets/${hashB}?token=cgs_demo`,
+      `/api/assets/${hashB}?token=rfl_demo`,
       "../assets/images/img-demo.jpg"
     ]);
     expect(hashC.length).toBe(64);

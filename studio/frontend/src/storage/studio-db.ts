@@ -1,7 +1,7 @@
 import type { ExportAsset, SourceConversation, StudioProject } from "@core/contracts";
 
-const LAST_PROJECT_KEY = "chatgpt-studio-last-project-id-v3";
-const REMOTE_TOKEN_KEY = "chatgpt-studio-remote-token-v1";
+const LAST_PROJECT_KEY = "refolio-last-project-id-v3";
+const REMOTE_TOKEN_KEY = "refolio-remote-token-v1";
 
 export type StudioBackendMode = "local" | "desktop" | "remote" | "memory";
 
@@ -125,7 +125,7 @@ async function detectAndBootstrapBackend(): Promise<StudioBackendMode> {
         return detectedMode;
       }
       const health = (await res.json()) as StudioHealthInfo;
-      if (health?.app !== "chatgpt-export-studio") {
+      if (health?.app !== "refolio") {
         detectedMode = "memory";
         return detectedMode;
       }

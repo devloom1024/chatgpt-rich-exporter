@@ -316,8 +316,8 @@ function summaryMessages(response: MessagesResponse): Message[] {
   }));
 }
 
-const SELECTION_STORAGE_KEY = "chatgpt-export-panel-selections-v1";
-const SETTINGS_STORAGE_KEY = "chatgpt-export-settings-v1";
+const SELECTION_STORAGE_KEY = "refolio-clipper-selections-v1";
+const SETTINGS_STORAGE_KEY = "refolio-clipper-settings-v1";
 
 function loadPersistedSettings(): ExportSettings {
   try {
@@ -1563,7 +1563,7 @@ function App() {
                 autoComplete="current-password"
                 value={remoteToken}
                 onChange={(e) => setRemoteToken(e.target.value)}
-                placeholder="Bearer API Token (cgs_...)"
+                placeholder="Bearer API Token (rfl_...)"
                 className="h-7 bg-card font-mono text-xs"
               />
               <div className="flex items-center justify-end gap-1.5 pt-0.5">

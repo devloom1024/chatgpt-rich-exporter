@@ -99,15 +99,15 @@ export function createSourceBundle(workspace: WorkspaceDocument): ExportBundle {
     path: "README.md",
     mime: "text/markdown;charset=utf-8",
     content: [
-      `# ${workspace.title || "ChatGPT 原始工程数据包"}`,
+      `# ${workspace.title || "Refolio 原始数据包"}`,
       "",
-      "本压缩包是 **ChatGPT Rich Exporter** 导出的无损原始工程数据包（Source Package）：",
+      "本压缩包是 **Refolio** 导出的无损原始工程数据包（Source Package）：",
       "- `workspace.json`：工程元信息、章节结构、排序与非破坏性裁剪记录。",
       "- `conversations/*.json`：完整原始会话数据（含交互式 DIL 元数据）。",
       "- `assets/`：已离线本地化的原始高清图片与图形资源。",
       "",
       "## 如何使用",
-      "打开 **ChatGPT Export Studio**（独立本地静态 Web 编辑器），直接将本 `.zip` 拖入窗口即可继续编辑、合并多个会话源包，并重新导出为离线 HTML、VS Code MDX 或 Obsidian Markdown 资源包。"
+      "打开 **Refolio**（本地桌面端或自托管 Web 工作台），直接将本 `.zip` 拖入窗口即可继续编辑、合并多个素材源包，并重新导出为离线 HTML、VS Code MDX 或 Obsidian Markdown 资源包。"
     ].join("\n") + "\n"
   });
 
@@ -234,7 +234,7 @@ export function parseSourceZipFiles(files: Record<string, Uint8Array>): Workspac
   return {
     schemaVersion: 1,
     id: typeof raw.id === "string" && raw.id ? raw.id : `ws-${Date.now().toString(36)}`,
-    title: typeof raw.title === "string" && raw.title.trim() ? raw.title : "ChatGPT 教程工程",
+    title: typeof raw.title === "string" && raw.title.trim() ? raw.title : "Refolio 项目",
     createdAt: typeof raw.createdAt === "string" ? raw.createdAt : now,
     updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : now,
     conversations,
@@ -245,7 +245,7 @@ export function parseSourceZipFiles(files: Record<string, Uint8Array>): Workspac
 }
 
 function parseDataJsConversation(content: string): ConversationDocument | undefined {
-  const match = /window\.__CHATGPT_EXPORT_DATA__\s*=\s*([\s\S]+?);?\s*$/.exec(content.trim());
+  const match = /window\.__REFOLIO_DATA__\s*=\s*([\s\S]+?);?\s*$/.exec(content.trim());
   if (!match?.[1]) return undefined;
   try {
     const parsed = JSON.parse(match[1]);

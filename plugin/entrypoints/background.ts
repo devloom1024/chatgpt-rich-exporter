@@ -13,8 +13,8 @@ import {
   type TransportSourceConversation
 } from "../src/extension/studio-client";
 
-const PROFILES_STORAGE_KEY = "chatgpt_studio_profiles_v1";
-const ACTIVE_PROFILE_KEY = "chatgpt_studio_active_profile_v1";
+const PROFILES_STORAGE_KEY = "refolio_profiles_v1";
+const ACTIVE_PROFILE_KEY = "refolio_active_profile_v1";
 
 const DEFAULT_LOCAL_PROFILE: StudioProfile = {
   id: "local-auto",

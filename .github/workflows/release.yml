@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Optional release tag (e.g. v0.2.0); leave blank to auto-bump"
+        description: "Optional release tag (e.g. v0.9.0); leave blank to auto-bump"
         required: false
         type: string
 
@@ -58,8 +58,8 @@ jobs:
             CHANGED_FILES="$(git diff --name-only HEAD~1 HEAD)"
             echo "Changed files:"
             echo "${CHANGED_FILES}"
-            if ! echo "${CHANGED_FILES}" | grep -qE '^(packages/|plugin/|studio/|package\.json|package-lock\.json)'; then
-              echo "Skipping release because no package/plugin/studio code changed."
+            if ! echo "${CHANGED_FILES}" | grep -qE '^(packages/|plugin/|studio/|scripts/|package\.json|package-lock\.json)'; then
+              echo "Skipping release because no package/plugin/studio/script code changed."
               echo "should_release=false" >> "$GITHUB_OUTPUT"
               exit 0
             fi
@@ -85,8 +85,8 @@ jobs:
           echo "should_release=true" >> "$GITHUB_OUTPUT"
           echo "tag=${NEXT_TAG}" >> "$GITHUB_OUTPUT"
 
-  release:
-    name: Build & Publish Release ZIPs
+  build-web-and-linux:
+    name: Build Extension, Web Studio & Linux Server
     needs: determine-release
     if: needs.determine-release.outputs.should_release == 'true'
     runs-on: ubuntu-latest
@@ -100,36 +100,155 @@ jobs:
           node-version: 22
           cache: npm
 
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: studio/go.mod
+          cache-dependency-path: studio/go.sum
+
       - name: Install dependencies
         run: npm ci
 
-      - name: Typecheck
-        run: npm run typecheck
+      - name: Typecheck & Unit Tests
+        run: |
+          npm run typecheck
+          npm test
+          npm run test:go
 
-      - name: Run unit tests
-        run: npm test
+      - name: Build Extension, Studio Web & Linux Server
+        env:
+          REFOLIO_VERSION: ${{ needs.determine-release.outputs.tag }}
+        run: |
+          npm run build
+          node scripts/build-server.mjs --skip-frontend --version "${REFOLIO_VERSION}"
 
-      - name: Build plugin and studio
-        run: npm run build
-
-      - name: Package release ZIPs
+      - name: Package Web & Linux Server Assets
         run: |
           TAG="${{ needs.determine-release.outputs.tag }}"
           mkdir -p release-assets
-          (cd plugin/.output/chrome-mv3 && zip -r "../../../release-assets/chatgpt-rich-exporter-${TAG}-chrome-mv3.zip" .)
-          (cd studio/frontend/dist && zip -r "../../../release-assets/chatgpt-rich-exporter-${TAG}-studio.zip" .)
+          (cd plugin/.output/chrome-mv3 && zip -r "../../../release-assets/refolio-clipper-${TAG}-chrome-mv3.zip" .)
+          (cd studio/frontend/dist && zip -r "../../../release-assets/refolio-studio-web-${TAG}.zip" .)
+          tar -C studio/bin -czf "release-assets/refolio-server-${TAG}-linux-amd64.tar.gz" refolio-server
           ls -lh release-assets/
+
+      - name: Upload Linux & Web Release Assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets-web-linux
+          path: release-assets/*
+
+  build-macos:
+    name: Build macOS Desktop App (.app / .dmg) & Server
+    needs: determine-release
+    if: needs.determine-release.outputs.should_release == 'true'
+    runs-on: macos-14
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: studio/go.mod
+          cache-dependency-path: studio/go.sum
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Package macOS Refolio.app, DMG & Server
+        env:
+          REFOLIO_VERSION: ${{ needs.determine-release.outputs.tag }}
+        run: |
+          TAG="${REFOLIO_VERSION}"
+          VERSION="${TAG#v}"
+          node scripts/package-desktop.mjs --dmg --version "${VERSION}"
+          node scripts/build-server.mjs --skip-frontend --version "${VERSION}"
+          mkdir -p release-assets
+          cp "studio/bin/Refolio-${VERSION}-macos-arm64.dmg" "release-assets/refolio-${TAG}-macos-arm64.dmg"
+          (cd studio/bin && ditto -c -k --sequesterRsrc --keepParent Refolio.app "../../release-assets/refolio-${TAG}-macos-arm64-app.zip")
+          tar -C studio/bin -czf "release-assets/refolio-server-${TAG}-macos-arm64.tar.gz" refolio-server
+          ls -lh release-assets/
+
+      - name: Upload macOS Release Assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets-macos
+          path: release-assets/*
+
+  build-windows:
+    name: Build Windows Desktop App (.exe)
+    needs: determine-release
+    if: needs.determine-release.outputs.should_release == 'true'
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: studio/go.mod
+          cache-dependency-path: studio/go.sum
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Package Windows Refolio.exe (no console window)
+        shell: pwsh
+        env:
+          REFOLIO_VERSION: ${{ needs.determine-release.outputs.tag }}
+        run: |
+          $tag = $env:REFOLIO_VERSION
+          $ver = $tag -replace '^v', ''
+          node scripts/package-desktop.mjs --version $ver
+          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+          Compress-Archive -Path "studio/bin/Refolio.exe" -DestinationPath "release-assets/refolio-$tag-windows-amd64.zip" -Force
+          Get-ChildItem release-assets
+
+      - name: Upload Windows Release Assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets-windows
+          path: release-assets/*
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [determine-release, build-web-and-linux, build-macos, build-windows]
+    if: needs.determine-release.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download all release assets
+        uses: actions/download-artifact@v4
+        with:
+          path: downloaded-assets
+          merge-multiple: true
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${{ needs.determine-release.outputs.tag }}"
+          ls -lh downloaded-assets/
           if gh release view "${TAG}" >/dev/null 2>&1; then
-            gh release upload "${TAG}" release-assets/*.zip --clobber
+            gh release upload "${TAG}" downloaded-assets/* --clobber
           else
-            gh release create "${TAG}" release-assets/*.zip \
+            gh release create "${TAG}" downloaded-assets/* \
               --target "${GITHUB_SHA}" \
-              --title "ChatGPT Rich Exporter ${TAG}" \
+              --title "Refolio ${TAG}" \
               --generate-notes
           fi

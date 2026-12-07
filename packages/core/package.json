@@ -1,7 +1,7 @@
 {
-  "name": "@chatgpt-rich-exporter/core",
-  "version": "0.1.0",
-  "description": "Shared TypeScript core models, parsers, DIL interactive runtime, and export generators for ChatGPT Rich Exporter.",
+  "name": "@refolio/core",
+  "version": "0.8.0",
+  "description": "Shared TypeScript core models, parsers, DIL interactive runtime, and offline export generators for Refolio.",
   "license": "MIT",
   "private": true,
   "type": "module",
