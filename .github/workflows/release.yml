@@ -141,7 +141,7 @@ jobs:
     name: Build macOS Desktop App (.app / .dmg) & Server
     needs: determine-release
     if: needs.determine-release.outputs.should_release == 'true'
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -210,6 +210,8 @@ jobs:
         env:
           REFOLIO_VERSION: ${{ needs.determine-release.outputs.tag }}
         run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
           $tag = $env:REFOLIO_VERSION
           $ver = $tag -replace '^v', ''
           node scripts/package-desktop.mjs --version $ver

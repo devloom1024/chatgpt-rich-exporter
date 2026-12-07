@@ -56,6 +56,14 @@ function run(cmd, cmdArgs, options = {}) {
   execFileSync(cmd, cmdArgs, { stdio: "inherit", ...options });
 }
 
+function runNpm(npmArgs) {
+  if (process.platform === "win32") {
+    run(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", "npm", ...npmArgs], { cwd: rootDir });
+  } else {
+    run("npm", npmArgs, { cwd: rootDir });
+  }
+}
+
 function buildIcns(sourcePng, outputIcns) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "refolio-icns-"));
   const iconsetDir = path.join(tmpDir, "icon.iconset");
@@ -153,7 +161,8 @@ function packageWindows(ldflags) {
   const exePath = path.join(binDir, "Refolio.exe");
   const winLdflags = `${ldflags} -H=windowsgui`;
   run("go", ["build", "-tags", "embed_webui", "-ldflags", winLdflags, "-o", exePath, "./cmd/desktop"], {
-    cwd: studioDir
+    cwd: studioDir,
+    env: { ...process.env, CGO_ENABLED: "0" }
   });
   console.log(`\n✓ Built Windows GUI executable: ${path.relative(rootDir, exePath)}`);
 }
@@ -181,9 +190,8 @@ function main() {
   console.log(`Packaging Refolio Desktop v${version} (${process.platform}/${process.arch})...`);
 
   if (!skipFrontend) {
-    const npmCmd = process.platform === "win32" ? "npm.cmd" : "npm";
-    run(npmCmd, ["run", "build:runtime"], { cwd: rootDir });
-    run(npmCmd, ["run", "build:studio"], { cwd: rootDir });
+    runNpm(["run", "build:runtime"]);
+    runNpm(["run", "build:studio"]);
   }
 
   fs.mkdirSync(binDir, { recursive: true });
