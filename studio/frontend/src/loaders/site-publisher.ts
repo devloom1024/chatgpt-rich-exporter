@@ -4,6 +4,7 @@ import { buildStaticSite, slugify, type SiteBuildResult } from "@site/index";
 import {
   getStudioApiBaseUrl,
   getStudioBackendMode,
+  getStudioHealth,
   packZipOnBackend,
   publishSiteToBackend,
   type BackendPublishRequest,
@@ -103,6 +104,10 @@ export function resolveSitePreviewUrl(status: SitePublishStatus | null): string 
   const apiBase = getStudioApiBaseUrl();
   if (apiBase) {
     return `${apiBase}${previewPath}`;
+  }
+  const health = getStudioHealth();
+  if (health?.mode === "desktop" && health.port) {
+    return `http://127.0.0.1:${health.port}${previewPath}`;
   }
   return previewPath;
 }
