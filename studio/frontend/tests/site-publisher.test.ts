@@ -1,0 +1,64 @@
+import { describe, expect, it } from "vitest";
+import { unzipSync, strFromU8 } from "fflate";
+import { DEFAULT_SITE_CONFIG, type StudioProject } from "@core/contracts";
+import { exportStaticSiteZipAsync, publishStaticSiteAsync } from "../src/loaders/site-publisher";
+
+const demoProject: StudioProject = {
+  schemaVersion: 3,
+  id: "proj-demo",
+  title: "前端工程化教程",
+  description: "从零构建静态站",
+  slug: "fe-guide",
+  publishStatus: "published",
+  tags: ["前端", "架构"],
+  createdAt: "2026-01-01T00:00:00Z",
+  updatedAt: "2026-01-10T00:00:00Z",
+  sections: [
+    {
+      id: "sec-1",
+      title: "入门篇",
+      pages: [
+        {
+          id: "p-1",
+          title: "架构概览",
+          included: true,
+          blocks: [
+            { id: "b-1", kind: "markdown", markdown: "## 核心原则\n\n保持纯静态输出，零运维成本。" }
+          ]
+        }
+      ]
+    }
+  ]
+};
+
+describe("Studio 静态站点发布器", () => {
+  it("支持在前端编译并打包可直接部署的 site-dist.zip", async () => {
+    const { result, output } = await exportStaticSiteZipAsync(
+      { ...DEFAULT_SITE_CONFIG, title: "Refolio Docs" },
+      [demoProject],
+      {}
+    );
+
+    expect(result.stats.projectCount).toBe(1);
+    expect(result.stats.pageCount).toBe(1);
+    expect(output.filename).toBe("refolio-docs-site-dist.zip");
+
+    const bytes = new Uint8Array(await output.blob.arrayBuffer());
+    const files = unzipSync(bytes);
+    expect(files["index.html"]).toBeDefined();
+    expect(files["assets/site.css"]).toBeDefined();
+    expect(files["assets/site-runtime.js"]).toBeDefined();
+    expect(files["search-index.json"]).toBeDefined();
+    expect(strFromU8(files["index.html"]!)).toContain("前端工程化教程");
+  });
+
+  it("支持发布状态回写（memory 兜底模式）", async () => {
+    const { status } = await publishStaticSiteAsync(
+      { ...DEFAULT_SITE_CONFIG, title: "Refolio Docs" },
+      [demoProject],
+      {}
+    );
+    expect(status.published).toBe(true);
+    expect(status.previewPath).toBe("/site/");
+  });
+});

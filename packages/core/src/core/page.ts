@@ -17,7 +17,14 @@ export function identifyPage(url: string): PageResult {
     }
     const shareMatch = /^\/share\/(?:e\/)?([^/]+)$/.exec(pathname);
     if (shareMatch?.[1]) {
-      return { supported: true, pageType: "share", shareId: decodeURIComponent(shareMatch[1]), message: "" };
+      return {
+        supported: true,
+        adapterId: "chatgpt",
+        provider: "chatgpt",
+        pageType: "share",
+        shareId: decodeURIComponent(shareMatch[1]),
+        message: ""
+      };
     }
 
     // Standard & GPT/Project conversation pages: /c/<id> or /g/<gptId>/c/<id>
@@ -26,7 +33,14 @@ export function identifyPage(url: string): PageResult {
     }
     const conversationMatch = /^(?:\/g\/[^/]+)?\/c\/([^/]+)$/.exec(pathname);
     if (conversationMatch?.[1]) {
-      return { supported: true, pageType: "conversation", conversationId: decodeURIComponent(conversationMatch[1]), message: "" };
+      return {
+        supported: true,
+        adapterId: "chatgpt",
+        provider: "chatgpt",
+        pageType: "conversation",
+        conversationId: decodeURIComponent(conversationMatch[1]),
+        message: ""
+      };
     }
 
     // Non-conversation pages on chatgpt.com (auth/admin)
@@ -35,7 +49,7 @@ export function identifyPage(url: string): PageResult {
     }
 
     // Home, temporary chat, GPT/Project landing pages (may contain live messages or be empty)
-    return { supported: true, pageType: "home", message: "" };
+    return { supported: true, adapterId: "chatgpt", provider: "chatgpt", pageType: "home", message: "" };
   } catch {
     return { supported: false, pageType: "unsupported", errorCode: "UNSUPPORTED_PAGE", message: UNSUPPORTED_MESSAGE };
   }

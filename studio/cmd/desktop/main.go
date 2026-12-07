@@ -12,6 +12,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -110,6 +111,10 @@ func main() {
 					// without requiring token bootstrap or showing any remote connection UI.
 					if r.Method == http.MethodPost && r.URL.Path == "/api/desktop/save-file" {
 						handleDesktopSaveFile(w, r, app, mainWindow)
+						return
+					}
+					if r.Method == http.MethodPost && r.URL.Path == "/api/desktop/open-url" {
+						handleDesktopOpenURL(w, r, app, srv)
 						return
 					}
 					if (strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/api") && srv != nil {
@@ -264,6 +269,54 @@ func openDirectoryInOS(dir string) error {
 	default:
 		return exec.Command("xdg-open", dir).Start()
 	}
+}
+
+func openURLInOS(targetURL string) error {
+	switch runtime.GOOS {
+	case "darwin":
+		return exec.Command("open", targetURL).Start()
+	case "windows":
+		return exec.Command("rundll32", "url.dll,FileProtocolHandler", targetURL).Start()
+	default:
+		return exec.Command("xdg-open", targetURL).Start()
+	}
+}
+
+func handleDesktopOpenURL(
+	w http.ResponseWriter,
+	r *http.Request,
+	app *application.App,
+	srv *server.StudioServer,
+) {
+	var body struct {
+		URL string `json:"url"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 8192)).Decode(&body); err != nil {
+		writeDesktopJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid json"})
+		return
+	}
+	raw := strings.TrimSpace(body.URL)
+	if strings.HasPrefix(raw, "/") && srv != nil {
+		raw = srv.BaseURL() + raw
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		writeDesktopJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "only http/https URLs are supported"})
+		return
+	}
+	targetURL := parsed.String()
+	if app != nil && app.Browser != nil {
+		if err := app.Browser.OpenURL(targetURL); err == nil {
+			writeDesktopJSON(w, http.StatusOK, map[string]any{"ok": true, "url": targetURL})
+			return
+		}
+	}
+	if err := openURLInOS(targetURL); err != nil {
+		log.Printf("failed to open url %s: %v", targetURL, err)
+		writeDesktopJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	writeDesktopJSON(w, http.StatusOK, map[string]any{"ok": true, "url": targetURL})
 }
 
 func handleDesktopSaveFile(

@@ -67,7 +67,7 @@ import {
   selectAssistantOnly,
   type ConversationTabState
 } from "@core/panel";
-import { identifyPage } from "@core/page";
+import { matchSupportedUrl } from "../../src/adapters";
 import {
   applyMessageExclusions,
   clearMessageExclusions,
@@ -156,7 +156,7 @@ function queryWindowTabs(): Promise<Array<{ id: number; url: string; title: stri
       const supported = tabs
         .filter((t): t is { id: number; url: string; title?: string } => typeof t.id === "number" && typeof t.url === "string")
         .filter((t) => {
-          const info = identifyPage(t.url);
+          const info = matchSupportedUrl(t.url);
           return info.supported && (info.pageType === "conversation" || info.pageType === "share");
         })
         .map((t) => ({ id: t.id, url: t.url, title: t.title || t.url }));
@@ -228,7 +228,7 @@ async function activeTabMessage(message: unknown): Promise<{ tabId?: number; val
   if (id == null) {
     return { value: { ok: false, errorCode: "CONTENT_DISCONNECTED", message: errorLabel("CONTENT_DISCONNECTED") } };
   }
-  const page = tab?.url ? identifyPage(tab.url) : { supported: false, message: errorLabel("UNSUPPORTED_PAGE") };
+  const page = tab?.url ? matchSupportedUrl(tab.url) : { supported: false, message: errorLabel("UNSUPPORTED_PAGE") };
   if (!page.supported) {
     return { tabId: id, value: { ok: false, errorCode: "UNSUPPORTED_PAGE", message: page.message } };
   }

@@ -12,11 +12,12 @@
       "@ui/*": ["../../packages/ui/src/components/ui/*"],
       "@/*": ["./src/*"],
       "@core/*": ["../../packages/core/src/core/*"],
-      "@runtime/*": ["../../packages/core/src/runtime/*"]
+      "@runtime/*": ["../../packages/core/src/runtime/*"],
+      "@site/*": ["../../packages/site/src/*"]
     },
     "skipLibCheck": true,
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "allowImportingTsExtensions": true
   },
-  "include": ["src", "vite.config.ts", "tests", "../../packages/core/src/core", "../../packages/core/src/runtime", "../../packages/ui/src"]
+  "include": ["src", "vite.config.ts", "tests", "../../packages/core/src/core", "../../packages/core/src/runtime", "../../packages/site/src", "../../packages/ui/src"]
 }

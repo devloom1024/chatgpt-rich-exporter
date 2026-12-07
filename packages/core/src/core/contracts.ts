@@ -89,17 +89,26 @@ export type ExportPageNavigation = {
   positionLabel?: string;
 };
 
+export type SourceProvider = "chatgpt" | "web" | "claude-code" | "claude-web" | "manual" | (string & {});
+export type SourceContentKind = "conversation" | "article" | "session-log" | "note";
+
 export type ConversationDocument = {
   id: string;
   title: string;
   sourceUrl: string;
   source: ParseSource;
+  provider?: SourceProvider;
+  contentKind?: SourceContentKind;
+  providerMeta?: Record<string, unknown>;
   messages: Message[];
   assets: ExportAsset[];
   metadata: ConversationMetadata;
   fidelity?: FidelitySnapshot;
   navigation?: ExportPageNavigation;
 };
+
+/** Generalized multi-source capture document alias (backward-compatible with ConversationDocument). */
+export type CapturedDocument = ConversationDocument;
 
 export type ExportBundleFile = {
   path: string;
@@ -127,6 +136,8 @@ export type ErrorCode =
 
 export type ParseResult = {
   source: ParseSource;
+  provider?: SourceProvider;
+  contentKind?: SourceContentKind;
   messages: Message[];
   title?: string;
   errorCode?: "NO_MESSAGES" | "PARSE_FAILED";
@@ -134,6 +145,8 @@ export type ParseResult = {
 
 export type PageResult = {
   supported: boolean;
+  adapterId?: string;
+  provider?: SourceProvider;
   pageType?: PageType;
   conversationId?: string;
   shareId?: string;
@@ -279,15 +292,49 @@ export type PageInitStrategy =
 
 export type SourceSortOrder = "selection" | "natural-title" | "created-time";
 
+export type ProjectPublishStatus = "draft" | "published";
+
 export type StudioProject = {
   schemaVersion: 3;
   id: string;
   title: string;
   description?: string;
+  slug?: string;
+  publishStatus?: ProjectPublishStatus;
+  tags?: string[];
   createdAt: string;
   updatedAt: string;
   sections: ProjectSection[];
   exportSettings?: ExportSettings;
+};
+
+export type SiteThemePreset = "minimal" | "editorial";
+
+export type SiteNavLink = {
+  label: string;
+  href: string;
+};
+
+export type SiteConfig = {
+  title: string;
+  description: string;
+  basePath: string;
+  siteUrl?: string;
+  theme: SiteThemePreset;
+  accentColor?: string;
+  footerText?: string;
+  navLinks?: SiteNavLink[];
+  showSourceAttribution?: boolean;
+};
+
+export const DEFAULT_SITE_CONFIG: SiteConfig = {
+  title: "Refolio Tutorials",
+  description: "精选互动教程与知识库",
+  basePath: "/",
+  theme: "minimal",
+  footerText: "Built with Refolio",
+  navLinks: [],
+  showSourceAttribution: false
 };
 
 export type WorkspaceMessageItem = {
@@ -364,6 +411,7 @@ export type MessagesResponse = {
   url: string;
   title: string;
   source: ParseSource;
+  provider?: SourceProvider;
   summaries: Array<{ id: string; role: MessageRole; label: string; order: number; excerpt?: string; hasInteractive?: boolean }>;
   messageIds: string[];
   revision?: string;

@@ -43,6 +43,7 @@ type SourceRecord struct {
 	ID           string          `json:"id"`
 	Title        string          `json:"title"`
 	SourceURL    string          `json:"sourceUrl"`
+	Provider     string          `json:"provider"`
 	ParseSource  string          `json:"parseSource"`
 	MessageCount int             `json:"messageCount"`
 	ImportedAt   string          `json:"importedAt"`
@@ -114,6 +115,7 @@ func (s *Store) migrate() error {
 			id TEXT PRIMARY KEY,
 			title TEXT NOT NULL DEFAULT '',
 			source_url TEXT NOT NULL DEFAULT '',
+			provider TEXT NOT NULL DEFAULT 'chatgpt',
 			parse_source TEXT NOT NULL DEFAULT '',
 			message_count INTEGER NOT NULL DEFAULT 0,
 			imported_at TEXT NOT NULL,
@@ -141,11 +143,39 @@ func (s *Store) migrate() error {
 			return fmt.Errorf("exec migration: %w", err)
 		}
 	}
+	if err := s.ensureColumn("sources", "provider", "TEXT NOT NULL DEFAULT 'chatgpt'"); err != nil {
+		return fmt.Errorf("ensure sources.provider column: %w", err)
+	}
 	// Ensure instance_id exists
 	if _, err := s.GetOrCreateInstanceID(); err != nil {
 		return err
 	}
 	return nil
+}
+
+func (s *Store) ensureColumn(table, column, definition string) error {
+	rows, err := s.db.Query(fmt.Sprintf(`PRAGMA table_info(%s)`, table))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid int
+		var name, colType string
+		var notNull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
+			return err
+		}
+		if strings.EqualFold(name, column) {
+			return nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	_, err = s.db.Exec(fmt.Sprintf(`ALTER TABLE %s ADD COLUMN %s %s`, table, column, definition))
+	return err
 }
 
 func nowISO() string {
@@ -329,6 +359,7 @@ type sourceEnvelope struct {
 		ID        string `json:"id"`
 		Title     string `json:"title"`
 		SourceURL string `json:"sourceUrl"`
+		Provider  string `json:"provider"`
 		Source    string `json:"source"`
 		Messages  []struct {
 			Blocks []struct {
@@ -342,20 +373,28 @@ type sourceEnvelope struct {
 	} `json:"document"`
 }
 
-func extractSourceFields(raw json.RawMessage) (id, title, sourceURL, parseSource, importedAt string, msgCount int, plainText string, err error) {
+func extractSourceFields(raw json.RawMessage) (id, title, sourceURL, provider, parseSource, importedAt string, msgCount int, plainText string, err error) {
 	var env sourceEnvelope
 	if err = json.Unmarshal(raw, &env); err != nil {
-		return "", "", "", "", "", 0, "", fmt.Errorf("invalid source conversation json: %w", err)
+		return "", "", "", "", "", "", 0, "", fmt.Errorf("invalid source conversation json: %w", err)
 	}
 	id = strings.TrimSpace(env.ID)
 	if id == "" {
 		id = strings.TrimSpace(env.Document.ID)
 	}
 	if id == "" {
-		return "", "", "", "", "", 0, "", errors.New("source id is required")
+		return "", "", "", "", "", "", 0, "", errors.New("source id is required")
 	}
 	title = env.Document.Title
 	sourceURL = env.Document.SourceURL
+	provider = strings.TrimSpace(env.Document.Provider)
+	if provider == "" {
+		if strings.Contains(strings.ToLower(sourceURL), "chatgpt.com") || sourceURL == "" {
+			provider = "chatgpt"
+		} else {
+			provider = "web"
+		}
+	}
 	parseSource = env.Document.Source
 	importedAt = env.ImportedAt
 	if importedAt == "" {
@@ -377,7 +416,7 @@ func extractSourceFields(raw json.RawMessage) (id, title, sourceURL, parseSource
 		}
 	}
 	plainText = sb.String()
-	return id, title, sourceURL, parseSource, importedAt, msgCount, plainText, nil
+	return id, title, sourceURL, provider, parseSource, importedAt, msgCount, plainText, nil
 }
 
 func (s *Store) UpsertSources(payloads []json.RawMessage) ([]string, error) {
@@ -394,22 +433,23 @@ func (s *Store) UpsertSources(payloads []json.RawMessage) ([]string, error) {
 	now := nowISO()
 
 	for _, raw := range payloads {
-		id, title, sourceURL, parseSource, importedAt, msgCount, plainText, err := extractSourceFields(raw)
+		id, title, sourceURL, provider, parseSource, importedAt, msgCount, plainText, err := extractSourceFields(raw)
 		if err != nil {
 			return nil, err
 		}
 		_, err = tx.Exec(
-			`INSERT INTO sources(id, title, source_url, parse_source, message_count, imported_at, updated_at, payload_json)
-			 VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+			`INSERT INTO sources(id, title, source_url, provider, parse_source, message_count, imported_at, updated_at, payload_json)
+			 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
 			 ON CONFLICT(id) DO UPDATE SET
 			   title = excluded.title,
 			   source_url = excluded.source_url,
+			   provider = excluded.provider,
 			   parse_source = excluded.parse_source,
 			   message_count = excluded.message_count,
 			   imported_at = excluded.imported_at,
 			   updated_at = excluded.updated_at,
 			   payload_json = excluded.payload_json`,
-			id, title, sourceURL, parseSource, msgCount, importedAt, now, string(raw),
+			id, title, sourceURL, provider, parseSource, msgCount, importedAt, now, string(raw),
 		)
 		if err != nil {
 			return nil, err

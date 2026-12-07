@@ -6,7 +6,8 @@ import {
   type MessageExclusions,
   type MessagesResponse,
   type PanelSnapshot,
-  type ParseSource
+  type ParseSource,
+  type SourceProvider
 } from "./contracts";
 import { normalizeExclusions } from "./segments";
 
@@ -167,12 +168,14 @@ export function getMessagesResponse(
   url: string,
   title: string,
   source: ParseSource,
-  messages: Message[]
+  messages: Message[],
+  provider?: SourceProvider
 ): MessagesResponse {
   return {
     url,
     title,
     source,
+    ...(provider ? { provider } : {}),
     summaries: messages.map(({ id, role, label, order, blocks, interactive }) => ({
       id, role, label, order,
       ...(interactive?.kind === "dil" && interactive.code ? { hasInteractive: true } : {}),
