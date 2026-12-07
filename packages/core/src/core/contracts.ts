@@ -292,15 +292,49 @@ export type PageInitStrategy =
 
 export type SourceSortOrder = "selection" | "natural-title" | "created-time";
 
+export type ProjectPublishStatus = "draft" | "published";
+
 export type StudioProject = {
   schemaVersion: 3;
   id: string;
   title: string;
   description?: string;
+  slug?: string;
+  publishStatus?: ProjectPublishStatus;
+  tags?: string[];
   createdAt: string;
   updatedAt: string;
   sections: ProjectSection[];
   exportSettings?: ExportSettings;
+};
+
+export type SiteThemePreset = "minimal" | "editorial";
+
+export type SiteNavLink = {
+  label: string;
+  href: string;
+};
+
+export type SiteConfig = {
+  title: string;
+  description: string;
+  basePath: string;
+  siteUrl?: string;
+  theme: SiteThemePreset;
+  accentColor?: string;
+  footerText?: string;
+  navLinks?: SiteNavLink[];
+  showSourceAttribution?: boolean;
+};
+
+export const DEFAULT_SITE_CONFIG: SiteConfig = {
+  title: "Refolio Tutorials",
+  description: "精选互动教程与知识库",
+  basePath: "/",
+  theme: "minimal",
+  footerText: "Built with Refolio",
+  navLinks: [],
+  showSourceAttribution: false
 };
 
 export type WorkspaceMessageItem = {

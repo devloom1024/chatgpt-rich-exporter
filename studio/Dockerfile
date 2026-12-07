@@ -5,12 +5,14 @@ WORKDIR /workspace
 COPY package.json package-lock.json ./
 COPY packages/core/package.json ./packages/core/
 COPY packages/ui/package.json ./packages/ui/
+COPY packages/site/package.json ./packages/site/
 COPY plugin/package.json ./plugin/
 COPY studio/frontend/package.json ./studio/frontend/
 RUN npm ci
 
 COPY packages/core ./packages/core
 COPY packages/ui ./packages/ui
+COPY packages/site ./packages/site
 COPY studio/frontend ./studio/frontend
 RUN npm run build:runtime && npm run build:studio
 
