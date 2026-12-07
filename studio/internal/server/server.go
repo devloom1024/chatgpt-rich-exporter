@@ -9,6 +9,8 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -17,6 +19,7 @@ import (
 	"github.com/devloom1024/refolio/studio/internal/blob"
 	"github.com/devloom1024/refolio/studio/internal/config"
 	"github.com/devloom1024/refolio/studio/internal/db"
+	"github.com/devloom1024/refolio/studio/internal/sitepublish"
 )
 
 type StudioServer struct {
@@ -83,7 +86,8 @@ func New(opts Options) (*StudioServer, error) {
 		return nil, err
 	}
 
-	rootHandler := buildRootHandler(apiHandler, opts.StaticFS)
+	publishedDir := filepath.Join(cfg.DataDir, "published")
+	rootHandler := buildRootHandler(cfg, apiHandler, opts.StaticFS, publishedDir)
 	httpSrv := &http.Server{
 		Handler:           rootHandler,
 		ReadHeaderTimeout: 15 * time.Second,
@@ -148,7 +152,74 @@ func listenWithFallback(cfg config.Config) (net.Listener, int, error) {
 	return nil, 0, fmt.Errorf("listen on %s failed: %w", cfg.Host, lastErr)
 }
 
-func buildRootHandler(apiHandler *api.Handler, staticFS fs.FS) http.Handler {
+func serveAdminSPA(w http.ResponseWriter, r *http.Request, staticFS fs.FS, fileServer http.Handler, stripPrefix string) {
+	if staticFS == nil {
+		http.NotFound(w, r)
+		return
+	}
+	reqPath := r.URL.Path
+	if stripPrefix != "" {
+		reqPath = strings.TrimPrefix(reqPath, stripPrefix)
+	}
+	cleanPath := strings.TrimPrefix(reqPath, "/")
+	if cleanPath == "" {
+		cleanPath = "index.html"
+	}
+	if cleanPath != "index.html" {
+		if f, err := staticFS.Open(cleanPath); err == nil {
+			_ = f.Close()
+			r2 := r.Clone(r.Context())
+			r2.URL.Path = "/" + cleanPath
+			fileServer.ServeHTTP(w, r2)
+			return
+		}
+	}
+	// SPA fallback to index.html for client-side routes (use "/" so FileServer does not 301-redirect /index.html)
+	r2 := r.Clone(r.Context())
+	r2.URL.Path = "/"
+	fileServer.ServeHTTP(w, r2)
+}
+
+func servePublishedSite(w http.ResponseWriter, r *http.Request, publishedDir string, stripPrefix string, adminHref string) {
+	if !sitepublish.HasPublishedSite(publishedDir) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = fmt.Fprintf(w, `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Refolio Site</title><style>body{font-family:-apple-system,BlinkMacSystemFont,system-ui,sans-serif;max-width:600px;margin:14vh auto;padding:0 20px;line-height:1.7;color:#0f172a}a{color:#0f172a;font-weight:600}</style></head><body><h1>尚未发布静态教程站</h1><p>请先进入 Refolio Studio 管理端，在右上角点击「发布站点」将教程编译并发布到此处。</p><p><a href="%s">前往管理端 →</a></p></body></html>`, adminHref)
+		return
+	}
+
+	reqPath := r.URL.Path
+	if stripPrefix != "" {
+		reqPath = strings.TrimPrefix(reqPath, stripPrefix)
+	}
+	cleaned := path.Clean("/" + reqPath)
+	rel := strings.TrimPrefix(cleaned, "/")
+	if rel == "" {
+		rel = "index.html"
+	}
+	fullPath := filepath.Join(publishedDir, filepath.FromSlash(rel))
+	if info, err := os.Stat(fullPath); err == nil && info.IsDir() {
+		fullPath = filepath.Join(fullPath, "index.html")
+	}
+
+	if info, err := os.Stat(fullPath); err == nil && !info.IsDir() {
+		http.ServeFile(w, r, fullPath)
+		return
+	}
+
+	notFoundPage := filepath.Join(publishedDir, "404.html")
+	if info, err := os.Stat(notFoundPage); err == nil && !info.IsDir() {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusNotFound)
+		if data, readErr := os.ReadFile(notFoundPage); readErr == nil {
+			_, _ = w.Write(data)
+			return
+		}
+	}
+	http.NotFound(w, r)
+}
+
+func buildRootHandler(cfg config.Config, apiHandler *api.Handler, staticFS fs.FS, publishedDir string) http.Handler {
 	var fileServer http.Handler
 	if staticFS != nil {
 		fileServer = http.FileServer(http.FS(staticFS))
@@ -159,24 +230,39 @@ func buildRootHandler(apiHandler *api.Handler, staticFS fs.FS) http.Handler {
 			apiHandler.ServeHTTP(w, r)
 			return
 		}
-		if staticFS == nil {
-			http.NotFound(w, r)
+
+		// Local / Desktop mode: Admin UI at "/", published static reader preview at "/site/"
+		if cfg.Mode != config.ModeRemote {
+			if r.URL.Path == "/site" {
+				http.Redirect(w, r, "/site/", http.StatusFound)
+				return
+			}
+			if strings.HasPrefix(r.URL.Path, "/site/") {
+				servePublishedSite(w, r, publishedDir, "/site", "/")
+				return
+			}
+			serveAdminSPA(w, r, staticFS, fileServer, "")
 			return
 		}
 
-		cleanPath := strings.TrimPrefix(r.URL.Path, "/")
-		if cleanPath == "" {
-			cleanPath = "index.html"
-		}
-		if f, err := staticFS.Open(cleanPath); err == nil {
-			_ = f.Close()
-			fileServer.ServeHTTP(w, r)
+		// Remote self-hosted mode: Public static reader site at "/", protected Admin SPA at "/admin/"
+		if r.URL.Path == "/admin" {
+			http.Redirect(w, r, "/admin/", http.StatusFound)
 			return
 		}
-		// SPA fallback to index.html for client-side routes
-		r2 := r.Clone(r.Context())
-		r2.URL.Path = "/"
-		fileServer.ServeHTTP(w, r2)
+		if strings.HasPrefix(r.URL.Path, "/admin/") {
+			serveAdminSPA(w, r, staticFS, fileServer, "/admin")
+			return
+		}
+		if r.URL.Path == "/site" {
+			http.Redirect(w, r, "/", http.StatusFound)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/site/") {
+			servePublishedSite(w, r, publishedDir, "/site", "/admin/")
+			return
+		}
+		servePublishedSite(w, r, publishedDir, "", "/admin/")
 	})
 }
 

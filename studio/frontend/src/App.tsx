@@ -3,6 +3,7 @@ import {
   AlertCircle,
   CheckCircle2,
   Download,
+  Globe,
   Library,
   Loader2,
   PanelLeft,
@@ -13,10 +14,12 @@ import {
 } from "lucide-react";
 import {
   DEFAULT_EXPORT_SETTINGS,
+  DEFAULT_SITE_CONFIG,
   type ExportFormat,
   type ExportSettings,
   type PageBlock,
   type PageInitStrategy,
+  type SiteConfig,
   type SourceConversation,
   type StudioProject
 } from "@core/contracts";
@@ -63,24 +66,30 @@ import { Input } from "@ui/input";
 import { ExportModal } from "./components/ExportModal";
 import { OutlineSidebar } from "./components/OutlineSidebar";
 import { PageCanvas } from "./components/PageCanvas";
+import { PublishSiteModal } from "./components/PublishSiteModal";
 import { QuickInitModal } from "./components/QuickInitModal";
 import { RightDrawer } from "./components/RightDrawer";
 import { exportProjectAsync, exportSourcesPackAsync, triggerStudioDownload } from "./loaders/exporter";
 import { buildAssetUrlMap, importStudioFile } from "./loaders/importer";
+import { exportStaticSiteZipAsync, publishStaticSiteAsync, resolveSitePreviewUrl } from "./loaders/site-publisher";
 import {
   approvePairRequest,
   deleteProjectFromDb,
   deleteSourceFromDb,
+  getSitePublishStatus,
   getStudioBackendMode,
   listPendingPairRequests,
+  loadSiteConfig,
   loadStudioSnapshot,
   rejectPairRequest,
   saveProjectToDb,
+  saveSiteConfig,
   saveSourcesToDb,
   setLastActiveProjectId,
   setStudioAuthToken,
   StudioUnauthorizedError,
-  type PendingPairRequest
+  type PendingPairRequest,
+  type SitePublishStatus
 } from "./storage/studio-db";
 
 function firstPageId(project: StudioProject): string | null {
@@ -122,6 +131,9 @@ export function App() {
   const [quickInitOpen, setQuickInitOpen] = useState(false);
   const [quickInitInitialIds, setQuickInitInitialIds] = useState<string[] | undefined>(undefined);
   const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [publishModalOpen, setPublishModalOpen] = useState(false);
+  const [siteConfig, setSiteConfig] = useState<SiteConfig>({ ...DEFAULT_SITE_CONFIG });
+  const [sitePublishStatus, setSitePublishStatus] = useState<SitePublishStatus | null>(null);
 
   // Feedback & Backend Pairing / Remote Auth
   const [dragging, setDragging] = useState(false);
@@ -165,6 +177,10 @@ export function App() {
       const srcRecord = Object.fromEntries(snap.sources.map((s) => [s.id, s]));
       setSourcesMap(srcRecord);
       setProjects(snap.projects);
+      if (initial) {
+        void loadSiteConfig().then(setSiteConfig).catch(() => undefined);
+        void getSitePublishStatus().then(setSitePublishStatus).catch(() => undefined);
+      }
       if (initial) {
         const target = (snap.lastActiveProjectId
           ? snap.projects.find((p) => p.id === snap.lastActiveProjectId)
@@ -448,6 +464,53 @@ export function App() {
     await loadSnapshotFromBackend(true);
   };
 
+  const persistSiteAndProjects = async (nextConfig: SiteConfig, updatedProjects: StudioProject[]) => {
+    setSiteConfig(nextConfig);
+    await saveSiteConfig(nextConfig).catch(() => undefined);
+
+    const existingById = new Map(projects.map((p) => [p.id, p]));
+    for (const p of updatedProjects) {
+      const prev = existingById.get(p.id);
+      if (!prev || prev.updatedAt !== p.updatedAt) {
+        await saveProjectToDb(p).catch(() => undefined);
+      }
+    }
+    setProjects(updatedProjects);
+    const updatedCurrent = updatedProjects.find((p) => p.id === project.id);
+    if (updatedCurrent && updatedCurrent.updatedAt !== project.updatedAt) {
+      setProject(updatedCurrent);
+    }
+  };
+
+  const handlePublishStaticSite = async (
+    nextConfig: SiteConfig,
+    updatedProjects: StudioProject[],
+    selectedProjects: StudioProject[]
+  ) => {
+    setError("");
+    await persistSiteAndProjects(nextConfig, updatedProjects);
+    const { result, status } = await publishStaticSiteAsync(nextConfig, selectedProjects, sourcesMap);
+    setSitePublishStatus(status);
+    const previewUrl = resolveSitePreviewUrl(status);
+    flashBanner(
+      `静态教程站已发布（${result.stats.projectCount} 个项目 · ${result.stats.pageCount} 页）`,
+      "打开读者端",
+      () => { window.open(previewUrl, "_blank", "noopener,noreferrer"); }
+    );
+  };
+
+  const handleDownloadStaticSiteZip = async (
+    nextConfig: SiteConfig,
+    updatedProjects: StudioProject[],
+    selectedProjects: StudioProject[]
+  ) => {
+    setError("");
+    await persistSiteAndProjects(nextConfig, updatedProjects);
+    const { result, output } = await exportStaticSiteZipAsync(nextConfig, selectedProjects, sourcesMap);
+    await triggerStudioDownload(output);
+    flashBanner(`已打包可部署静态站 ${output.filename}（${result.stats.pageCount} 页）`);
+  };
+
   const handleAddBlockToPage = (pageId: string, draft: NewPageBlockDraft, insertIndex?: number) => {
     const res = addBlockToPage(project, pageId, draft, insertIndex);
     setProject(res.project);
@@ -596,6 +659,17 @@ export function App() {
                   {sourcesList.length}
                 </span>
               )}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 gap-1.5 rounded-full px-2.5 text-xs"
+              disabled={stats.includedPages === 0 && !projects.some((p) => countProjectStats(p).includedPages > 0)}
+              onClick={() => setPublishModalOpen(true)}
+              title="编译静态博客/教程站并发布或下载可部署包"
+            >
+              <Globe className="size-3.5" />
+              <span>发布站点</span>
             </Button>
             <Button
               variant="default"
@@ -882,6 +956,19 @@ export function App() {
             initialSettings={project.exportSettings || { ...DEFAULT_EXPORT_SETTINGS, splitMode: "per-page" }}
             onExport={handleExport}
             onClose={() => setExportModalOpen(false)}
+          />
+        )}
+
+        {publishModalOpen && (
+          <PublishSiteModal
+            projects={projects.some((p) => p.id === project.id) ? projects : [project, ...projects]}
+            currentProjectId={project.id}
+            initialConfig={siteConfig}
+            publishStatus={sitePublishStatus}
+            backendMode={getStudioBackendMode()}
+            onPublish={handlePublishStaticSite}
+            onDownloadZip={handleDownloadStaticSiteZip}
+            onClose={() => setPublishModalOpen(false)}
           />
         )}
 

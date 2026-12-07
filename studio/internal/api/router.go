@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -16,19 +17,21 @@ import (
 	"github.com/devloom1024/refolio/studio/internal/config"
 	"github.com/devloom1024/refolio/studio/internal/db"
 	"github.com/devloom1024/refolio/studio/internal/exportzip"
+	"github.com/devloom1024/refolio/studio/internal/sitepublish"
 )
 
 const maxAssetUploadBytes = 50 << 20 // 50 MiB per asset
 
 type Handler struct {
-	cfg        config.Config
-	instanceID string
-	port       int
-	store      *db.Store
-	blobs      *blob.Store
-	pairs      *PairManager
-	mux        *http.ServeMux
-	onChanged  func(kind string)
+	cfg          config.Config
+	instanceID   string
+	port         int
+	store        *db.Store
+	blobs        *blob.Store
+	pairs        *PairManager
+	mux          *http.ServeMux
+	onChanged    func(kind string)
+	publishedDir string
 }
 
 func NewHandler(cfg config.Config, store *db.Store, blobs *blob.Store, port int, onPairRequest func(PairRequest)) (*Handler, error) {
@@ -36,14 +39,19 @@ func NewHandler(cfg config.Config, store *db.Store, blobs *blob.Store, port int,
 	if err != nil {
 		return nil, err
 	}
+	publishedDir := ""
+	if cfg.DataDir != "" {
+		publishedDir = filepath.Join(cfg.DataDir, "published")
+	}
 	h := &Handler{
-		cfg:        cfg,
-		instanceID: instanceID,
-		port:       port,
-		store:      store,
-		blobs:      blobs,
-		pairs:      NewPairManager(5*time.Minute, onPairRequest),
-		mux:        http.NewServeMux(),
+		cfg:          cfg,
+		instanceID:   instanceID,
+		port:         port,
+		store:        store,
+		blobs:        blobs,
+		pairs:        NewPairManager(5*time.Minute, onPairRequest),
+		mux:          http.NewServeMux(),
+		publishedDir: publishedDir,
 	}
 	h.registerRoutes()
 	return h, nil
@@ -126,6 +134,12 @@ func (h *Handler) registerRoutes() {
 
 	// Pure backend streaming ZIP packager (zero rendering logic)
 	h.mux.HandleFunc("POST /api/export/zip", h.requireAuth(h.handleExportZip))
+
+	// Static reader site configuration & atomic publish
+	h.mux.HandleFunc("GET /api/site/config", h.requireAuth(h.handleGetSiteConfig))
+	h.mux.HandleFunc("PUT /api/site/config", h.requireAuth(h.handleSetSiteConfig))
+	h.mux.HandleFunc("GET /api/site/status", h.requireAuth(h.handleGetSiteStatus))
+	h.mux.HandleFunc("POST /api/site/publish", h.requireAuth(h.handlePublishSite))
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -674,6 +688,77 @@ func (h *Handler) handleExportZip(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
 	w.WriteHeader(http.StatusOK)
 	_ = exportzip.WriteZip(w, req, h.blobs)
+}
+
+func (h *Handler) sitePreviewPath() string {
+	if h.cfg.Mode == config.ModeRemote {
+		return "/"
+	}
+	return "/site/"
+}
+
+func (h *Handler) handleGetSiteConfig(w http.ResponseWriter, _ *http.Request) {
+	raw, err := h.store.GetMeta("site_config")
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "DB_ERROR", err.Error())
+		return
+	}
+	if strings.TrimSpace(raw) == "" {
+		writeJSON(w, http.StatusOK, map[string]any{"config": nil})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"config": json.RawMessage(raw)})
+}
+
+func (h *Handler) handleSetSiteConfig(w http.ResponseWriter, r *http.Request) {
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, "READ_BODY_FAILED", err.Error())
+		return
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "INVALID_JSON", err.Error())
+		return
+	}
+	if err := h.store.SetMeta("site_config", string(raw)); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "DB_ERROR", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "config": json.RawMessage(raw)})
+}
+
+func (h *Handler) handleGetSiteStatus(w http.ResponseWriter, _ *http.Request) {
+	status := sitepublish.Status(h.publishedDir, h.sitePreviewPath())
+	writeJSON(w, http.StatusOK, status)
+}
+
+func (h *Handler) handlePublishSite(w http.ResponseWriter, r *http.Request) {
+	if h.publishedDir == "" {
+		writeJSONError(w, http.StatusInternalServerError, "PUBLISH_DIR_UNCONFIGURED", "published directory is not configured")
+		return
+	}
+	var req sitepublish.PublishRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 128<<20)).Decode(&req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "INVALID_JSON", err.Error())
+		return
+	}
+	written, err := sitepublish.Publish(h.publishedDir, req, h.blobs)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, "PUBLISH_FAILED", err.Error())
+		return
+	}
+	status := sitepublish.Status(h.publishedDir, h.sitePreviewPath())
+	if status.FileCount == 0 {
+		status.FileCount = written
+	}
+	if h.onChanged != nil {
+		h.onChanged("site")
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":     true,
+		"status": status,
+	})
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {

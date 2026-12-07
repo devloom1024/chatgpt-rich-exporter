@@ -1,4 +1,4 @@
-import type { ExportAsset, SourceConversation, StudioProject } from "@core/contracts";
+import { DEFAULT_SITE_CONFIG, type ExportAsset, type SiteConfig, type SourceConversation, type StudioProject } from "@core/contracts";
 
 const LAST_PROJECT_KEY = "refolio-last-project-id-v3";
 const REMOTE_TOKEN_KEY = "refolio-remote-token-v1";
@@ -30,6 +30,23 @@ export type BackendZipRequest = {
   assetRefs?: Array<{ path: string; assetHash: string }>;
 };
 
+export type BackendPublishRequest = {
+  files: Array<{ path: string; content: string; encoding?: "utf8" | "base64" }>;
+  assetRefs?: Array<{ path: string; assetHash: string }>;
+};
+
+export type SitePublishStatus = {
+  published: boolean;
+  title?: string;
+  theme?: string;
+  publishedAt?: string;
+  projectCount: number;
+  pageCount: number;
+  fileCount: number;
+  singleProjectMode?: boolean;
+  previewPath: string;
+};
+
 declare global {
   interface Window {
     __STUDIO_API_BASE__?: string;
@@ -41,6 +58,14 @@ declare global {
 const memorySources = new Map<string, SourceConversation>();
 const memoryProjects = new Map<string, StudioProject>();
 let memoryLastProjectId: string | null = null;
+let memorySiteConfig: SiteConfig = { ...DEFAULT_SITE_CONFIG };
+let memorySiteStatus: SitePublishStatus = {
+  published: false,
+  projectCount: 0,
+  pageCount: 0,
+  fileCount: 0,
+  previewPath: "/site/"
+};
 
 let detectedMode: StudioBackendMode | null = null;
 let cachedHealth: StudioHealthInfo | null = null;
@@ -452,4 +477,75 @@ export async function packZipOnBackend(req: BackendZipRequest): Promise<Blob> {
   });
   if (!res.ok) throw new Error(`backend export zip failed: ${res.status}`);
   return res.blob();
+}
+
+export async function loadSiteConfig(): Promise<SiteConfig> {
+  const mode = await detectAndBootstrapBackend();
+  if (mode === "memory") {
+    return { ...memorySiteConfig };
+  }
+  const res = await apiFetch("/api/site/config", { method: "GET" });
+  if (!res.ok) return { ...DEFAULT_SITE_CONFIG };
+  const data = (await res.json()) as { config?: Partial<SiteConfig> | null };
+  if (!data.config) return { ...DEFAULT_SITE_CONFIG };
+  return { ...DEFAULT_SITE_CONFIG, ...data.config };
+}
+
+export async function saveSiteConfig(config: SiteConfig): Promise<SiteConfig> {
+  const mode = await detectAndBootstrapBackend();
+  if (mode === "memory") {
+    memorySiteConfig = { ...config };
+    return { ...memorySiteConfig };
+  }
+  const res = await apiFetch("/api/site/config", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(config)
+  });
+  if (!res.ok) throw new Error(`保存站点配置失败 (${res.status})`);
+  return config;
+}
+
+export async function getSitePublishStatus(): Promise<SitePublishStatus> {
+  const mode = await detectAndBootstrapBackend();
+  if (mode === "memory") {
+    return { ...memorySiteStatus };
+  }
+  const res = await apiFetch("/api/site/status", { method: "GET" });
+  if (!res.ok) {
+    return {
+      published: false,
+      projectCount: 0,
+      pageCount: 0,
+      fileCount: 0,
+      previewPath: mode === "remote" ? "/" : "/site/"
+    };
+  }
+  return (await res.json()) as SitePublishStatus;
+}
+
+export async function publishSiteToBackend(req: BackendPublishRequest): Promise<SitePublishStatus> {
+  const mode = await detectAndBootstrapBackend();
+  if (mode === "memory") {
+    memorySiteStatus = {
+      published: true,
+      publishedAt: new Date().toISOString(),
+      projectCount: 1,
+      pageCount: 1,
+      fileCount: req.files.length + (req.assetRefs?.length || 0),
+      previewPath: "/site/"
+    };
+    return { ...memorySiteStatus };
+  }
+  const res = await apiFetch("/api/site/publish", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(req)
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    throw new Error(errText || `发布站点失败 (${res.status})`);
+  }
+  const data = (await res.json()) as { status: SitePublishStatus };
+  return data.status;
 }
