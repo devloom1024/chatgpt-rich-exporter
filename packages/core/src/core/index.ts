@@ -4,6 +4,8 @@ export * from "./document";
 export * from "./export";
 export * from "./project";
 export * from "./project-export";
+export * from "./sanitize";
 export * from "./segments";
 export * from "./source-bundle";
 export * from "./workspace";
+export * from "./yield";

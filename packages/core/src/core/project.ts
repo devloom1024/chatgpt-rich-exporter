@@ -554,7 +554,7 @@ export function buildSectionsFromSources(
 
   for (const source of orderedSources) {
     const conv = source.document;
-    const allOrdered = [...conv.messages].sort((a, b) => a.order - b.order);
+    const allOrdered = conv.messages.toSorted((a, b) => a.order - b.order);
     const selectedSet = useSelectedOnly && source.selectedMessageIds?.length
       ? new Set(source.selectedMessageIds)
       : undefined;

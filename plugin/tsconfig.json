@@ -1,6 +1,6 @@
 {
   "compilerOptions": {
-    "target": "ES2022",
+    "target": "ES2023",
     "module": "ESNext",
     "moduleResolution": "Bundler",
     "strict": true,
@@ -8,13 +8,15 @@
     "noEmit": true,
     "baseUrl": ".",
     "paths": {
+      "@/components/ui/*": ["../packages/ui/src/components/ui/*"],
+      "@ui/*": ["../packages/ui/src/components/ui/*"],
       "@/*": ["./src/*"],
       "@core/*": ["../packages/core/src/core/*"],
       "@runtime/*": ["../packages/core/src/runtime/*"]
     },
     "types": ["vitest/globals", "node"],
     "skipLibCheck": true,
-    "lib": ["ES2022", "DOM"]
+    "lib": ["ES2023", "DOM", "DOM.Iterable"]
   },
-  "include": ["src", "entrypoints", "tests", "vitest.config.ts", "wxt.config.ts"]
+  "include": ["src", "entrypoints", "tests", "vitest.config.ts", "wxt.config.ts", "../packages/ui/src"]
 }

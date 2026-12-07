@@ -606,8 +606,8 @@ DIL.render(__dil.jsx(()=>{
     expect(codeWidget?.querySelector(".dil-tok-key")?.textContent).toBe('"type"');
     expect(codeWidget?.querySelector(".dil-tok-string")?.textContent).toBe('"architecture_decision"');
 
-    // Inline pressable + dotted underline text renders inline without throwing on click
-    const pressable = container.querySelector("span.dil-pressable.is-inline") as HTMLElement;
+    // Inline pressable + dotted underline text renders as a native inline button without throwing on click
+    const pressable = container.querySelector("button.dil-pressable.is-inline") as HTMLButtonElement;
     expect(pressable).not.toBeNull();
     await act(async () => {
       pressable.click();
@@ -807,13 +807,13 @@ DIL.render(__dil.jsx(()=>{
     await act(async () => {
       tiles[2]?.click();
     });
-    expect(container.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(container.querySelector("dialog.dil-lightbox[open]")).not.toBeNull();
 
     // Simulate parent re-render passing a freshly cloned InteractiveData with identical content
     await act(async () => {
       root.render(<DilRenderer interactive={makeGalleryDil()} />);
     });
-    expect(container.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(container.querySelector("dialog.dil-lightbox[open]")).not.toBeNull();
 
     await act(async () => {
       root.unmount();

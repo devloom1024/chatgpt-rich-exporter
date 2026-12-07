@@ -716,7 +716,7 @@ function normalizeInteractiveImageUrls(
   assetPrefix = "./"
 ): Record<string, unknown> | undefined {
   if (!appData) return undefined;
-  const cloned = JSON.parse(JSON.stringify(appData)) as Record<string, unknown>;
+  const cloned = structuredClone(appData);
   const opGenui = cloned.opGenui && typeof cloned.opGenui === "object"
     ? cloned.opGenui as Record<string, unknown>
     : undefined;

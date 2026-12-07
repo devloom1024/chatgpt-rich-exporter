@@ -1,6 +1,6 @@
 {
   "compilerOptions": {
-    "target": "ES2022",
+    "target": "ES2023",
     "module": "ESNext",
     "moduleResolution": "Bundler",
     "strict": true,
@@ -8,13 +8,15 @@
     "noEmit": true,
     "baseUrl": ".",
     "paths": {
+      "@/components/ui/*": ["../../packages/ui/src/components/ui/*"],
+      "@ui/*": ["../../packages/ui/src/components/ui/*"],
       "@/*": ["./src/*"],
       "@core/*": ["../../packages/core/src/core/*"],
       "@runtime/*": ["../../packages/core/src/runtime/*"]
     },
     "skipLibCheck": true,
-    "lib": ["ES2022", "DOM"],
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "allowImportingTsExtensions": true
   },
-  "include": ["src", "vite.config.ts", "tests", "../../packages/core/src/core", "../../packages/core/src/runtime"]
+  "include": ["src", "vite.config.ts", "tests", "../../packages/core/src/core", "../../packages/core/src/runtime", "../../packages/ui/src"]
 }

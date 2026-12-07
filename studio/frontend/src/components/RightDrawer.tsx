@@ -28,7 +28,12 @@ import { extractMessageTitle } from "@core/bundle";
 import { MathFormula } from "@core/math";
 import { splitMarkdownIntoBlocks } from "@core/segments";
 import { uploadImageAssetFile } from "../storage/studio-db";
-import { Badge, Button, Input, Textarea } from "./ui";
+import { Badge } from "@ui/badge";
+import { Button } from "@ui/button";
+import { Input } from "@ui/input";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@ui/tabs";
+import { Textarea } from "@ui/textarea";
+import { ConfirmDialog } from "./ConfirmDialog";
 
 type RightDrawerProps = {
   tab: "sources" | "editor";
@@ -84,6 +89,7 @@ export function RightDrawer({
 }: RightDrawerProps) {
   const [search, setSearch] = useState("");
   const [expandedSourceIds, setExpandedSourceIds] = useState<Record<string, boolean>>({});
+  const [pendingDeleteSource, setPendingDeleteSource] = useState<{ id: string; refProjects: number } | null>(null);
   const [showSvgSource, setShowSvgSource] = useState(false);
   const [uploadingImage, setUploadingImage] = useState(false);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
@@ -184,42 +190,36 @@ export function RightDrawer({
 
   return (
     <aside className="flex h-full w-92 shrink-0 flex-col border-l border-border bg-card/80">
-      {/* Drawer header tabs */}
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-2">
-        <div className="flex items-center gap-1 rounded-full bg-muted p-0.5">
+      <Tabs
+        value={tab}
+        onValueChange={(next) => {
+          if (next === "sources" || next === "editor") onChangeTab(next);
+        }}
+        className="flex min-h-0 flex-1 flex-col gap-0"
+      >
+        {/* Drawer header tabs */}
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-2">
+          <TabsList className="h-7 rounded-full p-0.5">
+            <TabsTrigger value="sources" className="rounded-full px-3 py-1 text-xs">
+              全局素材库 ({sources.length})
+            </TabsTrigger>
+            <TabsTrigger value="editor" className="rounded-full px-3 py-1 text-xs">
+              块编辑器
+            </TabsTrigger>
+          </TabsList>
           <button
             type="button"
-            onClick={() => onChangeTab("sources")}
-            className={`cursor-pointer rounded-full px-3 py-1 text-xs font-medium transition-colors ${
-              tab === "sources" ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
-            }`}
+            onClick={onClose}
+            title="收起右侧抽屉"
+            aria-label="收起右侧抽屉"
+            className="inline-flex min-h-7 min-w-7 cursor-pointer items-center justify-center rounded-lg p-1 text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
           >
-            全局素材库 ({sources.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => onChangeTab("editor")}
-            className={`cursor-pointer rounded-full px-3 py-1 text-xs font-medium transition-colors ${
-              tab === "editor" ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            块编辑器
+            <X className="size-4" aria-hidden="true" />
           </button>
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          title="收起右侧抽屉"
-          aria-label="收起右侧抽屉"
-          className="cursor-pointer rounded-lg p-1 text-muted-foreground hover:bg-secondary hover:text-foreground"
-        >
-          <X className="size-4" />
-        </button>
-      </div>
 
-      {/* Tab A: Global Source Library */}
-      {tab === "sources" && (
-        <div className="flex min-h-0 flex-1 flex-col">
+        {/* Tab A: Global Source Library */}
+        <TabsContent value="sources" className="flex min-h-0 flex-1 flex-col">
           <div className="shrink-0 border-b border-border p-3">
             <div className="flex items-center gap-1.5">
               <div className="relative min-w-0 flex-1">
@@ -265,8 +265,9 @@ export function RightDrawer({
                       <button
                         type="button"
                         onClick={() => toggleExpand(src.id)}
+                        aria-expanded={expanded}
                         title={expanded ? "收起消息列表" : "点击展开挑选消息"}
-                        className="min-w-0 flex-1 cursor-pointer text-left"
+                        className="min-w-0 flex-1 cursor-pointer rounded text-left focus-visible:outline-2 focus-visible:outline-ring"
                       >
                         <div className="flex items-center gap-1.5">
                           <span className="shrink-0 text-muted-foreground">
@@ -298,7 +299,8 @@ export function RightDrawer({
                           title="删除此素材"
                           aria-label="删除此素材"
                           onClick={() => {
-                            if (refProjects > 0 && !window.confirm(`此会话曾被导入到 ${refProjects} 个项目中。删除原始素材不会破坏项目里已拆解的内容，但将无法再「恢复原文」。确定删除吗？`)) {
+                            if (refProjects > 0) {
+                              setPendingDeleteSource({ id: src.id, refProjects });
                               return;
                             }
                             onDeleteSource(src.id);
@@ -369,12 +371,10 @@ export function RightDrawer({
               })
             )}
           </div>
-        </div>
-      )}
+        </TabsContent>
 
-      {/* Tab B: Atomic Block Editor */}
-      {tab === "editor" && (
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-4">
+        {/* Tab B: Atomic Block Editor */}
+        <TabsContent value="editor" className="flex min-h-0 flex-1 flex-col overflow-y-auto p-4">
           {!block || !pageId ? (
             <div className="flex flex-1 flex-col items-center justify-center text-center text-xs text-muted-foreground">
               <p>点击或双击画布中任意内容块即可编辑</p>
@@ -590,6 +590,7 @@ export function RightDrawer({
                               <div className="flex items-center gap-1">
                                 <Input
                                   value={header}
+                                  aria-label={`第 ${colIdx + 1} 列表头`}
                                   onChange={(e) => onUpdateBlock(pageId, block.id, (b) => {
                                     if (b.kind !== "table") return b;
                                     const nextHeaders = [...b.headers];
@@ -602,6 +603,7 @@ export function RightDrawer({
                                   <button
                                     type="button"
                                     title="删除此列"
+                                    aria-label={`删除第 ${colIdx + 1} 列`}
                                     onClick={() => onUpdateBlock(pageId, block.id, (b) => {
                                       if (b.kind !== "table") return b;
                                       return markModified({
@@ -610,9 +612,9 @@ export function RightDrawer({
                                         rows: b.rows.map((r) => r.filter((_, i) => i !== colIdx))
                                       });
                                     })}
-                                    className="cursor-pointer rounded p-0.5 text-muted-foreground hover:text-destructive"
+                                    className="inline-flex min-h-6 min-w-6 cursor-pointer items-center justify-center rounded p-0.5 text-muted-foreground hover:text-destructive focus-visible:outline-2 focus-visible:outline-ring"
                                   >
-                                    <X className="size-3" />
+                                    <X className="size-3" aria-hidden="true" />
                                   </button>
                                 )}
                               </div>
@@ -628,6 +630,7 @@ export function RightDrawer({
                               <td key={colIdx} className="p-1">
                                 <Input
                                   value={row[colIdx] || ""}
+                                  aria-label={`第 ${rowIdx + 1} 行第 ${colIdx + 1} 列`}
                                   onChange={(e) => onUpdateBlock(pageId, block.id, (b) => {
                                     if (b.kind !== "table") return b;
                                     const nextRows = b.rows.map((r, rIdx) => {
@@ -646,13 +649,14 @@ export function RightDrawer({
                               <button
                                 type="button"
                                 title="删除此行"
+                                aria-label={`删除第 ${rowIdx + 1} 行`}
                                 onClick={() => onUpdateBlock(pageId, block.id, (b) => {
                                   if (b.kind !== "table") return b;
                                   return markModified({ ...b, rows: b.rows.filter((_, i) => i !== rowIdx) });
                                 })}
-                                className="cursor-pointer rounded p-1 text-muted-foreground hover:text-destructive"
+                                className="inline-flex min-h-6 min-w-6 cursor-pointer items-center justify-center rounded p-1 text-muted-foreground hover:text-destructive focus-visible:outline-2 focus-visible:outline-ring"
                               >
-                                <Trash2 className="size-3" />
+                                <Trash2 className="size-3" aria-hidden="true" />
                               </button>
                             </td>
                           </tr>
@@ -678,6 +682,7 @@ export function RightDrawer({
                         <button
                           key={variant}
                           type="button"
+                          aria-pressed={(block.variant || "note") === variant}
                           onClick={() => onUpdateBlock(pageId, block.id, (b) =>
                             b.kind === "callout" ? markModified({ ...b, variant }) : b
                           )}
@@ -795,6 +800,7 @@ export function RightDrawer({
                         <button
                           key={layoutKey}
                           type="button"
+                          aria-pressed={block.layout === layoutKey}
                           onClick={() => onUpdateBlock(pageId, block.id, (b) =>
                             b.kind === "image-gallery" ? markModified({ ...b, layout: layoutKey }) : b
                           )}
@@ -1003,6 +1009,7 @@ export function RightDrawer({
                   <div className="space-y-1.5">
                     <button
                       type="button"
+                      aria-expanded={showSvgSource}
                       onClick={() => setShowSvgSource((v) => !v)}
                       className="flex items-center gap-1 text-[11px] font-medium text-muted-foreground hover:text-foreground cursor-pointer"
                     >
@@ -1109,8 +1116,23 @@ export function RightDrawer({
               )}
             </div>
           )}
-        </div>
-      )}
+        </TabsContent>
+      </Tabs>
+      <ConfirmDialog
+        open={pendingDeleteSource !== null}
+        title="确认删除原始素材？"
+        message={pendingDeleteSource
+          ? `此会话曾被导入到 ${pendingDeleteSource.refProjects} 个项目中。删除原始素材不会破坏项目里已拆解的内容，但将无法再「恢复原文」。确定删除吗？`
+          : ""}
+        confirmLabel="确认删除"
+        cancelLabel="取消"
+        destructive
+        onCancel={() => setPendingDeleteSource(null)}
+        onConfirm={() => {
+          if (pendingDeleteSource) onDeleteSource(pendingDeleteSource.id);
+          setPendingDeleteSource(null);
+        }}
+      />
     </aside>
   );
 }

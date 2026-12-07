@@ -1,7 +1,16 @@
 import { useState } from "react";
-import { Download, X } from "lucide-react";
+import { Download } from "lucide-react";
 import type { ExportFormat, ExportSettings, ExportSplitMode } from "@core/contracts";
-import { Button } from "./ui";
+import { Button } from "@ui/button";
+import { Checkbox } from "@ui/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@ui/dialog";
 
 type ExportModalProps = {
   projectTitle: string;
@@ -71,34 +80,29 @@ export function ExportModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs" onClick={onClose}>
-      <div
-        className="flex max-h-[88vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
-          <div>
-            <h2 className="text-sm font-semibold text-foreground">导出《{projectTitle || "未命名项目"}》</h2>
-            <p className="mt-0.5 text-[11px] text-muted-foreground">
-              当前包含 {sectionCount} 个分组 · {pageCount} 个页面（已自动跳过隐藏块并应用所有编辑）
-            </p>
-          </div>
-          <button type="button" onClick={onClose} aria-label="关闭" className="cursor-pointer rounded-lg p-1 text-muted-foreground hover:bg-secondary">
-            <X className="size-4" />
-          </button>
-        </div>
+    <Dialog open onOpenChange={(nextOpen) => { if (!nextOpen) onClose(); }}>
+      <DialogContent className="flex max-h-[88vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-xl">
+        <DialogHeader className="border-b border-border px-5 py-3.5 pr-12">
+          <DialogTitle className="text-sm font-semibold text-foreground">
+            导出《{projectTitle || "未命名项目"}》
+          </DialogTitle>
+          <DialogDescription className="text-[11px]">
+            当前包含 {sectionCount} 个分组 · {pageCount} 个页面（已自动跳过隐藏块并应用所有编辑）
+          </DialogDescription>
+        </DialogHeader>
 
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4 text-xs">
           {/* Format cards */}
           <div className="space-y-2">
             <div className="font-semibold text-foreground">1. 选择导出格式</div>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" role="group" aria-label="导出格式">
               {FORMAT_CARDS.map((card) => (
                 <button
                   key={card.id}
                   type="button"
+                  aria-pressed={format === card.id}
                   onClick={() => setFormat(card.id)}
-                  className={`cursor-pointer rounded-xl border p-3 text-left transition-all ${
+                  className={`cursor-pointer rounded-xl border p-3 text-left transition-all focus-visible:outline-2 focus-visible:outline-ring ${
                     format === card.id
                       ? "border-primary bg-secondary/70 ring-1 ring-primary/20"
                       : "border-border bg-background/60 hover:border-input hover:bg-secondary/40"
@@ -120,7 +124,7 @@ export function ExportModal({
           {format !== "source-package" && (
             <div className="space-y-2">
               <div className="font-semibold text-foreground">2. 选择文件拆分粒度</div>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-3 gap-2" role="group" aria-label="文件拆分粒度">
                 {([
                   ["per-page", "按「页面」分文件", "每页独立文件，多分组自动建目录（推荐）"],
                   ["per-section", "按「分组」分文件", "每组合并为 1 个文件，适合长文阅读"],
@@ -129,8 +133,9 @@ export function ExportModal({
                   <button
                     key={mode}
                     type="button"
+                    aria-pressed={splitMode === mode}
                     onClick={() => setSplitMode(mode)}
-                    className={`cursor-pointer rounded-xl border p-2.5 text-left transition-colors ${
+                    className={`cursor-pointer rounded-xl border p-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-ring ${
                       splitMode === mode
                         ? "border-primary bg-secondary/70"
                         : "border-border bg-background/60 hover:bg-secondary/40"
@@ -143,13 +148,12 @@ export function ExportModal({
               </div>
 
               {splitMode !== "single" && (
-                <label className="mt-2 flex cursor-pointer items-center justify-between rounded-xl border border-border bg-background/60 px-3 py-2">
+                <label htmlFor="export-include-index" className="mt-2 flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-border bg-background/60 px-3 py-2">
                   <span className="text-foreground">生成总目录索引页（index.html / index.md）</span>
-                  <input
-                    type="checkbox"
+                  <Checkbox
+                    id="export-include-index"
                     checked={includeIndex}
-                    onChange={(e) => setIncludeIndex(e.target.checked)}
-                    className="accent-primary"
+                    onCheckedChange={(checked) => setIncludeIndex(Boolean(checked))}
                   />
                 </label>
               )}
@@ -157,14 +161,14 @@ export function ExportModal({
           )}
         </div>
 
-        <div className="flex items-center justify-end gap-2 border-t border-border px-5 py-3">
-          <Button variant="ghost" onClick={onClose}>取消</Button>
-          <Button className="gap-1.5" onClick={handleConfirm}>
-            <Download className="size-3.5" />
+        <DialogFooter className="mx-0 mb-0 rounded-b-xl border-t border-border bg-muted/40 px-5 py-3">
+          <Button type="button" variant="ghost" onClick={onClose}>取消</Button>
+          <Button type="button" autoFocus className="gap-1.5" onClick={handleConfirm}>
+            <Download className="size-3.5" aria-hidden="true" />
             <span>开始导出</span>
           </Button>
-        </div>
-      </div>
-    </div>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

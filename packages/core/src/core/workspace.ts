@@ -66,8 +66,8 @@ export function createWorkspaceFromConversation(
   };
 
   const selectedSet = options.selectedIds ? new Set(options.selectedIds) : undefined;
-  const orderedMessages = [...normalizedConv.messages]
-    .sort((a, b) => a.order - b.order)
+  const orderedMessages = normalizedConv.messages
+    .toSorted((a, b) => a.order - b.order)
     .filter((message) => !selectedSet || selectedSet.has(message.id));
 
   const usedItemIds = new Set<string>();

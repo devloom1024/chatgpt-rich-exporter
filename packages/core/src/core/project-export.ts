@@ -442,7 +442,7 @@ function rewriteDocAssetPaths(doc: ConversationDocument, prefix: string): Conver
       }),
       ...(m.interactive?.appData ? {
         interactive: (() => {
-          const cloned = JSON.parse(JSON.stringify(m.interactive)) as NonNullable<typeof m.interactive>;
+          const cloned = structuredClone(m.interactive);
           const results = (cloned.appData?.opGenui as Record<string, unknown> | undefined)?.componentResults as Record<string, unknown> | undefined;
           if (results && typeof results === "object") {
             for (const entry of Object.values(results)) {

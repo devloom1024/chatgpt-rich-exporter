@@ -1,4 +1,4 @@
-import React, { Component, createContext, useContext, useMemo, useRef, useState } from "react";
+import React, { Component, createContext, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { CSSProperties, ReactElement, ReactNode } from "react";
 import { highlightCode } from "./code-highlight";
 import type { ClientDefinedWidgetData, InteractiveData } from "./contracts";
@@ -383,17 +383,55 @@ function normalizeOptions(raw: unknown): Array<{ value: string; label: string }>
   }).filter((item) => item.label || item.value);
 }
 
+let lastCopyAnnouncement = "";
+
+function legacyCopyText(text: string): boolean {
+  if (typeof document === "undefined") return false;
+  const previousFocus = document.activeElement as HTMLElement | null;
+  const field = document.createElement("textarea");
+  field.value = text;
+  field.setAttribute("readonly", "");
+  field.style.cssText = "position:fixed;inset-block-start:0;opacity:0;pointer-events:none";
+  document.body.append(field);
+  field.select();
+  try {
+    return typeof document.execCommand === "function" && document.execCommand("copy");
+  } catch {
+    return false;
+  } finally {
+    field.remove();
+    previousFocus?.focus?.({ preventScroll: true });
+  }
+}
+
 function DilCodeBlock({ code, language }: { code: string; language?: string }) {
-  const [copied, setCopied] = useState(false);
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
+  const [liveMessage, setLiveMessage] = useState("");
+  const resetTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const tokens = useMemo(() => highlightCode(code, language), [code, language]);
   const lang = language?.trim();
 
+  useEffect(() => () => clearTimeout(resetTimerRef.current), []);
+
+  const reportCopy = (ok: boolean) => {
+    clearTimeout(resetTimerRef.current);
+    setCopyState(ok ? "copied" : "failed");
+    let msg = ok ? "已复制" : "复制失败";
+    if (msg === lastCopyAnnouncement) msg += "\u00A0";
+    lastCopyAnnouncement = msg;
+    setLiveMessage(msg);
+    resetTimerRef.current = setTimeout(() => {
+      setCopyState("idle");
+      setLiveMessage("");
+    }, 2000);
+  };
+
   const onCopy = () => {
+    const fallback = () => reportCopy(legacyCopyText(code));
     if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(code).then(() => {
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1600);
-      }).catch(() => undefined);
+      void navigator.clipboard.writeText(code).then(() => reportCopy(true)).catch(fallback);
+    } else {
+      fallback();
     }
   };
 
@@ -407,15 +445,20 @@ function DilCodeBlock({ code, language }: { code: string; language?: string }) {
           </svg>
           <span>{lang ? lang.toUpperCase() : "CODE"}</span>
         </span>
-        <button
-          type="button"
-          className="dil-code-copy-btn"
-          onClick={onCopy}
-          aria-label="复制代码"
-          title={copied ? "已复制" : "复制代码"}
-        >
-          {copied ? "✓ 已复制" : "复制"}
-        </button>
+        <span className="dil-code-copy-wrap">
+          <button
+            type="button"
+            className="dil-code-copy-btn"
+            data-copied={copyState === "copied" ? "" : undefined}
+            data-failed={copyState === "failed" ? "" : undefined}
+            onClick={onCopy}
+            aria-label={lang ? `复制 ${lang} 代码` : "复制代码"}
+            title={copyState === "copied" ? "已复制" : copyState === "failed" ? "复制失败" : "复制代码"}
+          >
+            {copyState === "copied" ? "✓ 已复制" : copyState === "failed" ? "复制失败" : "复制"}
+          </button>
+          <span className="dil-sr-only" role="status">{liveMessage}</span>
+        </span>
       </div>
       <pre className="dil-code-block">
         <code>
@@ -481,10 +524,22 @@ function renderDilPrimitive(
     }
     case "pressable": {
       const onClick = typeof props.onClick === "function" ? props.onClick as () => void : undefined;
-      if (props.inline) {
-        return <span key={key} className="dil-pressable is-inline" onClick={onClick}>{children}</span>;
+      if (onClick) {
+        return (
+          <button
+            key={key}
+            type="button"
+            className={`dil-pressable${props.inline ? " is-inline" : ""}`}
+            onClick={onClick}
+          >
+            {children}
+          </button>
+        );
       }
-      return <div key={key} className="dil-pressable" onClick={onClick}>{children}</div>;
+      if (props.inline) {
+        return <span key={key} className="dil-pressable is-inline">{children}</span>;
+      }
+      return <div key={key} className="dil-pressable">{children}</div>;
     }
     case "__chatgptClientDefinedWidget": {
       const invocationId = typeof props.invocationId === "string" ? props.invocationId : "";
@@ -573,7 +628,7 @@ function renderDilPrimitive(
     case "table-row":
       return <tr key={key}>{children}</tr>;
     case "table-cell":
-      return props.header ? <th key={key}>{children}</th> : <td key={key}>{children}</td>;
+      return props.header ? <th key={key} scope="col">{children}</th> : <td key={key}>{children}</td>;
     case "button": {
       const variant = String(props.variant || "solid");
       const color = String(props.color || "primary");
@@ -649,6 +704,7 @@ function renderDilPrimitive(
             <button
               key={opt.value}
               type="button"
+              aria-pressed={opt.value === value}
               className={`dil-seg-btn${opt.value === value ? " is-active" : ""}`}
               onClick={() => onChange?.(opt.value)}
             >
@@ -873,17 +929,83 @@ function createHostComponents(appData?: Record<string, unknown>) {
     onClose: () => void;
     onSelect: (index: number) => void;
   }) => {
+    const dialogRef = useRef<HTMLDialogElement | null>(null);
+    const titleId = useId();
     const current = images[activeIndex];
+
+    useEffect(() => {
+      const dialog = dialogRef.current;
+      if (!dialog) return;
+
+      if (typeof dialog.showModal === "function") {
+        if (!dialog.open) dialog.showModal();
+      } else {
+        dialog.setAttribute("open", "");
+      }
+
+      const handleClose = () => {
+        dialog.returnValue = "";
+        onClose();
+      };
+      dialog.addEventListener("close", handleClose);
+
+      let removePointerListeners: (() => void) | undefined;
+      if (typeof HTMLDialogElement !== "undefined" && !("closedBy" in HTMLDialogElement.prototype)) {
+        const isOutside = (e: PointerEvent) => {
+          const r = dialog.getBoundingClientRect();
+          return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+        };
+        let pressedOutside = false;
+        const onPointerDown = (e: PointerEvent) => { pressedOutside = isOutside(e); };
+        const onPointerUp = (e: PointerEvent) => {
+          if (pressedOutside && isOutside(e)) {
+            if (typeof dialog.close === "function") dialog.close();
+            else handleClose();
+          }
+          pressedOutside = false;
+        };
+        dialog.addEventListener("pointerdown", onPointerDown);
+        dialog.addEventListener("pointerup", onPointerUp);
+        removePointerListeners = () => {
+          dialog.removeEventListener("pointerdown", onPointerDown);
+          dialog.removeEventListener("pointerup", onPointerUp);
+        };
+      }
+
+      return () => {
+        dialog.removeEventListener("close", handleClose);
+        removePointerListeners?.();
+        if (dialog.open && typeof dialog.close === "function") {
+          dialog.close();
+        }
+      };
+    }, [onClose]);
+
     if (!current) return null;
     const hasHttpSource = /^https?:/i.test(current.sourceUrl);
+    const requestClose = () => {
+      const dialog = dialogRef.current;
+      if (dialog && typeof dialog.close === "function" && dialog.open) {
+        dialog.close();
+      } else {
+        onClose();
+      }
+    };
+
     return (
-      <div className="dil-lightbox" role="dialog" aria-modal="true" onClick={onClose}>
-        <div className="dil-lightbox-panel" onClick={(event) => event.stopPropagation()}>
+      <dialog
+        ref={dialogRef}
+        className="dil-lightbox"
+        aria-labelledby={titleId}
+        {...({ closedby: "any" } as Record<string, unknown>)}
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="dil-lightbox-panel">
           <div className="dil-lightbox-header">
-            <span className="dil-lightbox-counter">
+            <h1 id={titleId} className="dil-lightbox-counter">
               {images.length > 1 ? `${activeIndex + 1} / ${images.length}` : "图片预览"}
-            </span>
-            <button type="button" className="dil-lightbox-close" onClick={onClose} aria-label="关闭">✕</button>
+            </h1>
+            <button type="button" className="dil-lightbox-close" autoFocus onClick={requestClose} aria-label="关闭">✕</button>
           </div>
           <div className="dil-lightbox-body">
             <img src={current.src} alt={current.title} referrerPolicy="no-referrer" />
@@ -904,6 +1026,8 @@ function createHostComponents(appData?: Record<string, unknown>) {
                 <button
                   key={idx}
                   type="button"
+                  aria-label={`查看第 ${idx + 1} 张图片`}
+                  aria-pressed={idx === activeIndex}
                   className={`dil-lightbox-thumb${idx === activeIndex ? " is-active" : ""}`}
                   onClick={() => onSelect(idx)}
                 >
@@ -913,7 +1037,7 @@ function createHostComponents(appData?: Record<string, unknown>) {
             </div>
           )}
         </div>
-      </div>
+      </dialog>
     );
   };
 
@@ -1401,7 +1525,7 @@ export const DIL_RUNTIME_CSS = `${KATEX_INLINE_CSS}
 .dil-grid { display: grid; gap: 10px; min-width: 0; max-width: 100%; }
 .dil-grid-item { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
 .dil-divider { border: 0; border-top: 1px solid var(--dil-border); margin: 6px 0; width: 100%; align-self: stretch; }
-.dil-title { margin: 10px 0 4px; color: var(--dil-title); line-height: 1.38; font-weight: 600; }
+.dil-title { margin: 10px 0 4px; color: var(--dil-title); line-height: 1.38; font-weight: 600; text-wrap: balance; }
 .dil-title-2xl { font-size: 22px; }
 .dil-title-xl { font-size: 19px; }
 .dil-title-lg { font-size: 16.5px; }
@@ -1409,7 +1533,9 @@ export const DIL_RUNTIME_CSS = `${KATEX_INLINE_CSS}
 .dil-title-sm { font-size: 14px; }
 .dil-text { margin: 2px 0; overflow-wrap: anywhere; }
 .dil-text.is-inline { display: inline; margin: 0; }
-.dil-pressable.is-inline { display: inline; cursor: pointer; }
+.dil-pressable { appearance: none; border: 0; background: transparent; padding: 0; color: inherit; font: inherit; text-align: inherit; cursor: pointer; }
+.dil-pressable.is-inline { display: inline; }
+.dil-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 .dil-caption { font-size: 12.5px; color: var(--dil-muted); line-height: 1.5; }
 .dil-label { font-size: 13.5px; font-weight: 500; color: var(--dil-muted); }
 .dil-icon { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; line-height: 1; }
@@ -1419,8 +1545,10 @@ export const DIL_RUNTIME_CSS = `${KATEX_INLINE_CSS}
 .dil-code-widget { border-radius: 16px; border: 1px solid var(--dil-border); background: var(--dil-surface); overflow: hidden; }
 .dil-code-widget-header { display: flex; align-items: center; justify-content: space-between; padding: 8px 14px 4px; font-size: 12px; font-weight: 600; color: var(--dil-text); letter-spacing: 0.02em; }
 .dil-code-widget-lang { display: inline-flex; align-items: center; gap: 6px; }
-.dil-code-copy-btn { border: 0; background: transparent; color: var(--dil-muted); font-size: 11.5px; font-weight: 500; padding: 2px 8px; border-radius: 9999px; cursor: pointer; transition: background 0.15s, color 0.15s; }
+.dil-code-copy-wrap { position: relative; display: inline-flex; align-items: center; }
+.dil-code-copy-btn { border: 0; background: transparent; color: var(--dil-muted); font-size: 11.5px; font-weight: 500; min-width: 24px; min-height: 24px; padding: 2px 8px; border-radius: 9999px; cursor: pointer; transition: background 0.15s, color 0.15s; }
 .dil-code-copy-btn:hover { background: var(--dil-hover); color: var(--dil-text); }
+.dil-code-copy-btn[data-failed] { color: var(--dil-danger); }
 .dil-code-widget .dil-code-block { border: 0; border-radius: 0; background: transparent; padding: 8px 14px 14px; }
 .dil-tok-key { color: var(--dil-tok-key); }
 .dil-tok-string { color: var(--dil-tok-string); }
@@ -1456,16 +1584,19 @@ export const DIL_RUNTIME_CSS = `${KATEX_INLINE_CSS}
 .dil-checkbox-input { position: absolute; opacity: 0; width: 18px; height: 18px; margin: 0; cursor: pointer; }
 .dil-checkbox-circle { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; flex-shrink: 0; border-radius: 9999px; border: 1.5px solid var(--dil-border-strong); background: transparent; color: var(--dil-primary-fg); font-size: 11px; font-weight: 700; transition: background 0.15s, border-color 0.15s; }
 .dil-checkbox:hover .dil-checkbox-circle { border-color: var(--dil-muted); }
+.dil-checkbox:has(.dil-checkbox-input:focus-visible) .dil-checkbox-circle { outline: 2px solid var(--dil-primary-bg); outline-offset: 2px; }
 .dil-checkbox.is-checked .dil-checkbox-circle { background: var(--dil-primary-bg); border-color: var(--dil-primary-bg); }
 .dil-checkbox.is-struck .dil-checkbox-label { text-decoration: line-through; color: var(--dil-muted); }
 .dil-radio-group { display: flex; flex-direction: column; gap: 6px; }
 .dil-radio { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 12px; border: 1px solid var(--dil-border); cursor: pointer; font-size: 13.5px; background: transparent; color: var(--dil-text); transition: background 0.15s, border-color 0.15s; }
 .dil-radio:hover { background: var(--dil-surface-3); }
+.dil-radio:has(input:focus-visible) { outline: 2px solid var(--dil-primary-bg); outline-offset: 2px; }
 .dil-radio.is-checked { border-color: var(--dil-accent-border); background: var(--dil-accent-bg); }
 .dil-segmented { display: inline-flex; flex-wrap: wrap; gap: 3px; padding: 3px; border-radius: 9999px; background: var(--dil-surface-3); border: 1px solid var(--dil-border); }
-.dil-seg-btn { border: 0; background: transparent; color: var(--dil-muted); padding: 5px 12px; border-radius: 9999px; font-size: 13px; cursor: pointer; font-weight: 500; transition: background 0.15s, color 0.15s; }
+.dil-seg-btn { border: 0; background: transparent; color: var(--dil-muted); min-height: 24px; padding: 5px 12px; border-radius: 9999px; font-size: 13px; cursor: pointer; font-weight: 500; transition: background 0.15s, color 0.15s; }
 .dil-seg-btn.is-active { background: var(--dil-primary-bg); color: var(--dil-primary-fg); }
-.dil-select, .dil-input { width: 100%; padding: 7px 14px; border-radius: 9999px; border: 1px solid var(--dil-border-strong); background: transparent; color: var(--dil-title); font-size: 13.5px; max-width: 100%; outline: none; transition: border-color 0.15s, background 0.15s; }
+.dil-select, .dil-input { width: 100%; padding: 7px 14px; border-radius: 9999px; border: 1px solid var(--dil-border-strong); background: transparent; color: var(--dil-title); font-size: 13.5px; max-width: 100%; transition: border-color 0.15s, background 0.15s; }
+.dil-select:focus-visible, .dil-input:focus-visible, .dil-button:focus-visible, .dil-code-copy-btn:focus-visible, .dil-seg-btn:focus-visible, .dil-pressable:focus-visible, .dil-async-image:focus-visible, .dil-bento-tile:focus-visible { outline: 2px solid var(--dil-primary-bg); outline-offset: 2px; }
 .dil-select:focus, .dil-input:focus { border-color: var(--dil-muted); background: var(--dil-surface-3); }
 .dil-input::placeholder { color: var(--dil-subtle); }
 .dil-math-block { margin: 10px 0; padding: 6px 4px; text-align: center; overflow-x: auto; overflow-y: hidden; color: inherit; }
@@ -1495,10 +1626,18 @@ export const DIL_RUNTIME_CSS = `${KATEX_INLINE_CSS}
 .dil-bento-tile:hover img { transform: scale(1.02); }
 .dil-bento-count { position: absolute; right: 8px; bottom: 8px; display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; border-radius: 9999px; background: rgba(0, 0, 0, 0.72); color: #ffffff; font-size: 12px; font-weight: 500; backdrop-filter: blur(4px); }
 .dil-image-fallback { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 16px; border-radius: 14px; background: var(--dil-surface-3); border: 1px dashed var(--dil-border-strong); color: var(--dil-muted); font-size: 13px; text-align: center; }
-.dil-lightbox { position: fixed; inset: 0; z-index: 9999; background: rgba(0, 0, 0, 0.82); display: flex; align-items: center; justify-content: center; padding: 16px; }
-.dil-lightbox-panel { max-width: 780px; width: 100%; max-height: 90vh; display: flex; flex-direction: column; gap: 10px; background: var(--dil-surface); border: 1px solid var(--dil-border-strong); border-radius: 16px; padding: 12px; overflow: hidden; }
+dialog.dil-lightbox { padding: 0; border: 0; background: transparent; color: inherit; max-width: min(780px, calc(100vw - 32px)); width: 100%; max-height: 90vh; margin: auto; overflow: visible; opacity: 0; transform: scale(0.97); transition: opacity 0.16s ease, transform 0.16s ease, display 0.16s ease, overlay 0.16s ease; transition-behavior: allow-discrete; }
+dialog.dil-lightbox[open] { display: flex; opacity: 1; transform: scale(1); }
+@starting-style { dialog.dil-lightbox[open] { opacity: 0; transform: scale(0.97); } }
+dialog.dil-lightbox:modal { overscroll-behavior: contain; }
+dialog.dil-lightbox::backdrop { background: rgba(0, 0, 0, 0.82); overflow: hidden; overscroll-behavior: contain; opacity: 0; transition: opacity 0.16s ease, display 0.16s ease, overlay 0.16s ease; transition-behavior: allow-discrete; }
+dialog.dil-lightbox[open]::backdrop { opacity: 1; }
+@starting-style { dialog.dil-lightbox[open]::backdrop { opacity: 0; } }
+.dil-lightbox-panel { width: 100%; max-height: 90vh; display: flex; flex-direction: column; gap: 10px; background: var(--dil-surface); border: 1px solid var(--dil-border-strong); border-radius: 16px; padding: 12px; overflow: hidden; }
 .dil-lightbox-header { display: flex; align-items: center; justify-content: space-between; font-size: 12.5px; color: var(--dil-muted); }
-.dil-lightbox-close { border: 0; background: var(--dil-surface-3); color: var(--dil-text); width: 28px; height: 28px; border-radius: 9999px; cursor: pointer; }
+.dil-lightbox-counter { margin: 0; font-size: 12.5px; font-weight: 500; color: var(--dil-muted); }
+.dil-lightbox-close { border: 0; background: var(--dil-surface-3); color: var(--dil-text); min-width: 28px; min-height: 28px; border-radius: 9999px; cursor: pointer; }
+.dil-lightbox-close:focus-visible, .dil-lightbox-thumb:focus-visible { outline: 2px solid var(--dil-primary-bg); outline-offset: 2px; }
 .dil-lightbox-body { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; background: var(--dil-surface-2); border-radius: 10px; }
 .dil-lightbox-body img { max-width: 100%; max-height: 60vh; object-fit: contain; }
 .dil-lightbox-footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12.5px; color: var(--dil-muted); }
@@ -1509,4 +1648,10 @@ export const DIL_RUNTIME_CSS = `${KATEX_INLINE_CSS}
 .dil-lightbox-thumb.is-active { border-color: var(--dil-primary-bg); }
 .dil-lightbox-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .dil-fallback-md { white-space: pre-wrap; word-break: break-word; font-family: ui-monospace, monospace; font-size: 13px; background: var(--dil-surface-2); color: var(--dil-text); padding: 12px; border-radius: 12px; border: 1px solid var(--dil-border); }
+@media (prefers-reduced-motion: reduce) {
+  .dil-async-image img, .dil-bento-tile img { transition: none; }
+  .dil-async-image:hover img, .dil-bento-tile:hover img { transform: none; }
+  dialog.dil-lightbox { transform: none; }
+  dialog.dil-lightbox[open] { transform: none; }
+}
 `;

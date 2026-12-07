@@ -195,7 +195,7 @@ function prefixInteractiveAssets(
   prefix: string
 ): Message["interactive"] {
   if (!interactive || !interactive.appData) return interactive;
-  const cloned = JSON.parse(JSON.stringify(interactive)) as NonNullable<Message["interactive"]>;
+  const cloned = structuredClone(interactive);
   const opGenui = cloned.appData?.opGenui;
   const results = opGenui && typeof opGenui === "object"
     ? (opGenui as Record<string, unknown>).componentResults

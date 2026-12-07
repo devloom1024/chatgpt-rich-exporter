@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Block, ConversationDocument, ExportPageNavigation, GalleryImageItem, ImageGalleryLayout, Message, MessageExclusions } from "../core/contracts";
 import { DilRenderer } from "../core/dil-runtime";
 import { MathFormula, renderLatexToHtml } from "../core/math";
+import { sanitizeMarkup, setSafeMarkup } from "../core/sanitize";
 import { expandMessageBlocks, getMessageSegmentCount } from "../core/segments";
 
 export type PreviewTrimConfig = {
@@ -12,11 +13,28 @@ export type PreviewTrimConfig = {
   onResetMessage: (messageId: string) => void;
 };
 
-function sanitizeMarkup(value: string): string {
-  return value
-    .replace(/<script[\s\S]*?<\/script>/gi, "")
-    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
-    .replace(/\s(?:href|xlink:href)\s*=\s*["']\s*javascript:[^"']*["']/gi, "");
+function SafeMarkup({
+  as = "div",
+  className,
+  markup,
+  preserveSafeStyle = true
+}: {
+  as?: "div" | "span";
+  className?: string;
+  markup: string;
+  preserveSafeStyle?: boolean;
+}) {
+  const ref = useRef<HTMLDivElement | HTMLSpanElement | null>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    setSafeMarkup(el, markup, { preserveSafeStyle });
+  }, [markup, preserveSafeStyle]);
+
+  if (as === "span") {
+    return <span ref={ref as React.RefObject<HTMLSpanElement>} className={className} />;
+  }
+  return <div ref={ref as React.RefObject<HTMLDivElement>} className={className} />;
 }
 
 function safeUrl(value: string): string {
@@ -273,23 +291,84 @@ function GalleryLightbox({
   onClose: () => void;
   onSelect: (index: number) => void;
 }) {
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const titleId = useId();
   const current = images[activeIndex] || images[0];
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+
+    if (typeof dialog.showModal === "function") {
+      if (!dialog.open) dialog.showModal();
+    } else {
+      dialog.setAttribute("open", "");
+    }
+
+    const handleClose = () => {
+      dialog.returnValue = "";
+      onClose();
+    };
+    dialog.addEventListener("close", handleClose);
+
+    // Safari / older browser light-dismiss fallback when closedby="any" is unsupported
+    let removePointerListeners: (() => void) | undefined;
+    if (typeof HTMLDialogElement !== "undefined" && !("closedBy" in HTMLDialogElement.prototype)) {
+      const isOutside = (e: PointerEvent) => {
+        const r = dialog.getBoundingClientRect();
+        return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+      };
+      let pressedOutside = false;
+      const onPointerDown = (e: PointerEvent) => { pressedOutside = isOutside(e); };
+      const onPointerUp = (e: PointerEvent) => {
+        if (pressedOutside && isOutside(e)) {
+          if (typeof dialog.close === "function") dialog.close();
+          else handleClose();
+        }
+        pressedOutside = false;
+      };
+      dialog.addEventListener("pointerdown", onPointerDown);
+      dialog.addEventListener("pointerup", onPointerUp);
+      removePointerListeners = () => {
+        dialog.removeEventListener("pointerdown", onPointerDown);
+        dialog.removeEventListener("pointerup", onPointerUp);
+      };
+    }
+
+    return () => {
+      dialog.removeEventListener("close", handleClose);
+      removePointerListeners?.();
+      if (dialog.open && typeof dialog.close === "function") {
+        dialog.close();
+      }
+    };
+  }, [onClose]);
+
   if (!current) return null;
 
+  const requestClose = () => {
+    const dialog = dialogRef.current;
+    if (dialog && typeof dialog.close === "function" && dialog.open) {
+      dialog.close();
+    } else {
+      onClose();
+    }
+  };
+
   return (
-    <div
+    <dialog
+      ref={dialogRef}
       className="dil-lightbox"
-      role="dialog"
-      aria-modal="true"
-      onClick={(e) => {
-        e.stopPropagation();
-        onClose();
-      }}
+      aria-labelledby={titleId}
+      {...({ closedby: "any" } as Record<string, unknown>)}
+      onClick={(e) => e.stopPropagation()}
     >
-      <div className="dil-lightbox-panel" onClick={(e) => e.stopPropagation()}>
+      <div className="dil-lightbox-panel">
         <div className="dil-lightbox-header">
-          <span>{activeIndex + 1} / {images.length}</span>
-          <button type="button" className="dil-lightbox-close" onClick={onClose} aria-label="关闭大图">✕</button>
+          <h1 id={titleId} className="dil-lightbox-counter">
+            {images.length > 1 ? `${activeIndex + 1} / ${images.length}` : "图片预览"}
+          </h1>
+          <button type="button" className="dil-lightbox-close" autoFocus onClick={requestClose} aria-label="关闭大图">✕</button>
         </div>
         <div className="dil-lightbox-body">
           <img src={current.src} alt={current.alt} referrerPolicy="no-referrer" />
@@ -308,6 +387,8 @@ function GalleryLightbox({
               <button
                 key={idx}
                 type="button"
+                aria-label={`查看第 ${idx + 1} 张图片`}
+                aria-pressed={idx === activeIndex}
                 className={`dil-lightbox-thumb${idx === activeIndex ? " is-active" : ""}`}
                 onClick={() => onSelect(idx)}
               >
@@ -317,7 +398,7 @@ function GalleryLightbox({
           </div>
         )}
       </div>
-    </div>
+    </dialog>
   );
 }
 
@@ -465,14 +546,14 @@ function BlockView({ block }: { block: Block }) {
     case "text":
       return <p className="export-text">{block.value}</p>;
     case "markdown":
-      return <div className="dil-root dil-stage" dangerouslySetInnerHTML={{ __html: renderMarkdownWithMathToHtml(block.value) }} />;
+      return <SafeMarkup className="dil-root dil-stage" markup={renderMarkdownWithMathToHtml(block.value)} />;
     case "table":
       return (
         <div className="dil-table-wrap">
           <table className="dil-table">
             {block.headers.length > 0 && (
               <thead>
-                <tr>{block.headers.map((header, index) => <th key={index}>{header}</th>)}</tr>
+                <tr>{block.headers.map((header, index) => <th key={index} scope="col">{header}</th>)}</tr>
               </thead>
             )}
             <tbody>
@@ -486,9 +567,9 @@ function BlockView({ block }: { block: Block }) {
     case "formula":
       return <MathFormula value={block.value} display={block.display} />;
     case "mathml":
-      return <span dangerouslySetInnerHTML={{ __html: sanitizeMarkup(block.markup) }} />;
+      return <SafeMarkup as="span" markup={block.markup} />;
     case "svg":
-      return <div className="dil-svg-wrap" dangerouslySetInnerHTML={{ __html: sanitizeMarkup(block.markup) }} />;
+      return <SafeMarkup className="dil-svg-wrap" markup={block.markup} />;
     case "image": {
       const url = safeImageUrl(block.src);
       return url
@@ -761,7 +842,7 @@ html, body { margin: 0; padding: 0; overflow-x: hidden; background: var(--dil-bg
 .export-page { max-width: 780px; margin: 0 auto; padding: 28px 20px 64px; }
 .export-page.is-compact { max-width: none; padding: 12px 12px 32px; }
 .export-header { margin-bottom: 24px; padding-bottom: 14px; border-bottom: 1px solid var(--dil-border); }
-.export-header h1 { margin: 0; font-size: 21px; font-weight: 600; line-height: 1.35; color: var(--dil-title); }
+.export-header h1 { margin: 0; font-size: 21px; font-weight: 600; line-height: 1.35; color: var(--dil-title); text-wrap: balance; }
 .export-meta { margin: 6px 0 0; font-size: 12.5px; color: var(--dil-muted); }
 .export-page-nav { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; padding: 8px 12px; border-radius: 12px; border: 1px solid var(--dil-border); background: var(--dil-card-bg); font-size: 12.5px; }
 .export-page-nav-left, .export-page-nav-right { display: flex; align-items: center; gap: 10px; }
@@ -770,6 +851,7 @@ html, body { margin: 0; padding: 0; overflow-x: hidden; background: var(--dil-bg
 .export-nav-pos { color: var(--dil-muted); font-family: ui-monospace, monospace; font-size: 12px; }
 .export-messages { display: flex; flex-direction: column; gap: 22px; }
 .export-message { min-width: 0; }
+.export-page:not(.is-compact) .export-message:nth-child(n+5) { content-visibility: auto; contain-intrinsic-size: auto none auto 240px; }
 .export-message.role-user { display: flex; justify-content: flex-end; }
 .export-message.export-preview-card.role-user { display: block; }
 .export-user-bubble { max-width: 85%; padding: 10px 16px; border-radius: 20px; background: var(--dil-surface-3); color: var(--dil-text); }
