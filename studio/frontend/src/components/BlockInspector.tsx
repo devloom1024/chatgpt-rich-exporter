@@ -136,17 +136,17 @@ export function BlockInspector({
   return (
     <aside
       aria-label="内容块属性检查器"
-      className="flex h-full w-88 shrink-0 flex-col border-l border-border bg-card/85"
+      className="flex h-full w-88 shrink-0 flex-col border-l border-sidebar-border bg-sidebar"
     >
       {/* Inspector Header */}
-      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border px-3.5">
+      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-sidebar-border px-3.5">
         <div className="flex min-w-0 items-center gap-2">
-          <SlidersHorizontal className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <SlidersHorizontal className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
           <span className="truncate text-xs font-semibold text-foreground">
-            {block ? BLOCK_KIND_NAMES[block.kind] : "块属性检查器"}
+            {block ? BLOCK_KIND_NAMES[block.kind] : "块属性"}
           </span>
           {block?.origin?.isModified && (
-            <Badge className="border-blue-500/20 bg-blue-500/10 px-1.5 py-0 text-[10px] text-blue-700 dark:text-blue-300">
+            <Badge className="border-proofing/25 bg-proofing-soft px-1.5 py-0 text-[10px] text-proofing">
               已改写
             </Badge>
           )}
@@ -156,57 +156,59 @@ export function BlockInspector({
           onClick={onClose}
           title="收起属性检查器"
           aria-label="收起属性检查器"
-          className="inline-flex min-h-7 min-w-7 cursor-pointer items-center justify-center rounded-lg p-1 text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+          className="inline-flex h-6.5 w-6.5 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
         >
-          <X className="size-4" aria-hidden="true" />
+          <X className="size-3.5" aria-hidden="true" />
         </button>
       </div>
 
       {/* Inspector Body */}
-      <div className="studio-scroll-region flex min-h-0 flex-1 flex-col overflow-y-auto p-4">
+      <div className="studio-scroll-region flex min-h-0 flex-1 flex-col overflow-y-auto p-3.5">
         {!block || !pageId ? (
-          <div className="flex flex-1 flex-col items-center justify-center text-center text-xs text-muted-foreground">
-            <p>点击或双击画布中任意内容块即可编辑</p>
-            <p className="mt-1 text-[11px]">支持按块精准改写 Markdown、代码、公式、表格、提示卡片与媒体属性</p>
+          <div className="flex flex-1 flex-col items-center justify-center px-4 text-center text-xs text-muted-foreground">
+            <p className="font-medium text-foreground/80">未选中内容块</p>
+            <p className="mt-1 text-[11px] leading-5">点击画布中的内容块以查看属性、修改结构或恢复来源原文</p>
           </div>
         ) : (
           <div className="flex min-h-0 flex-1 flex-col space-y-3">
-            {/* Origin provenance bar */}
+            {/* Compact Origin provenance chip bar */}
             {block.origin && (
-              <div className="space-y-1.5 rounded-xl border border-border bg-background/80 p-3 text-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-foreground">来源溯源</span>
-                  {block.origin.isModified && editingOriginSourceExists && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="h-6 gap-1 px-2 text-[11px]"
-                      onClick={() => onRestoreBlock(pageId, block.id)}
-                    >
-                      <RotateCcw className="size-3" aria-hidden="true" />
-                      <span>恢复原文</span>
-                    </Button>
-                  )}
-                </div>
-                <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                  <span className="truncate">
-                    会话：{sources.find((s) => s.id === block.origin!.conversationId)?.document.title
-                      || block.origin.sourceTitle
-                      || block.origin.conversationId}
+              <div className="space-y-1.5 rounded-lg border border-border bg-background px-2.5 py-2 text-xs">
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="truncate text-muted-foreground">
+                    来源：
+                    <span className="font-medium text-foreground">
+                      {sources.find((s) => s.id === block.origin!.conversationId)?.document.title
+                        || block.origin.sourceTitle
+                        || block.origin.conversationId}
+                    </span>
                   </span>
-                  {editingOriginSourceExists && (
-                    <button
-                      type="button"
-                      onClick={() => onOpenSourceInLibrary(block.origin!.conversationId)}
-                      className="shrink-0 cursor-pointer font-medium text-foreground underline-offset-2 hover:underline"
-                    >
-                      查看原文
-                    </button>
-                  )}
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {editingOriginSourceExists && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenSourceInLibrary(block.origin!.conversationId)}
+                        className="cursor-pointer font-medium text-primary underline-offset-2 hover:underline"
+                      >
+                        原件
+                      </button>
+                    )}
+                    {block.origin.isModified && editingOriginSourceExists && (
+                      <Button
+                        variant="outline"
+                        size="xs"
+                        className="h-5.5 gap-1 px-1.5 text-[10.5px]"
+                        onClick={() => onRestoreBlock(pageId, block.id)}
+                      >
+                        <RotateCcw className="size-2.5" aria-hidden="true" />
+                        <span>恢复</span>
+                      </Button>
+                    )}
+                  </div>
                 </div>
                 {!editingOriginSourceExists && (
                   <div className="text-[10.5px] text-muted-foreground">
-                    原始会话已从素材库移除，本块内容已独立保存不受影响。
+                    原始会话已移除，本块内容已独立保存。
                   </div>
                 )}
               </div>

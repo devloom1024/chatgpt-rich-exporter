@@ -226,6 +226,22 @@
   container-type: inline-size;
 }
 
+.studio-canvas-sheet {
+  padding: 2rem 1.25rem 5rem;
+}
+
+@container (min-width: 680px) {
+  .studio-canvas-sheet {
+    padding: 2.5rem 2.75rem 6rem;
+  }
+}
+
+@container (min-width: 860px) {
+  .studio-canvas-sheet {
+    padding: 2.75rem 4rem 6rem;
+  }
+}
+
 /* Override exported page chrome padding when embedded inside Studio block flow */
 .studio-block-preview .export-page,
 .studio-block-preview .export-page.is-compact {
@@ -234,6 +250,9 @@
   padding: 0 !important;
   background: transparent !important;
   color: var(--foreground) !important;
+  font-family: inherit;
+  font-size: 15px;
+  line-height: 1.72;
 }
 .studio-block-preview .export-header {
   display: none;
@@ -249,6 +268,40 @@
 .studio-block-preview .export-message + .export-message.role-assistant {
   padding-top: 10px;
   border-top: 0;
+}
+.studio-block-preview blockquote {
+  border-left: 2.5px solid color-mix(in srgb, var(--primary) 55%, transparent);
+  background: color-mix(in srgb, var(--muted) 55%, transparent);
+  padding: 0.5rem 0.875rem;
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  margin: 0.5rem 0;
+  color: var(--muted-foreground);
+}
+.studio-block-preview pre {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--muted);
+}
+.studio-block-preview table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 13.5px;
+}
+.studio-block-preview th {
+  background: color-mix(in srgb, var(--muted) 75%, transparent);
+  font-weight: 600;
+}
+
+/* Sources Library: left-aligned editorial conversation stream (no right-floating chat bubble) */
+.studio-source-message .export-message.role-user {
+  display: block;
+}
+.studio-source-message .export-user-bubble {
+  max-width: 100%;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--foreground);
 }
 
 /* Wails v3 macOS HiddenInset draggable titlebar region */
