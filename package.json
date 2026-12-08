@@ -32,6 +32,8 @@
     "package:dmg": "node scripts/package-desktop.mjs --dmg",
     "build:server": "node scripts/build-server.mjs",
     "dev:plugin": "npm --workspace plugin run dev",
-    "dev:studio": "npm --workspace studio/frontend run dev"
+    "dev:studio": "npm --workspace studio/frontend run dev",
+    "dev:web": "node scripts/dev-studio.mjs web",
+    "dev:desktop": "node scripts/dev-studio.mjs desktop"
   }
 }

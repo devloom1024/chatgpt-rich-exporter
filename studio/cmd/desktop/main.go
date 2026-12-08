@@ -76,7 +76,7 @@ func main() {
 	}
 
 	var assetHandler http.Handler
-	if frontendFS != nil {
+	if frontendFS != nil || strings.TrimSpace(os.Getenv("FRONTEND_DEVSERVER_URL")) != "" {
 		assetHandler = application.AssetFileServerFS(frontendFS)
 	} else {
 		assetHandler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
