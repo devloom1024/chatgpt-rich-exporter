@@ -217,8 +217,8 @@ export function BlockInspector({
             {/* 1. Markdown Block Editor */}
             {block.kind === "markdown" && (
               <div className="flex min-h-0 flex-1 flex-col space-y-3">
-                <div className="space-y-1">
-                  <label className="text-[11px] font-medium text-muted-foreground" htmlFor="md-title-input">
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-[11.5px] font-medium text-foreground/75" htmlFor="md-title-input">
                     块小标题（可选）
                   </label>
                   <Input
@@ -267,9 +267,9 @@ export function BlockInspector({
             {/* 2. Code Block Editor */}
             {block.kind === "code" && (
               <div className="flex min-h-0 flex-1 flex-col space-y-3">
-                <div className="grid grid-cols-2 gap-2">
-                  <div className="space-y-1">
-                    <label className="text-[11px] font-medium text-muted-foreground" htmlFor="code-lang-input">
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="flex flex-col gap-1.5">
+                    <label className="text-[11.5px] font-medium text-foreground/75" htmlFor="code-lang-input">
                       语言标识
                     </label>
                     <Input
@@ -282,8 +282,8 @@ export function BlockInspector({
                       className="w-full"
                     />
                   </div>
-                  <div className="space-y-1">
-                    <label className="text-[11px] font-medium text-muted-foreground" htmlFor="code-file-input">
+                  <div className="flex flex-col gap-1.5">
+                    <label className="text-[11.5px] font-medium text-foreground/75" htmlFor="code-file-input">
                       文件名 / 标题（可选）
                     </label>
                     <Input
@@ -319,8 +319,8 @@ export function BlockInspector({
             {/* 3. Formula Block Editor */}
             {block.kind === "formula" && (
               <div className="flex min-h-0 flex-1 flex-col space-y-3">
-                <div className="space-y-1">
-                  <label className="text-[11px] font-medium text-muted-foreground" htmlFor="formula-latex-textarea">
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-[11.5px] font-medium text-foreground/75" htmlFor="formula-latex-textarea">
                     LaTeX 公式表达式
                   </label>
                   <div className="h-36 overflow-hidden rounded-xl border border-input bg-background">
@@ -336,8 +336,8 @@ export function BlockInspector({
                     />
                   </div>
                 </div>
-                <div className="space-y-1">
-                  <span className="text-[11px] font-medium text-muted-foreground">KaTeX 实时预览</span>
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-[11.5px] font-medium text-foreground/75">KaTeX 实时预览</span>
                   <div className="min-h-20 overflow-x-auto rounded-xl border border-border bg-background/80 p-3">
                     {block.latex.trim() ? (
                       <MathFormula value={block.latex} display="block" />
@@ -478,8 +478,8 @@ export function BlockInspector({
             {/* 5. Callout Block Editor */}
             {block.kind === "callout" && (
               <div className="flex min-h-0 flex-1 flex-col space-y-3">
-                <div className="space-y-1">
-                  <span className="text-[11px] font-medium text-muted-foreground">卡片类型</span>
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-[11.5px] font-medium text-foreground/75">卡片类型</span>
                   <div className="grid grid-cols-4 gap-1" role="group" aria-label="卡片类型">
                     {([
                       ["note", "笔记"],
@@ -494,9 +494,9 @@ export function BlockInspector({
                         onClick={() => onUpdateBlock(pageId, block.id, (b) =>
                           b.kind === "callout" ? markModified({ ...b, variant }) : b
                         )}
-                        className={`cursor-pointer rounded-lg border py-1 text-[11px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring ${
+                        className={`cursor-pointer rounded-md border py-1 text-[11px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring ${
                           (block.variant || "note") === variant
-                            ? "border-primary bg-secondary text-foreground"
+                            ? "border-primary bg-accent text-accent-foreground"
                             : "border-border bg-background text-muted-foreground hover:text-foreground"
                         }`}
                       >
@@ -505,8 +505,8 @@ export function BlockInspector({
                     ))}
                   </div>
                 </div>
-                <div className="space-y-1">
-                  <label className="text-[11px] font-medium text-muted-foreground" htmlFor="callout-title-input">
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-[11.5px] font-medium text-foreground/75" htmlFor="callout-title-input">
                     卡片标题（可选）
                   </label>
                   <Input
@@ -541,8 +541,8 @@ export function BlockInspector({
             {/* 6. Image Block Editor */}
             {block.kind === "image" && (
               <div className="space-y-3">
-                <div className="space-y-1">
-                  <label className="text-[11px] font-medium text-muted-foreground" htmlFor="img-alt-input">
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-[11.5px] font-medium text-foreground/75" htmlFor="img-alt-input">
                     替代文本（Alt）
                   </label>
                   <Input
@@ -555,8 +555,8 @@ export function BlockInspector({
                     className="w-full"
                   />
                 </div>
-                <div className="space-y-1">
-                  <label className="text-[11px] font-medium text-muted-foreground" htmlFor="img-caption-input">
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-[11.5px] font-medium text-foreground/75" htmlFor="img-caption-input">
                     图注（可选）
                   </label>
                   <Input
@@ -569,8 +569,8 @@ export function BlockInspector({
                     className="w-full"
                   />
                 </div>
-                <div className="space-y-1.5">
-                  <span className="text-[11px] font-medium text-muted-foreground">替换图片文件</span>
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-[11.5px] font-medium text-foreground/75">替换图片文件</span>
                   <input
                     ref={imageInputRef}
                     type="file"
@@ -600,8 +600,8 @@ export function BlockInspector({
             {/* 6.5 Image Gallery Block Editor */}
             {block.kind === "image-gallery" && (
               <div className="space-y-3">
-                <div className="space-y-1">
-                  <span className="text-[11px] font-medium text-muted-foreground">图集排版方式</span>
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-[11.5px] font-medium text-foreground/75">图集排版方式</span>
                   <div className="grid grid-cols-3 gap-1" role="group" aria-label="图集排版方式">
                     {([
                       ["bento", "Bento 拼图"],
@@ -615,9 +615,9 @@ export function BlockInspector({
                         onClick={() => onUpdateBlock(pageId, block.id, (b) =>
                           b.kind === "image-gallery" ? markModified({ ...b, layout: layoutKey }) : b
                         )}
-                        className={`cursor-pointer rounded-lg border py-1.5 text-[11px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring ${
+                        className={`cursor-pointer rounded-md border py-1.5 text-[11px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring ${
                           block.layout === layoutKey
-                            ? "border-primary bg-secondary text-foreground"
+                            ? "border-primary bg-accent text-accent-foreground"
                             : "border-border bg-background text-muted-foreground hover:text-foreground"
                         }`}
                       >
@@ -627,8 +627,8 @@ export function BlockInspector({
                   </div>
                 </div>
 
-                <div className="space-y-1">
-                  <label className="text-[11px] font-medium text-muted-foreground" htmlFor="gallery-caption-input">
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-[11.5px] font-medium text-foreground/75" htmlFor="gallery-caption-input">
                     图集总说明（可选）
                   </label>
                   <Input
@@ -794,8 +794,8 @@ export function BlockInspector({
             {/* 7. SVG Block Editor */}
             {block.kind === "svg" && (
               <div className="space-y-3">
-                <div className="space-y-1">
-                  <label className="text-[11px] font-medium text-muted-foreground" htmlFor="svg-title-input">
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-[11.5px] font-medium text-foreground/75" htmlFor="svg-title-input">
                     图形标题（可选）
                   </label>
                   <Input
@@ -808,8 +808,8 @@ export function BlockInspector({
                     className="w-full"
                   />
                 </div>
-                <div className="space-y-1">
-                  <label className="text-[11px] font-medium text-muted-foreground" htmlFor="svg-caption-input">
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-[11.5px] font-medium text-foreground/75" htmlFor="svg-caption-input">
                     图注说明（可选）
                   </label>
                   <Input
@@ -855,8 +855,8 @@ export function BlockInspector({
                 <div className="rounded-xl border border-border bg-muted/40 p-3.5 text-xs leading-5 text-muted-foreground">
                   此内容块为独立的 ChatGPT 交互式 DIL 组件。为保证交互逻辑完整性，当前版本不支持修改组件内部控件代码；你可以调整它的标题、说明、排序，或将其隐藏/删除。
                 </div>
-                <div className="space-y-1">
-                  <label className="text-[11px] font-medium text-muted-foreground" htmlFor="widget-title-input">
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-[11.5px] font-medium text-foreground/75" htmlFor="widget-title-input">
                     组件标题（可选）
                   </label>
                   <Input
@@ -869,8 +869,8 @@ export function BlockInspector({
                     className="w-full"
                   />
                 </div>
-                <div className="space-y-1">
-                  <label className="text-[11px] font-medium text-muted-foreground" htmlFor="widget-caption-input">
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-[11.5px] font-medium text-foreground/75" htmlFor="widget-caption-input">
                     下方说明文字（可选）
                   </label>
                   <Input

@@ -162,6 +162,14 @@
   }
 }
 
+/* Forced Colors Mode: structural indicator for current nav items */
+@media (forced-colors: active) {
+  [aria-current="page"],
+  [aria-current="true"] {
+    outline: 1px solid Highlight;
+  }
+}
+
 @supports not (scrollbar-color: auto) {
   *::-webkit-scrollbar {
     width: 9px;

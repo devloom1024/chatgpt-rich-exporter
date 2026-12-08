@@ -174,12 +174,12 @@ export function SettingsView({
                   onClick={() => setActiveSection(item.id)}
                   className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring ${
                     isActive
-                      ? "bg-accent text-accent-foreground shadow-[inset_2px_0_0_0_var(--primary)]"
+                      ? "bg-accent text-accent-foreground"
                       : "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
                   }`}
                 >
                   <span className="flex items-center gap-2">
-                    <Icon className="size-3.5" aria-hidden="true" />
+                    <Icon className={`size-3.5 ${isActive ? "text-primary" : ""}`} aria-hidden="true" />
                     <span>{item.label}</span>
                   </span>
                   {item.badge ? (
@@ -212,7 +212,7 @@ export function SettingsView({
 
             {/* 1. Appearance & Color Scheme */}
             {activeSection === "appearance" && (
-              <section aria-labelledby="settings-appearance-heading" className="space-y-4">
+              <section aria-labelledby="settings-appearance-heading" className="space-y-5">
                 <div className="border-b border-border pb-3">
                   <h2 id="settings-appearance-heading" className="text-sm font-semibold text-foreground">
                     外观与主题
@@ -222,9 +222,9 @@ export function SettingsView({
                   </p>
                 </div>
 
-                <div className="space-y-2">
-                  <span className="text-[11px] font-medium text-muted-foreground">界面色彩模式</span>
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3" role="group" aria-label="选择界面色彩模式">
+                <div className="flex flex-col gap-2.5">
+                  <span className="text-xs font-medium text-foreground/80">界面色彩模式</span>
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3" role="group" aria-label="选择界面色彩模式">
                     {([
                       {
                         value: "system" as const,
@@ -386,8 +386,8 @@ export function SettingsView({
                       </div>
                     </div>
 
-                    <form onSubmit={(e) => { void handleSubmitToken(e); }} className="space-y-2">
-                      <label htmlFor="settings-remote-token" className="text-[11px] font-medium text-muted-foreground">
+                    <form onSubmit={(e) => { void handleSubmitToken(e); }} className="flex flex-col gap-1.5">
+                      <label htmlFor="settings-remote-token" className="text-xs font-medium text-foreground/80">
                         Bearer Token
                       </label>
                       <div className="flex items-center gap-2">

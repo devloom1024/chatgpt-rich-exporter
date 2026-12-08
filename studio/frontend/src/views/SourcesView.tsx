@@ -231,7 +231,7 @@ export function SourcesView({
               </div>
             </div>
 
-            <div className="studio-scroll-region min-h-0 flex-1 divide-y divide-sidebar-border/70 overflow-y-auto">
+            <div className="studio-scroll-region min-h-0 flex-1 space-y-0.5 overflow-y-auto p-1.5">
               {filteredSources.length === 0 ? (
                 <p className="px-3 py-8 text-center text-xs text-muted-foreground">没有匹配的素材会话</p>
               ) : (
@@ -246,9 +246,9 @@ export function SourcesView({
                       type="button"
                       aria-current={isActive ? "true" : undefined}
                       onClick={() => onSelectSource(src.id)}
-                      className={`w-full cursor-pointer px-3 py-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-ring ${
+                      className={`w-full cursor-pointer rounded-lg px-2.5 py-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-ring ${
                         isActive
-                          ? "bg-accent/70 text-foreground shadow-[inset_2px_0_0_0_var(--primary)]"
+                          ? "bg-accent text-accent-foreground"
                           : "text-foreground/85 hover:bg-sidebar-accent"
                       }`}
                     >

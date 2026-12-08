@@ -155,8 +155,8 @@ export function QuickInitModal({
           </div>
 
           {/* Step 2: Page Strategy */}
-          <fieldset className="space-y-2 border-0 p-0">
-            <legend className="font-semibold text-foreground">2. 每个会话如何拆分为「页面（Page）」？</legend>
+          <fieldset className="border-0 p-0">
+            <legend className="mb-2.5 font-semibold text-foreground">2. 每个会话如何拆分为「页面（Page）」？</legend>
             <div className="space-y-1.5">
               {([
                 ["assistant-per-page", "每条助手回复建 1 页（推荐）", "自动跳过用户提问 prompt，以每条 ChatGPT 回复的主标题独立建页并拆解为可编辑块"],

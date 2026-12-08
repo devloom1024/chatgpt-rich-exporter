@@ -319,9 +319,9 @@ export function SiteView({
                           </div>
 
                           {checked && draft && (
-                            <div className="mt-3 grid grid-cols-1 gap-2.5 pl-6 sm:grid-cols-2">
-                              <div className="space-y-1">
-                                <label htmlFor={`site-slug-${p.id}`} className="text-[11px] text-muted-foreground">
+                            <div className="mt-3 grid grid-cols-1 gap-3 pl-6 sm:grid-cols-2">
+                              <div className="flex flex-col gap-1.5">
+                                <label htmlFor={`site-slug-${p.id}`} className="text-[11.5px] font-medium text-foreground/75">
                                   URL 路径 Slug
                                 </label>
                                 <Input
@@ -340,8 +340,8 @@ export function SiteView({
                                   className="h-7 font-mono text-[11px]"
                                 />
                               </div>
-                              <div className="space-y-1">
-                                <label htmlFor={`site-tags-${p.id}`} className="text-[11px] text-muted-foreground">
+                              <div className="flex flex-col gap-1.5">
+                                <label htmlFor={`site-tags-${p.id}`} className="text-[11.5px] font-medium text-foreground/75">
                                   分类标签（逗号分隔）
                                 </label>
                                 <Input
@@ -374,9 +374,9 @@ export function SiteView({
                 </h2>
 
                 <div className="space-y-4 rounded-xl border border-border bg-card p-4 text-xs">
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <div className="space-y-1.5">
-                      <label htmlFor="site-title-input" className="text-[11px] font-medium text-muted-foreground">
+                  <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+                    <div className="flex flex-col gap-1.5">
+                      <label htmlFor="site-title-input" className="text-xs font-medium text-foreground/80">
                         站点标题
                       </label>
                       <Input
@@ -388,8 +388,8 @@ export function SiteView({
                       />
                     </div>
 
-                    <div className="space-y-1.5">
-                      <label htmlFor="site-basepath-input" className="text-[11px] font-medium text-muted-foreground">
+                    <div className="flex flex-col gap-1.5">
+                      <label htmlFor="site-basepath-input" className="text-xs font-medium text-foreground/80">
                         部署路径前缀（basePath）
                       </label>
                       <Input
@@ -404,8 +404,8 @@ export function SiteView({
                     </div>
                   </div>
 
-                  <div className="space-y-1.5">
-                    <label htmlFor="site-desc-input" className="text-[11px] font-medium text-muted-foreground">
+                  <div className="flex flex-col gap-1.5">
+                    <label htmlFor="site-desc-input" className="text-xs font-medium text-foreground/80">
                       站点简介
                     </label>
                     <Textarea
@@ -418,8 +418,8 @@ export function SiteView({
                     />
                   </div>
 
-                  <div className="space-y-2">
-                    <span className="text-[11px] font-medium text-muted-foreground">排版风格</span>
+                  <div className="flex flex-col gap-2">
+                    <span className="text-xs font-medium text-foreground/80">排版风格</span>
                     <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" role="group" aria-label="站点风格预设">
                       {([
                         ["minimal", "Minimal 现代文档", "清脆纸白与无衬线排版，适合技术教程与理科手册"],
@@ -443,8 +443,8 @@ export function SiteView({
                     </div>
                   </div>
 
-                  <div className="space-y-2">
-                    <span className="text-[11px] font-medium text-muted-foreground">主题强调色</span>
+                  <div className="flex flex-col gap-2">
+                    <span className="text-xs font-medium text-foreground/80">主题强调色</span>
                     <div className="flex flex-wrap items-center gap-1.5">
                       {ACCENT_PRESETS.map((item) => {
                         const active = (config.accentColor || "") === item.value;

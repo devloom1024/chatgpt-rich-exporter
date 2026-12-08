@@ -380,7 +380,7 @@ export function OutlineSidebar({
                               isDropBefore ? "border-t-2 border-t-primary" : ""
                             } ${
                               isActive
-                                ? "bg-accent font-medium text-accent-foreground shadow-[inset_2px_0_0_0_var(--primary)]"
+                                ? "bg-accent font-medium text-accent-foreground"
                                 : "text-foreground/80 hover:bg-sidebar-accent hover:text-foreground"
                             } ${!included ? "opacity-45 line-through" : ""}`}
                           >

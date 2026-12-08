@@ -528,8 +528,7 @@ a {
 .site-sidebar-link {
   display: block;
   padding: 6px 10px;
-  border-radius: 6px;
-  border-inline-start: 2px solid transparent;
+  border-radius: 7px;
   font-size: 13.5px;
   line-height: 1.45;
   color: var(--site-text-secondary);
@@ -544,9 +543,14 @@ a {
 
 .site-sidebar-link[aria-current="page"] {
   background: var(--site-accent-soft);
-  border-inline-start-color: var(--site-accent);
   color: var(--site-accent);
   font-weight: 600;
+}
+
+@media (forced-colors: active) {
+  .site-sidebar-link[aria-current="page"] {
+    outline: 1px solid Highlight;
+  }
 }
 
 .site-article-wrap {

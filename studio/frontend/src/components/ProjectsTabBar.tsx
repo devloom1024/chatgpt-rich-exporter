@@ -78,11 +78,11 @@ export function ProjectsTabBar({
           onClick={onSelectAllProjects}
           className={`relative -mb-px flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-t-lg border border-b-0 px-2.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring ${
             isAllActive
-              ? "border-border bg-background text-foreground shadow-[inset_0_2px_0_0_var(--primary)]"
+              ? "border-border bg-background text-foreground"
               : "border-transparent bg-transparent text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
           }`}
         >
-          <FolderKanban className="size-3.5 shrink-0 opacity-80" aria-hidden="true" />
+          <FolderKanban className={`size-3.5 shrink-0 ${isAllActive ? "text-primary" : "opacity-75"}`} aria-hidden="true" />
           <span>全部项目</span>
           <span className="rounded bg-muted px-1.5 py-0 text-[10px] font-medium text-muted-foreground tabular-nums">
             {totalProjectCount}
@@ -106,7 +106,7 @@ export function ProjectsTabBar({
               }}
               className={`group relative -mb-px flex h-8 items-center gap-1 rounded-t-lg border border-b-0 pl-2.5 pr-1 text-xs transition-colors ${
                 isActive
-                  ? "min-w-max max-w-64 shrink-0 border-border bg-background font-medium text-foreground shadow-[inset_0_2px_0_0_var(--primary)]"
+                  ? "min-w-max max-w-64 shrink-0 border-border bg-background font-medium text-foreground"
                   : "min-w-28 max-w-44 shrink border-transparent bg-transparent text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
               }`}
             >

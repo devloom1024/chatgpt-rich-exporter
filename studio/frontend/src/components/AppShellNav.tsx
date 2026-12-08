@@ -93,12 +93,6 @@ export function AppShellNav({
               />
             }
           >
-            {inProjectsDomain && (
-              <span
-                className="absolute left-0 top-2 bottom-2 w-0.5 rounded-r-full bg-primary"
-                aria-hidden="true"
-              />
-            )}
             <FolderKanban className="size-[17px] stroke-[1.75]" aria-hidden="true" />
             <span className="text-[10px] font-medium leading-3 tracking-[0.01em]">项目</span>
           </TooltipTrigger>
@@ -123,12 +117,6 @@ export function AppShellNav({
               />
             }
           >
-            {route.view === "sources" && (
-              <span
-                className="absolute left-0 top-2 bottom-2 w-0.5 rounded-r-full bg-primary"
-                aria-hidden="true"
-              />
-            )}
             <Library className="size-[17px] stroke-[1.75]" aria-hidden="true" />
             <span className="text-[10px] font-medium leading-3 tracking-[0.01em]">素材</span>
             {sourceCount > 0 && (
@@ -161,12 +149,6 @@ export function AppShellNav({
               />
             }
           >
-            {route.view === "site" && (
-              <span
-                className="absolute left-0 top-2 bottom-2 w-0.5 rounded-r-full bg-primary"
-                aria-hidden="true"
-              />
-            )}
             <Globe className="size-[17px] stroke-[1.75]" aria-hidden="true" />
             <span className="text-[10px] font-medium leading-3 tracking-[0.01em]">站点</span>
             {sitePublished && (
@@ -218,12 +200,6 @@ export function AppShellNav({
               />
             }
           >
-            {route.view === "settings" && (
-              <span
-                className="absolute left-0 top-2 bottom-2 w-0.5 rounded-r-full bg-primary"
-                aria-hidden="true"
-              />
-            )}
             <Settings className="size-[17px] stroke-[1.75]" aria-hidden="true" />
             <span className="text-[10px] font-medium leading-3 tracking-[0.01em]">设置</span>
             {settingsAlertCount > 0 && (

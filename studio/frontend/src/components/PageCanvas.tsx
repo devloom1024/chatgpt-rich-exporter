@@ -485,7 +485,7 @@ export function PageCanvas({
                         isInlineEditing
                           ? "px-0 py-1 sm:ml-9"
                           : isSelected
-                            ? "bg-accent/45 shadow-[inset_2px_0_0_0_var(--primary)]"
+                            ? "bg-accent/35 ring-1 ring-primary/30"
                             : isHidden
                               ? "border border-dashed border-border bg-muted/35"
                               : "hover:bg-muted/40"
