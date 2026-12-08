@@ -1,94 +1,171 @@
 @import "tailwindcss";
+@import "tw-animate-css";
 @source "../../../packages/ui/src";
 
-@theme {
-  --color-background: #f8f9fa;
-  --color-foreground: #0f172a;
-  --color-card: #ffffff;
-  --color-card-foreground: #0f172a;
-  --color-popover: #ffffff;
-  --color-popover-foreground: #0f172a;
-  --color-primary: #111827;
-  --color-primary-foreground: #ffffff;
-  --color-secondary: #f1f5f9;
-  --color-secondary-foreground: #0f172a;
-  --color-muted: #f3f4f6;
-  --color-muted-foreground: #64748b;
-  --color-accent: #e2e8f0;
-  --color-accent-foreground: #0f172a;
-  --color-input: rgba(15, 23, 42, 0.14);
-  --color-border: rgba(15, 23, 42, 0.08);
-  --color-ring: #111827;
-  --color-destructive: #dc2626;
-  --color-destructive-foreground: #ffffff;
-  --radius-sm: 0.375rem;
-  --radius-md: 0.5rem;
-  --radius-lg: 0.75rem;
-  --radius-xl: 1rem;
+/* Sync Tailwind `dark:` variants with `<meta name="color-scheme">` and system preference */
+@custom-variant dark {
+  &:where(:root:has(> head > meta[name="color-scheme"][content="dark"]) *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:where(:root:not(:has(> head > meta[name="color-scheme"][content="light"])) *) {
+      @slot;
+    }
+  }
 }
 
+/* Standard shadcn/ui v4 semantic variables — Archival Bookcloth Workbench */
 :root {
   color-scheme: light dark;
-  color: var(--color-foreground);
-  background: var(--color-background);
-  --secondary: var(--color-secondary);
-  --foreground: var(--color-foreground);
-  --scrollbar-thumb: rgba(15, 23, 42, 0.24);
+
+  --background: light-dark(#ffffff, #15181c);
+  --foreground: light-dark(#16191d, #eceff4);
+  --card: light-dark(#ffffff, #1b1f25);
+  --card-foreground: light-dark(#16191d, #eceff4);
+  --popover: light-dark(#ffffff, #1e232a);
+  --popover-foreground: light-dark(#16191d, #eceff4);
+
+  /* Signature accent: Bookcloth Pine (WCAG AA 6.2:1 on white, 7.6:1 on dark) */
+  --primary: light-dark(#1e6b5a, #43b39a);
+  --primary-foreground: light-dark(#ffffff, #091915);
+
+  --secondary: light-dark(#f1f3f5, #22262e);
+  --secondary-foreground: light-dark(#16191d, #eceff4);
+  --muted: light-dark(#f4f5f6, #1c2026);
+  --muted-foreground: light-dark(#5c6570, #8f98a3);
+  --accent: light-dark(#eaf2ef, #1c2c28);
+  --accent-foreground: light-dark(#144a3e, #9fe3d3);
+
+  --destructive: light-dark(#c9362b, #f07167);
+  --destructive-foreground: light-dark(#ffffff, #1a0a09);
+
+  --border: light-dark(rgba(22, 25, 29, 0.08), rgba(236, 239, 244, 0.09));
+  --input: light-dark(rgba(22, 25, 29, 0.14), rgba(236, 239, 244, 0.14));
+  --ring: light-dark(#1e6b5a, #43b39a);
+
+  /* Workbench Chrome / Sidebar surface (recedes quietly behind paper canvas) */
+  --sidebar: light-dark(#f4f5f6, #0f1114);
+  --sidebar-foreground: light-dark(#16191d, #e4e8ee);
+  --sidebar-primary: light-dark(#1e6b5a, #43b39a);
+  --sidebar-primary-foreground: light-dark(#ffffff, #091915);
+  --sidebar-accent: light-dark(rgba(22, 25, 29, 0.055), rgba(236, 239, 244, 0.07));
+  --sidebar-accent-foreground: light-dark(#16191d, #eceff4);
+  --sidebar-border: light-dark(rgba(22, 25, 29, 0.08), rgba(236, 239, 244, 0.08));
+  --sidebar-ring: light-dark(#1e6b5a, #43b39a);
+
+  /* Proofing signal (editor's margin pencil for modified/pending items) */
+  --proofing: light-dark(#b45309, #f59e0b);
+  --proofing-soft: light-dark(rgba(180, 83, 9, 0.1), rgba(245, 158, 11, 0.15));
+
+  --radius: 0.5rem;
+
+  --scrollbar-thumb: light-dark(rgba(22, 25, 29, 0.2), rgba(236, 239, 244, 0.22));
   --scrollbar-track: transparent;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
   scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --color-background: #0d0e11;
-    --color-foreground: #f1f5f9;
-    --color-card: #15171c;
-    --color-card-foreground: #f1f5f9;
-    --color-popover: #181b22;
-    --color-popover-foreground: #f1f5f9;
-    --color-primary: #f8fafc;
-    --color-primary-foreground: #0f172a;
-    --color-secondary: #1e2128;
-    --color-secondary-foreground: #f1f5f9;
-    --color-muted: #17191f;
-    --color-muted-foreground: #94a3b8;
-    --color-accent: #262a34;
-    --color-accent-foreground: #f8fafc;
-    --color-input: rgba(255, 255, 255, 0.14);
-    --color-border: rgba(255, 255, 255, 0.09);
-    --color-ring: #f8fafc;
-    --color-destructive: #f87171;
-    --color-destructive-foreground: #0f172a;
-    --scrollbar-thumb: rgba(241, 245, 249, 0.28);
-  }
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+  color-scheme: dark;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="light"]) {
+  color-scheme: light;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-proofing: var(--proofing);
+  --color-proofing-soft: var(--proofing-soft);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
 }
 
 @layer base {
   * {
     box-sizing: border-box;
+    border-color: var(--border);
   }
   html, body, #root {
     height: 100%;
     width: 100%;
     margin: 0;
     overflow: hidden;
-    background: var(--color-background);
-    color: var(--color-foreground);
+    background: var(--background);
+    color: var(--foreground);
+    -webkit-font-smoothing: antialiased;
   }
   button, input, textarea, select {
     font: inherit;
   }
   ::selection {
-    background: color-mix(in srgb, var(--color-primary) 18%, transparent);
-    color: var(--color-foreground);
+    background: color-mix(in srgb, var(--primary) 18%, transparent);
+    color: var(--foreground);
+  }
+}
+
+/* Closing overlays never block pointer interaction during exit transition */
+[data-slot="alert-dialog-overlay"][data-closed],
+[data-slot="dialog-overlay"][data-closed] {
+  pointer-events: none;
+}
+
+/* Reduced motion: shorten animation duration without disabling animationend for Base UI unmounts */
+@media (prefers-reduced-motion: reduce) {
+  [data-slot="alert-dialog-overlay"],
+  [data-slot="alert-dialog-content"],
+  [data-slot="dialog-overlay"],
+  [data-slot="dialog-content"],
+  [data-slot="dropdown-menu-content"],
+  [data-slot="popover-content"],
+  [data-slot="tooltip-content"] {
+    --tw-duration: 10ms !important;
+    animation-duration: 10ms !important;
+    transition-duration: 10ms !important;
+  }
+}
+
+/* Ensure touch / non-hover devices still see hover-revealed row controls */
+@media (hover: none) {
+  .studio-hover-reveal {
+    opacity: 1 !important;
+    pointer-events: auto !important;
   }
 }
 
 @supports not (scrollbar-color: auto) {
   *::-webkit-scrollbar {
-    width: 10px;
-    height: 10px;
+    width: 9px;
+    height: 9px;
   }
   *::-webkit-scrollbar-thumb {
     background: var(--scrollbar-thumb);
@@ -107,11 +184,46 @@
   overscroll-behavior: contain;
 }
 
+/* Horizontal tab strip scroll fade affordance (progressive enhancement) */
+@property --tab-fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --tab-fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@supports (animation-timeline: scroll(self inline)) {
+  .studio-tabs-scroller {
+    --tab-fade-size: 24px;
+    mask:
+      linear-gradient(black, black) no-clip subtract,
+      linear-gradient(to right, black, transparent) 0 0 / var(--tab-fade-start) 100% no-repeat no-clip,
+      linear-gradient(to right, transparent, black) 100% 0 / var(--tab-fade-end) 100% no-repeat no-clip;
+    animation: studio-tab-fade-start linear both, studio-tab-fade-end linear both;
+    animation-timeline: scroll(self inline);
+    animation-range: 0 var(--tab-fade-size), calc(100% - var(--tab-fade-size)) 100%;
+  }
+  @keyframes studio-tab-fade-start {
+    to { --tab-fade-start: var(--tab-fade-size); }
+  }
+  @keyframes studio-tab-fade-end {
+    from { --tab-fade-end: var(--tab-fade-size); }
+  }
+}
+
 /* Responsive Projects Hub card grid */
 .studio-project-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-  gap: 1rem;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 0.875rem;
+}
+
+/* Container-aware editor canvas & panels */
+.studio-pane-container {
+  container-type: inline-size;
 }
 
 /* Override exported page chrome padding when embedded inside Studio block flow */
@@ -120,6 +232,8 @@
   max-width: none;
   margin: 0;
   padding: 0 !important;
+  background: transparent !important;
+  color: var(--foreground) !important;
 }
 .studio-block-preview .export-header {
   display: none;

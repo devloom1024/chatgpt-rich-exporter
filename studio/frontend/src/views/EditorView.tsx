@@ -1,7 +1,7 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import {
   AlertCircle,
-  CheckCircle2,
+  ChevronRight,
   Download,
   Library,
   Loader2,
@@ -12,7 +12,9 @@ import {
 import type { PageBlock, SourceConversation, StudioProject } from "@core/contracts";
 import { countProjectStats, findPageInProject, type NewPageBlockDraft } from "@core/project";
 import { Button } from "@ui/button";
-import { Input } from "@ui/input";
+import { Kbd } from "@ui/kbd";
+import { Separator } from "@ui/separator";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@ui/tooltip";
 import { BlockInspector } from "../components/BlockInspector";
 import { OutlineSidebar } from "../components/OutlineSidebar";
 import { PageCanvas } from "../components/PageCanvas";
@@ -88,7 +90,6 @@ export function EditorView({
   onToggleOutline,
   onChangeRightPanelMode,
   onToggleHideHidden,
-  onRenameProject,
   onSelectPage,
   onSelectBlock,
   onEditBlock,
@@ -121,9 +122,6 @@ export function EditorView({
   onOpenSourceInLibrary,
   onTriggerImport
 }: EditorViewProps) {
-  const [editingTitle, setEditingTitle] = useState(false);
-  const [titleDraft, setTitleDraft] = useState("");
-
   const stats = useMemo(() => countProjectStats(project), [project]);
   const activePair = useMemo(() => findPageInProject(project, activePageId), [project, activePageId]);
 
@@ -134,100 +132,102 @@ export function EditorView({
     return blk ? { pageId: editingBlockRef.pageId, block: blk } : undefined;
   }, [project, editingBlockRef]);
 
-  const commitTitle = () => {
-    if (titleDraft.trim()) onRenameProject(titleDraft.trim());
-    setEditingTitle(false);
-  };
-
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      {/* Compact Editor Action Bar (sits cleanly beneath the ProjectsTabBar) */}
-      <div className="relative z-10 flex h-10 w-full shrink-0 items-center justify-between gap-3 border-b border-border bg-card px-3.5">
-        <div className="flex min-w-0 flex-1 items-center gap-2">
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-7 w-7 shrink-0 px-0 text-muted-foreground hover:text-foreground"
-            onClick={onToggleOutline}
-            title={outlineOpen ? "收起目录 (⌘\\)" : "展开目录 (⌘\\)"}
-            aria-label={outlineOpen ? "收起目录" : "展开目录"}
-          >
-            {outlineOpen ? <PanelLeftClose className="size-4" aria-hidden="true" /> : <PanelLeft className="size-4" aria-hidden="true" />}
-          </Button>
-
-          {editingTitle ? (
-            <Input
-              autoFocus
-              value={titleDraft}
-              onChange={(e) => setTitleDraft(e.target.value)}
-              onBlur={commitTitle}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                  e.preventDefault();
-                  commitTitle();
-                }
-                if (e.key === "Escape") setEditingTitle(false);
-              }}
-              aria-label="项目名称"
-              className="h-7 max-w-64 px-2 text-xs font-semibold"
-            />
-          ) : (
-            <button
-              type="button"
-              onClick={() => {
-                setTitleDraft(project.title);
-                setEditingTitle(true);
-              }}
-              title="点击重命名项目"
-              className="max-w-64 cursor-pointer truncate rounded-md px-1.5 py-0.5 text-left text-xs font-semibold text-foreground transition-colors hover:bg-secondary focus-visible:outline-2 focus-visible:outline-ring"
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
+      {/* Slim Editor Toolbar (40px): Breadcrumb + quiet save indicator + primary actions */}
+      <div className="relative z-10 flex h-10 w-full shrink-0 items-center justify-between gap-3 border-b border-border bg-background px-3">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  className="text-muted-foreground hover:text-foreground"
+                  onClick={onToggleOutline}
+                  aria-label={outlineOpen ? "收起目录" : "展开目录"}
+                />
+              }
             >
-              {project.title || "未命名项目"}
-            </button>
-          )}
+              {outlineOpen ? <PanelLeftClose className="size-4" aria-hidden="true" /> : <PanelLeft className="size-4" aria-hidden="true" />}
+            </TooltipTrigger>
+            <TooltipContent side="bottom">
+              <span>{outlineOpen ? "收起目录" : "展开目录"}</span>
+              <Kbd>⌘\</Kbd>
+            </TooltipContent>
+          </Tooltip>
 
+          {/* Location breadcrumb (replaces duplicated project title) */}
+          <nav aria-label="当前页面位置" className="flex min-w-0 items-center gap-1 text-xs">
+            {activePair ? (
+              <>
+                <span className="max-w-44 truncate text-muted-foreground">
+                  {activePair.section.title}
+                </span>
+                <ChevronRight className="size-3 shrink-0 text-muted-foreground/60" aria-hidden="true" />
+                <span className="max-w-72 truncate font-medium text-foreground">
+                  {activePair.page.title || "未命名页面"}
+                </span>
+              </>
+            ) : (
+              <span className="truncate text-muted-foreground">
+                {project.title || "未命名项目"}
+              </span>
+            )}
+          </nav>
+
+          {/* Quiet save status indicator */}
           {saveState !== "idle" && (
-            <span
-              className="hidden shrink-0 items-center gap-1.5 text-[11px] text-muted-foreground sm:inline-flex"
-              title={lastSavedAt ? `最近保存时间：${lastSavedAt.toLocaleString()}` : undefined}
-            >
-              {saveState === "saving" && (
-                <>
-                  <Loader2 className="size-3 motion-safe:animate-spin text-muted-foreground" aria-hidden="true" />
-                  <span>保存中…</span>
-                </>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <span className="ml-1 hidden shrink-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground tabular-nums sm:inline-flex" />
+                }
+              >
+                {saveState === "saving" && (
+                  <>
+                    <Loader2 className="size-3 motion-safe:animate-spin text-muted-foreground" aria-hidden="true" />
+                    <span>保存中…</span>
+                  </>
+                )}
+                {saveState === "saved" && (
+                  <>
+                    <span className="size-1.5 rounded-full bg-primary" aria-hidden="true" />
+                    <span>{lastSavedAt ? `${formatSavedTime(lastSavedAt)} 已保存` : "已保存"}</span>
+                  </>
+                )}
+                {saveState === "error" && (
+                  <>
+                    <AlertCircle className="size-3 text-destructive" aria-hidden="true" />
+                    <span className="text-destructive">保存失败</span>
+                  </>
+                )}
+              </TooltipTrigger>
+              {lastSavedAt && (
+                <TooltipContent side="bottom">
+                  最近保存于 {lastSavedAt.toLocaleString()}
+                </TooltipContent>
               )}
-              {saveState === "saved" && (
-                <>
-                  <CheckCircle2 className="size-3 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-                  <span>已保存{lastSavedAt ? ` · ${formatSavedTime(lastSavedAt)}` : ""}</span>
-                </>
-              )}
-              {saveState === "error" && (
-                <>
-                  <AlertCircle className="size-3 text-destructive" aria-hidden="true" />
-                  <span className="text-destructive">保存失败</span>
-                </>
-              )}
-            </span>
+            </Tooltip>
           )}
         </div>
 
-        {/* Right: Insert Sources + Block Inspector + Export current project */}
-        <div className="flex shrink-0 items-center gap-1.5">
+        {/* Right: Quiet ghost tools + single Bookcloth Primary CTA */}
+        <div className="flex shrink-0 items-center gap-1">
           <Button
-            variant={rightPanelMode === "insert-sources" ? "secondary" : "outline"}
+            variant={rightPanelMode === "insert-sources" ? "secondary" : "ghost"}
             size="sm"
-            className="h-7 gap-1.5 rounded-full px-2.5 text-xs"
+            className={`h-7 gap-1.5 px-2.5 text-xs ${
+              rightPanelMode === "insert-sources" ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:text-foreground"
+            }`}
             onClick={() =>
               onChangeRightPanelMode(rightPanelMode === "insert-sources" ? "closed" : "insert-sources")
             }
-            title="从全局素材库挑选消息插入本页"
           >
             <Library className="size-3.5" aria-hidden="true" />
             <span>插入素材</span>
             {sourcesList.length > 0 && (
-              <span className="rounded-full bg-muted px-1.5 py-0 text-[10px] font-medium text-muted-foreground">
+              <span className="rounded bg-muted px-1.5 py-0 text-[10px] font-medium text-muted-foreground tabular-nums">
                 {sourcesList.length}
               </span>
             )}
@@ -236,20 +236,23 @@ export function EditorView({
           <Button
             variant={rightPanelMode === "inspector" ? "secondary" : "ghost"}
             size="sm"
-            className="h-7 gap-1.5 rounded-full px-2.5 text-xs"
+            className={`h-7 gap-1.5 px-2.5 text-xs ${
+              rightPanelMode === "inspector" ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:text-foreground"
+            }`}
             onClick={() =>
               onChangeRightPanelMode(rightPanelMode === "inspector" ? "closed" : "inspector")
             }
-            title="展开或收起块属性检查器"
           >
             <SlidersHorizontal className="size-3.5" aria-hidden="true" />
             <span className="hidden sm:inline">块属性</span>
           </Button>
 
+          <Separator orientation="vertical" className="mx-1 h-4" />
+
           <Button
             variant="default"
             size="sm"
-            className="h-7 gap-1.5 rounded-full px-3 text-xs"
+            className="h-7 gap-1.5 px-3 text-xs"
             disabled={stats.includedPages === 0}
             onClick={onOpenExportModal}
           >

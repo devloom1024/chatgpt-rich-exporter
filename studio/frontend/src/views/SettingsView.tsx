@@ -84,8 +84,8 @@ export function SettingsView({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      {/* Top Header (unified h-11 matching Left Rail & ProjectsTabBar) */}
-      <header className={`wails-drag-bar flex h-11 shrink-0 items-center justify-between gap-3 border-b border-border bg-card pr-4 ${macDesktop ? "pl-9" : "pl-5"}`}>
+      {/* Top Header (unified h-10 matching Left Rail & ProjectsTabBar) */}
+      <header className={`wails-drag-bar flex h-10 shrink-0 items-center justify-between gap-3 border-b border-border bg-sidebar pr-4 ${macDesktop ? "pl-9" : "pl-5"}`}>
         <h1 className="truncate text-sm font-semibold text-foreground">连接与设置</h1>
         <Button
           type="button"

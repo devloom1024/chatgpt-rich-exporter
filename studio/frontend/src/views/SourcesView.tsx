@@ -138,8 +138,8 @@ export function SourcesView({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      {/* Top Header (unified h-11 matching Left Rail & ProjectsTabBar) */}
-      <header className={`wails-drag-bar flex h-11 shrink-0 items-center justify-between gap-3 border-b border-border bg-card pr-4 ${macDesktop ? "pl-9" : "pl-5"}`}>
+      {/* Top Header (unified h-10 matching Left Rail & ProjectsTabBar) */}
+      <header className={`wails-drag-bar flex h-10 shrink-0 items-center justify-between gap-3 border-b border-border bg-sidebar pr-4 ${macDesktop ? "pl-9" : "pl-5"}`}>
         <div className="flex min-w-0 items-center gap-2.5">
           <h1 className="truncate text-sm font-semibold text-foreground">全局素材库</h1>
           <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">

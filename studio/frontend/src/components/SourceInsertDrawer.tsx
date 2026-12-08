@@ -71,7 +71,7 @@ export function SourceInsertDrawer({
       className="flex h-full w-88 shrink-0 flex-col border-l border-border bg-card/85"
     >
       {/* Header */}
-      <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border px-3.5">
+      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border px-3.5">
         <div className="flex min-w-0 items-center gap-2">
           <Library className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
           <span className="truncate text-xs font-semibold text-foreground">

@@ -7,6 +7,7 @@ import { countProjectStats, findPageInProject } from "@core/project";
 import { EXPORT_PAGE_CSS } from "@runtime/ConversationPreview";
 import { Button } from "@ui/button";
 import { Input } from "@ui/input";
+import { TooltipProvider } from "@ui/tooltip";
 import { AppShellNav } from "./components/AppShellNav";
 import { ExportModal } from "./components/ExportModal";
 import { ProjectsTabBar } from "./components/ProjectsTabBar";
@@ -102,10 +103,10 @@ export function App() {
   const triggerImport = () => fileInputRef.current?.click();
 
   return (
-    <>
+    <TooltipProvider delay={350}>
       <style>{`${KATEX_INLINE_CSS}\n${DIL_RUNTIME_CSS}\n${EXPORT_PAGE_CSS}`}</style>
       <div
-        className="relative flex h-screen w-full overflow-hidden bg-background text-foreground"
+        className="relative flex h-screen w-full overflow-hidden bg-sidebar text-foreground"
         onDragOver={(e) => {
           const isFiles = Array.from(e.dataTransfer?.types || []).includes("Files");
           if (!isFiles) return;
@@ -157,7 +158,7 @@ export function App() {
         />
 
         {/* Right Primary Column: Active Domain Content */}
-        <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
           {/* Projects Domain Top Multi-Project Tab Bar (All Projects + Open Project Tabs) */}
           {(route.view === "projects" || route.view === "editor") && (
             <ProjectsTabBar
@@ -169,6 +170,7 @@ export function App() {
               onSelectAllProjects={store.activateAllProjectsTab}
               onSelectProjectTab={(projectId) => store.openProjectInEditor(projectId)}
               onCloseProjectTab={store.closeProjectTab}
+              onRenameProject={store.handleRenameProject}
               onCreateNewProject={() => { void store.handleCreateNewProject(); }}
               onOpenQuickInitNewProject={() => store.setQuickInitTarget({ mode: "new-project" })}
               onTriggerImport={triggerImport}
@@ -209,17 +211,18 @@ export function App() {
             <div
               key={pair.id}
               role="status"
-              className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-primary/30 bg-primary/10 px-4 py-2 text-xs text-foreground"
+              className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-proofing/25 bg-proofing-soft px-4 py-2 text-xs text-foreground"
             >
-              <span>
-                <strong>{pair.clientName}</strong> 请求连接到本地 Studio · 确认码：
-                <code className="ml-1 rounded bg-background px-1.5 py-0.5 font-mono font-semibold">{pair.code}</code>
+              <span className="flex items-center gap-2">
+                <strong>{pair.clientName}</strong> 请求连接到本地 Studio
+                <span className="text-muted-foreground">确认码</span>
+                <code className="rounded bg-background px-1.5 py-0.5 font-mono font-semibold ring-1 ring-border">{pair.code}</code>
               </span>
               <div className="flex items-center gap-1.5">
                 <Button
                   size="sm"
                   variant="default"
-                  className="h-6 px-2.5 text-[11px]"
+                  className="h-6.5 px-2.5 text-[11px]"
                   onClick={() => { void store.handleApprovePair(pair.id); }}
                 >
                   允许配对
@@ -227,7 +230,7 @@ export function App() {
                 <Button
                   size="sm"
                   variant="outline"
-                  className="h-6 px-2.5 text-[11px]"
+                  className="h-6.5 px-2.5 text-[11px]"
                   onClick={() => { void store.handleRejectPair(pair.id); }}
                 >
                   拒绝
@@ -409,14 +412,14 @@ export function App() {
           />
         )}
 
-        {/* Floating feedback / error toast pill (never shifts top headers or macOS traffic lights) */}
+        {/* Bottom-right notification toast (stays clear of editor canvas bottom controls) */}
         {(store.error || store.statusBanner) && (
           <div
             role={store.error ? "alert" : "status"}
-            className={`fixed bottom-4 left-1/2 z-40 flex max-w-xl -translate-x-1/2 items-center gap-3 rounded-full border px-4 py-2 text-xs shadow-lg backdrop-blur-md ${
+            className={`fixed bottom-4 right-4 z-40 flex max-w-md items-center gap-2.5 rounded-lg border px-3.5 py-2 text-xs shadow-lg backdrop-blur-md ${
               store.error
-                ? "border-destructive/40 bg-card/95 text-destructive"
-                : "border-border bg-card/95 text-foreground"
+                ? "border-destructive/35 bg-popover/95 text-destructive"
+                : "border-border bg-popover/95 text-popover-foreground"
             }`}
           >
             <span className="truncate">{store.error || store.statusBanner?.message}</span>
@@ -424,7 +427,7 @@ export function App() {
               <Button
                 size="sm"
                 variant="default"
-                className="h-6 shrink-0 gap-1 rounded-full px-2.5 text-[11px]"
+                className="h-6 shrink-0 gap-1 px-2 text-[11px]"
                 onClick={store.statusBanner.onAction}
               >
                 <Sparkles className="size-3" aria-hidden="true" />
@@ -438,7 +441,7 @@ export function App() {
                 store.setStatusBanner(null);
               }}
               aria-label="关闭提示"
-              className="shrink-0 cursor-pointer rounded-full p-0.5 opacity-70 hover:opacity-100 focus-visible:outline-2 focus-visible:outline-ring"
+              className="shrink-0 cursor-pointer rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
             >
               <X className="size-3.5" aria-hidden="true" />
             </button>
@@ -448,7 +451,7 @@ export function App() {
         {/* Global Drag-and-drop overlay */}
         {dragging && (
           <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-xs">
-            <div className="rounded-3xl border-2 border-dashed border-primary bg-card px-10 py-8 text-center shadow-xl">
+            <div className="rounded-2xl border-2 border-dashed border-primary bg-card px-10 py-8 text-center shadow-xl">
               <Upload className="mx-auto size-8 text-primary" aria-hidden="true" />
               <p className="mt-3 text-sm font-semibold text-foreground">松开导入会话源包或项目工程</p>
               <p className="mt-1 text-xs text-muted-foreground">支持多个 -source.zip / -mdx.zip / -html.zip / .json 同时拖入</p>
@@ -456,6 +459,6 @@ export function App() {
           </div>
         )}
       </div>
-    </>
+    </TooltipProvider>
   );
 }
