@@ -174,7 +174,7 @@ export function renderHomeHtml(
   if (singleProjectMode && projects.length === 1) {
     const project = projects[0]!;
     const cta = project.firstPagePath
-      ? `<a class="site-project-cta" href="${relativeHref(fromPath, project.firstPagePath)}">开始阅读 →</a>`
+      ? `<a class="site-project-cta" href="${relativeHref(fromPath, project.firstPagePath)}">开始阅读</a>`
       : "";
     const tagsHtml = project.tags.length > 0
       ? `<div class="site-card-tags">${project.tags.map((t) => `<span class="site-mini-tag">${escapeHtml(t)}</span>`).join("")}</div>`
@@ -227,7 +227,7 @@ export function renderHomeHtml(
           tagsHtml,
           `  </div>`,
           `  <div class="site-project-meta">`,
-          `    <span>${project.sections.length} 个章节 · ${project.pageCount} 篇教程</span>`,
+          `    <span>${project.sections.length} 章 ${project.pageCount} 篇</span>`,
           `    <span>更新于 ${escapeHtml(formatShortDate(project.updatedAt))}</span>`,
           `  </div>`,
           `</a>`
@@ -263,7 +263,7 @@ export function renderProjectIndexHtml(
 ): string {
   const fromPath = project.indexPath;
   const cta = project.firstPagePath
-    ? `<a class="site-project-cta" href="${relativeHref(fromPath, project.firstPagePath)}">开始阅读 →</a>`
+    ? `<a class="site-project-cta" href="${relativeHref(fromPath, project.firstPagePath)}">开始阅读</a>`
     : "";
   const tagsHtml = project.tags.length > 0
     ? `<div class="site-card-tags">${project.tags.map((t) => `<span class="site-mini-tag">${escapeHtml(t)}</span>`).join("")}</div>`

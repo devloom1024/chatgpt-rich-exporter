@@ -6,28 +6,29 @@ import { normalizeAccentColor } from "./slug";
 export const SITE_THEME_CSS = `
 :root {
   color-scheme: light dark;
-  --site-bg: light-dark(#ffffff, #0d0e11);
-  --site-bg-subtle: light-dark(#f8f9fa, #13151a);
-  --site-surface: light-dark(#ffffff, #16181f);
-  --site-surface-hover: light-dark(#f1f5f9, #1e212b);
-  --site-border: light-dark(rgba(15, 23, 42, 0.09), rgba(255, 255, 255, 0.1));
-  --site-border-strong: light-dark(rgba(15, 23, 42, 0.18), rgba(255, 255, 255, 0.2));
-  --site-text: light-dark(#0f172a, #f1f5f9);
-  --site-text-secondary: light-dark(#475569, #a1aab8);
-  --site-text-muted: light-dark(#64748b, #818b9b);
-  --site-accent: light-dark(#0f172a, #f8fafc);
-  --site-accent-soft: light-dark(rgba(15, 23, 42, 0.07), rgba(248, 250, 252, 0.11));
-  --site-code-bg: light-dark(#f6f8fa, #14171f);
-  --site-inline-code-bg: light-dark(rgba(15, 23, 42, 0.06), rgba(255, 255, 255, 0.09));
-  --site-shadow: light-dark(0 1px 2px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(0, 0, 0, 0.4));
-  --site-shadow-lg: light-dark(0 20px 50px rgba(15, 23, 42, 0.16), 0 24px 60px rgba(0, 0, 0, 0.6));
-  --site-font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+  --site-bg: light-dark(#ffffff, #15181c);
+  --site-bg-subtle: light-dark(#f4f5f6, #0f1114);
+  --site-surface: light-dark(#ffffff, #1b1f25);
+  --site-surface-hover: light-dark(#eef1f3, #22262e);
+  --site-border: light-dark(rgba(22, 25, 29, 0.08), rgba(236, 239, 244, 0.09));
+  --site-border-strong: light-dark(rgba(22, 25, 29, 0.16), rgba(236, 239, 244, 0.18));
+  --site-text: light-dark(#16191d, #eceff4);
+  --site-text-secondary: light-dark(#4b5563, #a3adb9);
+  --site-text-muted: light-dark(#64707d, #838e9b);
+  --site-accent: light-dark(#1e6b5a, #43b39a);
+  --site-accent-fg: light-dark(#ffffff, #091915);
+  --site-accent-soft: light-dark(rgba(30, 107, 90, 0.09), rgba(67, 179, 154, 0.14));
+  --site-code-bg: light-dark(#f4f5f6, #111419);
+  --site-inline-code-bg: light-dark(rgba(22, 25, 29, 0.06), rgba(236, 239, 244, 0.09));
+  --site-shadow: light-dark(0 1px 2px rgba(22, 25, 29, 0.04), 0 1px 2px rgba(0, 0, 0, 0.35));
+  --site-shadow-lg: light-dark(0 20px 50px rgba(22, 25, 29, 0.14), 0 24px 60px rgba(0, 0, 0, 0.55));
+  --site-font-sans: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
   --site-font-display: var(--site-font-sans);
-  --site-font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
-  --site-header-h: 58px;
-  --site-sidebar-w: 268px;
-  --site-toc-w: 224px;
-  --site-radius: 12px;
+  --site-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  --site-header-h: 54px;
+  --site-sidebar-w: 264px;
+  --site-toc-w: 220px;
+  --site-radius: 10px;
 }
 
 :root:has(> head > meta[name="color-scheme"][content="dark"]) {
@@ -39,15 +40,15 @@ export const SITE_THEME_CSS = `
 }
 
 [data-site-theme="editorial"] {
-  --site-bg: light-dark(#fcfaf6, #11100e);
-  --site-bg-subtle: light-dark(#f6f2ea, #181613);
-  --site-surface: light-dark(#fffdf9, #1c1a16);
-  --site-surface-hover: light-dark(#efe9dc, #26231d);
-  --site-border: light-dark(rgba(68, 55, 39, 0.12), rgba(245, 236, 220, 0.11));
-  --site-text: light-dark(#221d17, #f4efe6);
-  --site-text-secondary: light-dark(#584f43, #bfb6a8);
-  --site-text-muted: light-dark(#7d7263, #968c7e);
-  --site-code-bg: light-dark(#f4efe6, #181613);
+  --site-bg: light-dark(#faf8f4, #141311);
+  --site-bg-subtle: light-dark(#f3efe7, #1a1815);
+  --site-surface: light-dark(#fdfcf9, #1d1b17);
+  --site-surface-hover: light-dark(#ece6db, #26231e);
+  --site-border: light-dark(rgba(54, 46, 36, 0.10), rgba(242, 236, 224, 0.10));
+  --site-text: light-dark(#1e1b17, #f1ece2);
+  --site-text-secondary: light-dark(#564e44, #bab1a3);
+  --site-text-muted: light-dark(#786f62, #918779);
+  --site-code-bg: light-dark(#f2eee6, #181613);
   --site-font-display: "Songti SC", "Noto Serif SC", Georgia, Cambria, "Times New Roman", serif;
 }
 
@@ -111,8 +112,29 @@ a {
   z-index: 30;
   height: var(--site-header-h);
   border-bottom: 1px solid var(--site-border);
-  background: color-mix(in srgb, var(--site-bg) 88%, transparent);
+  background: color-mix(in srgb, var(--site-bg) 90%, transparent);
   backdrop-filter: blur(12px);
+}
+
+/* Progressive enhancement: hairline reading progress bar under header */
+@supports (animation-timeline: scroll(root block)) {
+  .site-header::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: -1px;
+    height: 2px;
+    background: var(--site-accent);
+    transform-origin: 0 50%;
+    transform: scaleX(0);
+    animation: site-read-progress linear both;
+    animation-timeline: scroll(root block);
+    pointer-events: none;
+  }
+  @keyframes site-read-progress {
+    to { transform: scaleX(1); }
+  }
 }
 
 .site-header-inner {
@@ -151,9 +173,9 @@ a {
 .site-brand-mark {
   width: 24px;
   height: 24px;
-  border-radius: 7px;
+  border-radius: 6px;
   background: var(--site-accent);
-  color: var(--site-bg);
+  color: var(--site-accent-fg, #ffffff);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -310,17 +332,17 @@ a {
   justify-content: space-between;
   gap: 14px;
   padding: 20px 22px;
-  border-radius: 16px;
+  border-radius: 12px;
   border: 1px solid var(--site-border);
   background: var(--site-surface);
   text-decoration: none;
   box-shadow: var(--site-shadow);
-  transition: border-color 0.16s ease, transform 0.16s ease, background 0.16s ease;
+  transition: border-color 0.16s ease, background 0.16s ease;
 }
 
 .site-project-card:hover {
   border-color: var(--site-accent);
-  transform: translateY(-2px);
+  background: var(--site-bg-subtle);
 }
 
 .site-project-card[hidden] {
@@ -370,41 +392,41 @@ a {
   color: var(--site-text-secondary);
 }
 
-/* ---------- Project Overview & Section Outline ---------- */
+/* ---------- Project Overview & Archival Index Outline ---------- */
 .site-project-cta {
   display: inline-flex;
   align-items: center;
   gap: 8px;
   margin-top: 20px;
-  padding: 9px 18px;
-  border-radius: 10px;
+  padding: 8px 18px;
+  border-radius: 8px;
   background: var(--site-accent);
-  color: var(--site-bg);
+  color: var(--site-accent-fg, #ffffff);
   text-decoration: none;
   font-size: 14px;
   font-weight: 600;
+  transition: opacity 0.15s ease;
 }
 
 .site-project-cta:hover {
-  opacity: 0.92;
+  opacity: 0.9;
 }
 
 .site-outline-sections {
   display: flex;
   flex-direction: column;
-  gap: 24px;
-  margin-top: 32px;
+  gap: 28px;
+  margin-top: 36px;
 }
 
 .site-outline-section {
-  border: 1px solid var(--site-border);
-  border-radius: 16px;
-  background: var(--site-surface);
-  padding: 18px 20px;
+  border-top: 1px solid var(--site-border);
+  padding-top: 18px;
 }
 
 .site-outline-section h2 {
-  margin: 0 0 12px;
+  margin: 0 0 10px;
+  font-family: var(--site-font-display);
   font-size: 16px;
   font-weight: 700;
   color: var(--site-text);
@@ -414,33 +436,38 @@ a {
   list-style: none;
   margin: 0;
   padding: 0;
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 8px;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--site-border);
+  border-radius: 10px;
+  background: var(--site-surface);
+  overflow: hidden;
+}
+
+.site-outline-list li + li {
+  border-top: 1px solid var(--site-border);
 }
 
 .site-outline-list a {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  border: 1px solid transparent;
-  background: var(--site-bg-subtle);
+  gap: 14px;
+  padding: 11px 16px;
   text-decoration: none;
   font-size: 14px;
   color: var(--site-text);
-  transition: border-color 0.15s ease, background 0.15s ease;
+  transition: background 0.14s ease, color 0.14s ease;
 }
 
 .site-outline-list a:hover {
-  border-color: var(--site-border-strong);
-  background: var(--site-surface-hover);
+  background: var(--site-bg-subtle);
+  color: var(--site-accent);
 }
 
 .site-outline-meta {
-  font-size: 11.5px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
   color: var(--site-text-muted);
   white-space: nowrap;
 }
@@ -482,12 +509,10 @@ a {
 }
 
 .site-sidebar-group-title {
-  font-size: 11.5px;
-  font-weight: 700;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
+  font-size: 12px;
+  font-weight: 600;
   color: var(--site-text-muted);
-  padding: 4px 8px;
+  padding: 4px 10px;
   margin-bottom: 4px;
 }
 
@@ -503,7 +528,8 @@ a {
 .site-sidebar-link {
   display: block;
   padding: 6px 10px;
-  border-radius: 8px;
+  border-radius: 6px;
+  border-inline-start: 2px solid transparent;
   font-size: 13.5px;
   line-height: 1.45;
   color: var(--site-text-secondary);
@@ -518,6 +544,7 @@ a {
 
 .site-sidebar-link[aria-current="page"] {
   background: var(--site-accent-soft);
+  border-inline-start-color: var(--site-accent);
   color: var(--site-accent);
   font-weight: 600;
 }
@@ -620,8 +647,7 @@ a {
 
 h2.site-heading {
   font-size: 22px;
-  padding-bottom: 6px;
-  border-bottom: 1px solid var(--site-border);
+  margin-top: 34px;
 }
 
 h3.site-heading {

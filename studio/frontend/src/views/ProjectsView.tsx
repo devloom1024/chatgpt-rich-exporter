@@ -5,6 +5,9 @@ import {
   FileText,
   FolderKanban,
   Globe,
+  LayoutGrid,
+  List,
+  MoreHorizontal,
   Pencil,
   Plus,
   Search,
@@ -16,6 +19,13 @@ import type { StudioProject } from "@core/contracts";
 import { countProjectStats } from "@core/project";
 import { Badge } from "@ui/badge";
 import { Button } from "@ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger
+} from "@ui/dropdown-menu";
 import { Input } from "@ui/input";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 
@@ -34,6 +44,7 @@ type ProjectsViewProps = {
 };
 
 type StatusFilter = "all" | "published" | "draft";
+type ViewMode = "grid" | "list";
 
 function formatRelativeDate(iso?: string): string {
   if (!iso) return "刚刚";
@@ -63,6 +74,7 @@ export function ProjectsView({
   const openSet = useMemo(() => new Set(openProjectIds), [openProjectIds]);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const [viewMode, setViewMode] = useState<ViewMode>("grid");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [titleDraft, setTitleDraft] = useState("");
   const [pendingDelete, setPendingDelete] = useState<StudioProject | null>(null);
@@ -99,13 +111,12 @@ export function ProjectsView({
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
       <h1 className="sr-only">全部项目</h1>
 
-      {/* Main Content */}
       <div className="studio-scroll-region min-h-0 flex-1 overflow-y-auto px-5 py-6 sm:px-8">
         <div className="mx-auto max-w-6xl space-y-5">
-          {/* Search & Filter Toolbar */}
+          {/* Search, Status Filter & View Mode Toggle */}
           {projects.length > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-3">
               <search className="relative min-w-56 max-w-sm flex-1">
@@ -120,87 +131,124 @@ export function ProjectsView({
                 />
               </search>
 
-              <div className="flex items-center gap-1 rounded-full border border-border bg-muted/60 p-0.5 text-xs" role="group" aria-label="按发布状态筛选">
-                {([
-                  ["all", `全部 (${counts.all})`],
-                  ["published", `已发布 (${counts.published})`],
-                  ["draft", `草稿 (${counts.draft})`]
-                ] as const).map(([key, label]) => (
+              <div className="flex items-center gap-2">
+                <div className="flex items-center gap-0.5 rounded-md bg-sidebar p-0.5 text-xs ring-1 ring-border" role="group" aria-label="按发布状态筛选">
+                  {([
+                    ["all", `全部 (${counts.all})`],
+                    ["published", `已发布 (${counts.published})`],
+                    ["draft", `草稿 (${counts.draft})`]
+                  ] as const).map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      aria-pressed={statusFilter === key}
+                      onClick={() => setStatusFilter(key)}
+                      className={`cursor-pointer rounded px-2.5 py-1 text-[11px] font-medium tabular-nums transition-colors focus-visible:outline-2 focus-visible:outline-ring ${
+                        statusFilter === key
+                          ? "bg-background text-foreground shadow-2xs"
+                          : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex items-center gap-0.5 rounded-md bg-sidebar p-0.5 ring-1 ring-border" role="group" aria-label="切换视图布局">
                   <button
-                    key={key}
                     type="button"
-                    aria-pressed={statusFilter === key}
-                    onClick={() => setStatusFilter(key)}
-                    className={`cursor-pointer rounded-full px-3 py-1 text-[11px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring ${
-                      statusFilter === key
-                        ? "bg-card text-foreground shadow-2xs"
-                        : "text-muted-foreground hover:text-foreground"
+                    aria-pressed={viewMode === "grid"}
+                    aria-label="网格视图"
+                    onClick={() => setViewMode("grid")}
+                    className={`flex h-6.5 w-6.5 cursor-pointer items-center justify-center rounded transition-colors focus-visible:outline-2 focus-visible:outline-ring ${
+                      viewMode === "grid" ? "bg-background text-foreground shadow-2xs" : "text-muted-foreground hover:text-foreground"
                     }`}
                   >
-                    {label}
+                    <LayoutGrid className="size-3.5" aria-hidden="true" />
                   </button>
-                ))}
+                  <button
+                    type="button"
+                    aria-pressed={viewMode === "list"}
+                    aria-label="列表视图"
+                    onClick={() => setViewMode("list")}
+                    className={`flex h-6.5 w-6.5 cursor-pointer items-center justify-center rounded transition-colors focus-visible:outline-2 focus-visible:outline-ring ${
+                      viewMode === "list" ? "bg-background text-foreground shadow-2xs" : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    <List className="size-3.5" aria-hidden="true" />
+                  </button>
+                </div>
               </div>
             </div>
           )}
 
-          {/* Empty States */}
+          {/* Empty State: Calm Editorial Invitation */}
           {projects.length === 0 ? (
-            <section className="mx-auto my-12 max-w-lg rounded-3xl border border-dashed border-border bg-card/70 px-8 py-14 text-center">
-              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-border bg-background text-foreground shadow-xs">
-                <FolderKanban className="size-6 stroke-[1.6]" aria-hidden="true" />
+            <section className="mx-auto my-14 max-w-lg text-center">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl border border-border bg-sidebar text-primary">
+                <FolderKanban className="size-5 stroke-[1.7]" aria-hidden="true" />
               </div>
-              <h2 className="mt-4 text-base font-semibold text-foreground">欢迎使用 Refolio Studio</h2>
+              <h2 className="mt-4 text-lg font-bold tracking-tight text-foreground">
+                欢迎使用 Refolio Studio
+              </h2>
               <p className="mt-2 text-xs leading-6 text-muted-foreground">
-                将零散的 AI 对话沉淀在<strong>全局素材库</strong>（当前 {sourceCount} 个会话），再按主题编排为结构化的教程项目，一键导出离线交互 HTML、Obsidian Markdown 或发布静态站点。
+                将零散的 AI 对话沉淀在 <strong className="font-medium text-foreground">全局素材库</strong>（当前 <span className="tabular-nums">{sourceCount}</span> 个会话），再编排为结构化的教程项目，一键导出离线交互 HTML、Obsidian Markdown 或发布静态站点。
               </p>
               <div className="mt-6 flex flex-wrap items-center justify-center gap-2">
                 {sourceCount > 0 ? (
                   <>
-                    <Button className="gap-1.5" onClick={onOpenQuickInitNewProject}>
+                    <Button size="sm" className="gap-1.5" onClick={onOpenQuickInitNewProject}>
                       <Sparkles className="size-3.5" aria-hidden="true" />
                       <span>从素材库生成第一个项目</span>
                     </Button>
-                    <Button variant="outline" className="gap-1.5" onClick={onCreateNewProject}>
+                    <Button size="sm" variant="outline" className="gap-1.5" onClick={onCreateNewProject}>
                       <Plus className="size-3.5" aria-hidden="true" />
                       <span>新建空白项目</span>
                     </Button>
-                    <Button variant="ghost" className="gap-1.5" onClick={onOpenSources}>
+                    <Button size="sm" variant="ghost" className="gap-1.5 text-muted-foreground" onClick={onOpenSources}>
                       <span>浏览素材库 ({sourceCount})</span>
                     </Button>
                   </>
                 ) : (
                   <>
-                    <Button className="gap-1.5" onClick={onTriggerImport}>
+                    <Button size="sm" className="gap-1.5" onClick={onTriggerImport}>
                       <Upload className="size-3.5" aria-hidden="true" />
                       <span>导入会话源包 (-source.zip)</span>
                     </Button>
-                    <Button variant="outline" className="gap-1.5" onClick={onCreateNewProject}>
+                    <Button size="sm" variant="outline" className="gap-1.5" onClick={onCreateNewProject}>
                       <Plus className="size-3.5" aria-hidden="true" />
                       <span>新建空白项目</span>
                     </Button>
                   </>
                 )}
               </div>
+              <p className="mt-6 text-[11px] text-muted-foreground/80">
+                也可以直接把 <code className="rounded bg-muted px-1 py-0.5 font-mono">-source.zip</code> 或 <code className="rounded bg-muted px-1 py-0.5 font-mono">.json</code> 拖入窗口任意位置
+              </p>
             </section>
           ) : filteredProjects.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-border bg-card/50 px-6 py-14 text-center text-xs text-muted-foreground">
+            <div className="rounded-xl border border-dashed border-border bg-sidebar/40 px-6 py-12 text-center text-xs text-muted-foreground">
               没有符合筛选条件的项目
             </div>
-          ) : (
+          ) : viewMode === "grid" ? (
+            /* Grid View: Editorial Folio Cards with Outline Preview */
             <div className="studio-project-grid">
               {filteredProjects.map((proj) => {
                 const st = countProjectStats(proj);
                 const isPublished = proj.publishStatus === "published";
                 const isEditing = editingId === proj.id;
+                const isOpen = openSet.has(proj.id);
+                const previewTitles = proj.sections
+                  .flatMap((s) => s.pages.map((pg) => pg.title || "未命名页面"))
+                  .slice(0, 3);
 
                 return (
                   <article
                     key={proj.id}
-                    className="studio-project-card group relative flex flex-col justify-between rounded-2xl border border-border bg-card p-4 shadow-2xs transition-colors hover:border-input hover:bg-card"
+                    className="group relative flex flex-col justify-between rounded-xl border border-border bg-card p-4 transition-colors hover:border-primary/40"
                   >
-                    {/* Top: Title & Status */}
-                    <div className="space-y-2.5">
+                    <div className="space-y-3">
+                      {/* Header row: Title + Status + More menu */}
                       <div className="flex items-start justify-between gap-2">
                         {isEditing ? (
                           <Input
@@ -223,28 +271,74 @@ export function ProjectsView({
                           <button
                             type="button"
                             onClick={() => onOpenProject(proj.id)}
-                            className="min-w-0 flex-1 cursor-pointer rounded-md text-left focus-visible:outline-2 focus-visible:outline-ring"
+                            className="min-w-0 flex-1 cursor-pointer text-left focus-visible:outline-2 focus-visible:outline-ring"
                           >
-                            <h2 className="line-clamp-2 text-sm font-semibold leading-5 text-foreground group-hover:text-primary">
+                            <h2 className="line-clamp-2 text-sm font-semibold leading-5 text-foreground transition-colors group-hover:text-primary">
                               {proj.title || "未命名项目"}
                             </h2>
                           </button>
                         )}
 
-                        <Badge
-                          className={`shrink-0 px-2 py-0.5 text-[10px] ${
-                            isPublished
-                              ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-                              : "border-border bg-muted text-muted-foreground"
-                          }`}
-                        >
-                          {isPublished ? (
-                            <span className="inline-flex items-center gap-1">
-                              <Globe className="size-2.5" aria-hidden="true" />
-                              已发布
-                            </span>
-                          ) : "草稿"}
-                        </Badge>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <Badge
+                            className={`px-1.5 py-0 text-[10px] ${
+                              isPublished
+                                ? "border-primary/25 bg-accent text-accent-foreground"
+                                : "border-border bg-muted text-muted-foreground"
+                            }`}
+                          >
+                            {isPublished ? (
+                              <span className="inline-flex items-center gap-1">
+                                <Globe className="size-2.5" aria-hidden="true" />
+                                已发布
+                              </span>
+                            ) : "草稿"}
+                          </Badge>
+
+                          <DropdownMenu>
+                            <DropdownMenuTrigger
+                              render={
+                                <button
+                                  type="button"
+                                  aria-label={`更多操作 ${proj.title || "未命名项目"}`}
+                                  className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                                />
+                              }
+                            >
+                              <MoreHorizontal className="size-3.5" aria-hidden="true" />
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end" sideOffset={4} className="w-36 text-xs">
+                              <DropdownMenuItem onClick={() => onOpenProject(proj.id)}>
+                                <FileText className="size-3.5" aria-hidden="true" />
+                                <span>打开编辑</span>
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                onClick={() => {
+                                  setEditingId(proj.id);
+                                  setTitleDraft(proj.title || "");
+                                }}
+                              >
+                                <Pencil className="size-3.5" aria-hidden="true" />
+                                <span>重命名</span>
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                disabled={st.includedPages === 0}
+                                onClick={() => onExportProject(proj.id)}
+                              >
+                                <Download className="size-3.5" aria-hidden="true" />
+                                <span>导出项目</span>
+                              </DropdownMenuItem>
+                              <DropdownMenuSeparator />
+                              <DropdownMenuItem
+                                variant="destructive"
+                                onClick={() => setPendingDelete(proj)}
+                              >
+                                <Trash2 className="size-3.5" aria-hidden="true" />
+                                <span>删除项目</span>
+                              </DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        </div>
                       </div>
 
                       {proj.description?.trim() && (
@@ -253,94 +347,151 @@ export function ProjectsView({
                         </p>
                       )}
 
-                      {/* Stats & Tags */}
-                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
-                        <span className="inline-flex items-center gap-1 rounded-md bg-secondary/70 px-2 py-0.5">
-                          <FileText className="size-3" aria-hidden="true" />
-                          {st.sections} 分组 · {st.pages} 页面
-                        </span>
-                        {openSet.has(proj.id) && (
-                          <span className="rounded-md bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
-                            已打开
-                          </span>
+                      {/* Mini Document Outline Preview */}
+                      <button
+                        type="button"
+                        onClick={() => onOpenProject(proj.id)}
+                        className="block w-full cursor-pointer rounded-lg border border-border/70 bg-sidebar/55 px-3 py-2 text-left transition-colors hover:border-border hover:bg-sidebar"
+                      >
+                        {previewTitles.length > 0 ? (
+                          <ul className="space-y-1 text-[11px] text-muted-foreground">
+                            {previewTitles.map((title, idx) => (
+                              <li key={idx} className="flex items-center gap-1.5 truncate">
+                                <span className="h-1 w-1 shrink-0 rounded-full bg-primary/50" aria-hidden="true" />
+                                <span className="truncate">{title}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <div className="py-1 text-[11px] text-muted-foreground/75">空白项目，点击开始编排</div>
                         )}
-                        {proj.slug && (
-                          <span className="truncate rounded-md bg-muted/70 px-1.5 py-0.5 font-mono text-[10px]">
-                            /{proj.slug}
+                      </button>
+                    </div>
+
+                    {/* Footer Meta */}
+                    <div className="mt-4 flex items-center justify-between gap-2 border-t border-border/70 pt-2.5 text-[11px] text-muted-foreground tabular-nums">
+                      <div className="flex items-center gap-2">
+                        <span>{st.sections} 组 {st.pages} 页</span>
+                        {isOpen && (
+                          <span className="inline-flex items-center gap-1 text-primary">
+                            <span className="size-1.5 rounded-full bg-primary" aria-hidden="true" />
+                            <span>已打开</span>
                           </span>
                         )}
                       </div>
-
-                      {proj.tags && proj.tags.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-1">
-                          {proj.tags.slice(0, 3).map((tag) => (
-                            <span
-                              key={tag}
-                              className="rounded-full border border-border bg-background px-2 py-0.5 text-[10px] text-muted-foreground"
-                            >
-                              #{tag}
-                            </span>
-                          ))}
-                          {proj.tags.length > 3 && (
-                            <span className="text-[10px] text-muted-foreground">+{proj.tags.length - 3}</span>
-                          )}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Footer: Updated time + Actions */}
-                    <div className="mt-4 flex items-center justify-between gap-2 border-t border-border/70 pt-3">
                       <span
-                        className="inline-flex items-center gap-1 text-[11px] text-muted-foreground"
+                        className="inline-flex items-center gap-1"
                         title={proj.updatedAt ? new Date(proj.updatedAt).toLocaleString() : undefined}
                       >
-                        <Clock className="size-3" aria-hidden="true" />
-                        {formatRelativeDate(proj.updatedAt)}
+                        <Clock className="size-3 opacity-70" aria-hidden="true" />
+                        <span>{formatRelativeDate(proj.updatedAt)}</span>
                       </span>
-
-                      <div className="flex items-center gap-0.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingId(proj.id);
-                            setTitleDraft(proj.title);
-                          }}
-                          title="重命名项目"
-                          aria-label={`重命名项目 ${proj.title}`}
-                          className="inline-flex min-h-7 min-w-7 cursor-pointer items-center justify-center rounded-lg p-1 text-muted-foreground opacity-70 transition-opacity hover:bg-secondary hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-ring group-hover:opacity-100"
-                        >
-                          <Pencil className="size-3.5" aria-hidden="true" />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={st.includedPages === 0}
-                          onClick={() => onExportProject(proj.id)}
-                          title={st.includedPages === 0 ? "暂无可导出页面" : "导出此项目"}
-                          aria-label={`导出项目 ${proj.title}`}
-                          className="inline-flex min-h-7 min-w-7 cursor-pointer items-center justify-center rounded-lg p-1 text-muted-foreground opacity-70 transition-opacity hover:bg-secondary hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-ring group-hover:opacity-100 disabled:cursor-not-allowed disabled:opacity-30"
-                        >
-                          <Download className="size-3.5" aria-hidden="true" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setPendingDelete(proj)}
-                          title="删除项目"
-                          aria-label={`删除项目 ${proj.title}`}
-                          className="inline-flex min-h-7 min-w-7 cursor-pointer items-center justify-center rounded-lg p-1 text-muted-foreground opacity-70 transition-opacity hover:bg-destructive/10 hover:text-destructive hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-ring group-hover:opacity-100"
-                        >
-                          <Trash2 className="size-3.5" aria-hidden="true" />
-                        </button>
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          className="ml-1 h-7 rounded-full px-2.5 text-[11px]"
-                          onClick={() => onOpenProject(proj.id)}
-                        >
-                          打开编辑
-                        </Button>
-                      </div>
                     </div>
                   </article>
+                );
+              })}
+            </div>
+          ) : (
+            /* List View: High-density desktop table */
+            <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
+              {filteredProjects.map((proj) => {
+                const st = countProjectStats(proj);
+                const isPublished = proj.publishStatus === "published";
+                const isEditing = editingId === proj.id;
+                const isOpen = openSet.has(proj.id);
+
+                return (
+                  <div
+                    key={proj.id}
+                    className="group flex items-center justify-between gap-4 px-4 py-2.5 text-xs transition-colors hover:bg-sidebar/60"
+                  >
+                    <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                      <FileText className={`size-4 shrink-0 ${isOpen ? "text-primary" : "text-muted-foreground"}`} aria-hidden="true" />
+                      {isEditing ? (
+                        <Input
+                          autoFocus
+                          value={titleDraft}
+                          onChange={(e) => setTitleDraft(e.target.value)}
+                          onBlur={() => commitRename(proj.id)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                              e.preventDefault();
+                              commitRename(proj.id);
+                            }
+                            if (e.key === "Escape") setEditingId(null);
+                          }}
+                          aria-label="重命名项目"
+                          className="h-6.5 max-w-xs px-2 text-xs font-medium"
+                        />
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => onOpenProject(proj.id)}
+                          className="min-w-0 truncate font-medium text-foreground hover:text-primary focus-visible:outline-2 focus-visible:outline-ring"
+                        >
+                          {proj.title || "未命名项目"}
+                        </button>
+                      )}
+                      <Badge
+                        className={`shrink-0 px-1.5 py-0 text-[10px] ${
+                          isPublished
+                            ? "border-primary/25 bg-accent text-accent-foreground"
+                            : "border-border bg-muted text-muted-foreground"
+                        }`}
+                      >
+                        {isPublished ? "已发布" : "草稿"}
+                      </Badge>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-4 text-[11px] text-muted-foreground tabular-nums">
+                      <span className="hidden sm:inline">{st.sections} 组 {st.pages} 页</span>
+                      <span className="hidden md:inline">{formatRelativeDate(proj.updatedAt)}</span>
+                      <DropdownMenu>
+                        <DropdownMenuTrigger
+                          render={
+                            <button
+                              type="button"
+                              aria-label={`更多操作 ${proj.title || "未命名项目"}`}
+                              className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-background hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                            />
+                          }
+                        >
+                          <MoreHorizontal className="size-3.5" aria-hidden="true" />
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" sideOffset={4} className="w-36 text-xs">
+                          <DropdownMenuItem onClick={() => onOpenProject(proj.id)}>
+                            <FileText className="size-3.5" aria-hidden="true" />
+                            <span>打开编辑</span>
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onClick={() => {
+                              setEditingId(proj.id);
+                              setTitleDraft(proj.title || "");
+                            }}
+                          >
+                            <Pencil className="size-3.5" aria-hidden="true" />
+                            <span>重命名</span>
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            disabled={st.includedPages === 0}
+                            onClick={() => onExportProject(proj.id)}
+                          >
+                            <Download className="size-3.5" aria-hidden="true" />
+                            <span>导出项目</span>
+                          </DropdownMenuItem>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem
+                            variant="destructive"
+                            onClick={() => setPendingDelete(proj)}
+                          >
+                            <Trash2 className="size-3.5" aria-hidden="true" />
+                            <span>删除项目</span>
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </div>
+                  </div>
                 );
               })}
             </div>
