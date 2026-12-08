@@ -29,7 +29,6 @@ import type {
   StudioProject
 } from "@core/contracts";
 import {
-  materializePageDocument,
   pageBlockToPreviewMessage,
   type NewPageBlockDraft
 } from "@core/project";
@@ -41,7 +40,6 @@ import { Input } from "@ui/input";
 import { Textarea } from "@ui/textarea";
 
 type PageCanvasProps = {
-  mode: "page" | "overview";
   project: StudioProject;
   activeSection?: ProjectSection;
   activePage?: ProjectPage;
@@ -51,7 +49,6 @@ type PageCanvasProps = {
   sources: Record<string, SourceConversation>;
   assetUrlMap: Record<string, string>;
   onToggleHideHidden: () => void;
-  onSelectPage: (pageId: string) => void;
   onRenamePage: (pageId: string, title: string) => void;
   onSelectBlock: (pageId: string, blockId: string) => void;
   onEditBlock: (pageId: string, blockId: string) => void;
@@ -158,7 +155,6 @@ function InlineMarkdownEditor({
 }
 
 export function PageCanvas({
-  mode,
   project,
   activeSection,
   activePage,
@@ -168,7 +164,6 @@ export function PageCanvas({
   sources,
   assetUrlMap,
   onToggleHideHidden,
-  onSelectPage,
   onRenamePage,
   onSelectBlock,
   onEditBlock,
@@ -203,7 +198,7 @@ export function PageCanvas({
             开始编排《{project.title || "未命名项目"}》
           </h2>
           <p className="text-xs leading-6 text-muted-foreground">
-            导入的 ChatGPT 会话会沉淀在右侧<strong>全局素材库</strong>中（当前已有 {sourceList.length} 个会话）。
+            导入的 ChatGPT 会话会沉淀在<strong>全局素材库</strong>中（当前已有 {sourceList.length} 个会话）。
             你可以手动建立「分组 → 页面」，也可以一键从素材库拆解为可逐块编辑的页面内容。
           </p>
           <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
@@ -240,63 +235,7 @@ export function PageCanvas({
     );
   }
 
-  // Mode 2: Full-project reading overview
-  if (mode === "overview") {
-    return (
-      <section aria-label="全文通览" className="min-h-0 flex-1 overflow-y-auto px-6 py-8">
-        <div className="mx-auto max-w-3xl space-y-10">
-          <header className="border-b border-border pb-5">
-            <h1 className="text-2xl font-bold tracking-tight text-foreground">{project.title}</h1>
-            <p className="mt-1.5 text-xs text-muted-foreground">
-              全文通览模式 · 共 {project.sections.length} 个分组 · {project.sections.reduce((n, s) => n + s.pages.filter((p) => p.included !== false).length, 0)} 个页面参与导出
-            </p>
-          </header>
-
-          {project.sections.map((section, secIdx) => {
-            const visiblePages = section.pages.filter((p) => p.included !== false);
-            if (!visiblePages.length) return null;
-            return (
-              <div key={section.id} className="space-y-6">
-                <div className="flex items-center gap-3">
-                  <span className="rounded-full bg-secondary px-2.5 py-0.5 font-mono text-[11px] font-semibold text-muted-foreground">
-                    SECTION {secIdx + 1}
-                  </span>
-                  <h2 className="text-base font-bold text-foreground">{section.title}</h2>
-                  <div className="h-px flex-1 bg-border" />
-                </div>
-
-                {visiblePages.map((page) => {
-                  const doc = hydrateDocumentWithAssets(
-                    materializePageDocument(page, section, sources),
-                    assetUrlMap
-                  );
-                  return (
-                    <article key={page.id} className="studio-overview-page rounded-2xl border border-border bg-card p-6 shadow-xs">
-                      <div className="mb-4 flex items-center justify-between gap-3 border-b border-border/70 pb-3">
-                        <h3 className="text-base font-semibold text-foreground">{page.title}</h3>
-                        <Button variant="outline" size="sm" onClick={() => onSelectPage(page.id)}>
-                          编辑此页
-                        </Button>
-                      </div>
-                      {doc.messages.length > 0 ? (
-                        <div className="studio-block-preview">
-                          <ConversationPreview doc={doc} compact />
-                        </div>
-                      ) : (
-                        <p className="py-4 text-xs text-muted-foreground">本页暂无可见内容块</p>
-                      )}
-                    </article>
-                  );
-                })}
-              </div>
-            );
-          })}
-        </div>
-      </section>
-    );
-  }
-
-  // Mode 1: Focused Single-Page Authoring Canvas (Notion-style borderless continuous flow)
+  // Focused Single-Page Authoring Canvas (Notion-style borderless continuous flow)
   if (!activePage || !activeSection) {
     return (
       <section className="flex min-h-0 flex-1 items-center justify-center text-xs text-muted-foreground">
@@ -368,7 +307,7 @@ export function PageCanvas({
             <div className="rounded-2xl border border-dashed border-border bg-card/60 px-6 py-14 text-center">
               <p className="text-sm font-medium text-foreground">本页还没有内容块</p>
               <p className="mt-1 text-xs text-muted-foreground">
-                点击下方按钮插入手写内容块，或打开右侧素材库将任意会话消息拆解后加入本页。
+                点击下方按钮插入手写内容块，或点击右上角「插入素材」将任意会话消息拆解后加入本页。
               </p>
               <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
                 <Button size="sm" onClick={onOpenSourcesDrawer}>+ 从素材库加入消息</Button>

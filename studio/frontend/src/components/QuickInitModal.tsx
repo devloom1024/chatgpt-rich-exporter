@@ -16,6 +16,7 @@ import {
 type QuickInitModalProps = {
   sources: SourceConversation[];
   initialSelectedIds?: string[];
+  mode?: "new-project" | "append-project";
   onConfirm: (selectedOrderedSources: SourceConversation[], options: {
     strategy: PageInitStrategy;
     useSelectedOnly: boolean;
@@ -26,6 +27,7 @@ type QuickInitModalProps = {
 export function QuickInitModal({
   sources,
   initialSelectedIds,
+  mode = "append-project",
   onConfirm,
   onClose
 }: QuickInitModalProps) {
@@ -196,7 +198,7 @@ export function QuickInitModal({
         <DialogFooter className="mx-0 mb-0 rounded-b-xl border-t border-border bg-muted/40 px-5 py-3">
           <Button type="button" variant="ghost" onClick={onClose}>取消</Button>
           <Button type="button" autoFocus disabled={!selectedIds.length} onClick={handleConfirm}>
-            生成并追加到当前项目
+            {mode === "new-project" ? "创建新项目并生成" : "生成并追加到当前项目"}
           </Button>
         </DialogFooter>
       </DialogContent>

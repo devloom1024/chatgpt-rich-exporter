@@ -101,10 +101,17 @@
   }
 }
 
-/* Defer layout/paint for below-the-fold pages in Full Overview mode */
-.studio-overview-page:nth-child(n+3) {
-  content-visibility: auto;
-  contain-intrinsic-size: auto none auto 320px;
+/* Nested scroll regions: prevent layout shift and scroll chaining */
+.studio-scroll-region {
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+
+/* Responsive Projects Hub card grid */
+.studio-project-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 1rem;
 }
 
 /* Override exported page chrome padding when embedded inside Studio block flow */

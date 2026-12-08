@@ -7,7 +7,6 @@ import {
   ChevronRight,
   Eye,
   EyeOff,
-  FolderKanban,
   GripVertical,
   Pencil,
   Plus,
@@ -16,20 +15,13 @@ import {
   X
 } from "lucide-react";
 import type { StudioProject } from "@core/contracts";
-import { countProjectStats } from "@core/project";
 import { Button } from "@ui/button";
 import { Input } from "@ui/input";
-import { Popover, PopoverContent, PopoverTrigger } from "@ui/popover";
 
 type OutlineSidebarProps = {
   project: StudioProject;
-  projects: StudioProject[];
   activePageId: string | null;
   sourceCount: number;
-  onSelectProject: (target: StudioProject) => void;
-  onCreateNewProject: () => void;
-  onRenameProject: (title: string) => void;
-  onDeleteProject: (projectId: string) => void;
   onSelectPage: (pageId: string) => void;
   onAddSection: (title: string) => void;
   onRenameSection: (sectionId: string, title: string) => void;
@@ -47,13 +39,8 @@ type OutlineSidebarProps = {
 
 export function OutlineSidebar({
   project,
-  projects,
   activePageId,
   sourceCount,
-  onSelectProject,
-  onCreateNewProject,
-  onRenameProject,
-  onDeleteProject,
   onSelectPage,
   onAddSection,
   onRenameSection,
@@ -68,21 +55,12 @@ export function OutlineSidebar({
   onMergePageIntoPrev,
   onOpenQuickInit
 }: OutlineSidebarProps) {
-  const [projectMenuOpen, setProjectMenuOpen] = useState(false);
-  const [editingProjectTitle, setEditingProjectTitle] = useState(false);
-  const [projectTitleDraft, setProjectTitleDraft] = useState("");
   const [editingSectionId, setEditingSectionId] = useState<string | null>(null);
   const [sectionDraft, setSectionDraft] = useState("");
   const [editingPageId, setEditingPageId] = useState<string | null>(null);
   const [pageDraft, setPageDraft] = useState("");
   const [dragPageId, setDragPageId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<{ sectionId: string; index?: number } | null>(null);
-
-  const commitProjectTitle = () => {
-    const trimmed = projectTitleDraft.trim();
-    if (trimmed) onRenameProject(trimmed);
-    setEditingProjectTitle(false);
-  };
 
   const commitSection = (sectionId: string) => {
     if (sectionDraft.trim()) onRenameSection(sectionId, sectionDraft.trim());
@@ -97,158 +75,40 @@ export function OutlineSidebar({
   const totalPages = project.sections.reduce((n, s) => n + s.pages.length, 0);
 
   return (
-    <aside className="flex h-full w-68 shrink-0 flex-col border-r border-border bg-card/70">
-      {/* Unified Project Switcher + Inline Title */}
-      <div className="relative shrink-0 border-b border-border px-3 py-2.5">
-        {editingProjectTitle ? (
-          <Input
-            autoFocus
-            value={projectTitleDraft}
-            onChange={(e) => setProjectTitleDraft(e.target.value)}
-            onBlur={commitProjectTitle}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                e.preventDefault();
-                commitProjectTitle();
-              }
-              if (e.key === "Escape") setEditingProjectTitle(false);
-            }}
-            aria-label="项目名称"
-            className="h-7 w-full px-2 text-xs font-semibold"
-          />
-        ) : (
-          <Popover open={projectMenuOpen} onOpenChange={setProjectMenuOpen}>
-            <PopoverTrigger
-              render={
-                <button
-                  type="button"
-                  onDoubleClick={(e) => {
-                    e.stopPropagation();
-                    setProjectMenuOpen(false);
-                    setProjectTitleDraft(project.title);
-                    setEditingProjectTitle(true);
-                  }}
-                  title="点击切换或管理项目，双击重命名"
-                  className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-1.5 py-1 text-left transition-colors hover:bg-secondary/80 focus-visible:outline-2 focus-visible:outline-ring"
-                />
-              }
-            >
-              <FolderKanban className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-              <span className="min-w-0 flex-1 truncate text-xs font-semibold text-foreground">
-                {project.title}
-              </span>
-              <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-            </PopoverTrigger>
-            <PopoverContent align="start" sideOffset={6} className="w-62 rounded-2xl p-2">
-              <div className="mb-1.5 flex items-center justify-between px-1.5 py-0.5">
-                <span className="text-[11px] font-semibold text-muted-foreground">项目列表 ({projects.length})</span>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setProjectMenuOpen(false);
-                      setProjectTitleDraft(project.title);
-                      setEditingProjectTitle(true);
-                    }}
-                    title="重命名当前项目"
-                    aria-label="重命名当前项目"
-                    className="flex min-h-6 min-w-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
-                  >
-                    <Pencil className="size-3" aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setProjectMenuOpen(false);
-                      onCreateNewProject();
-                    }}
-                    title="新建空白项目"
-                    className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-full bg-primary px-2 text-[11px] font-medium text-primary-foreground hover:opacity-90 focus-visible:outline-2 focus-visible:outline-ring"
-                  >
-                    <Plus className="size-3" aria-hidden="true" />
-                    <span>新建</span>
-                  </button>
-                </div>
-              </div>
-              <div className="max-h-60 space-y-0.5 overflow-y-auto">
-                {projects.length === 0 ? (
-                  <p className="px-2 py-4 text-center text-xs text-muted-foreground">暂无已保存项目</p>
-                ) : (
-                  projects.map((p) => {
-                    const st = countProjectStats(p);
-                    const current = p.id === project.id;
-                    return (
-                      <div
-                        key={p.id}
-                        className={`group flex items-center justify-between gap-2 rounded-xl px-1.5 py-1 text-xs ${
-                          current ? "bg-secondary font-medium text-foreground" : "hover:bg-secondary/60"
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onSelectProject(p);
-                            setProjectMenuOpen(false);
-                          }}
-                          className="min-w-0 flex-1 cursor-pointer rounded-lg px-1 py-0.5 text-left focus-visible:outline-2 focus-visible:outline-ring"
-                        >
-                          <div className="truncate">{p.title}</div>
-                          <div className="text-[10px] text-muted-foreground">{st.sections} 分组 · {st.pages} 页面</div>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setProjectMenuOpen(false);
-                            onDeleteProject(p.id);
-                          }}
-                          title="删除项目"
-                          aria-label={`删除项目 ${p.title}`}
-                          className="inline-flex min-h-6 min-w-6 cursor-pointer items-center justify-center rounded p-1 text-muted-foreground opacity-0 transition-opacity hover:bg-destructive/10 hover:text-destructive focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-ring group-hover:opacity-100 group-focus-within:opacity-100"
-                        >
-                          <Trash2 className="size-3.5" aria-hidden="true" />
-                        </button>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            </PopoverContent>
-          </Popover>
-        )}
-
-        {/* Compact meta + icon-only section actions */}
-        <div className="mt-1.5 flex items-center justify-between px-1.5">
-          <span className="text-[11px] text-muted-foreground">
+    <aside aria-label="项目目录大纲" className="flex h-full w-64 shrink-0 flex-col border-r border-border bg-card/65">
+      {/* Clean Outline Header */}
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-2.5">
+        <div className="min-w-0">
+          <div className="text-xs font-semibold text-foreground">目录大纲</div>
+          <div className="text-[11px] text-muted-foreground">
             {project.sections.length} 分组 · {totalPages} 页面
-          </span>
-          <div className="flex items-center gap-0.5">
-            <button
-              type="button"
-              onClick={() => onAddSection(`分组 ${project.sections.length + 1}`)}
-              title="新建分组"
-              aria-label="新建分组"
-              className="flex min-h-6 min-w-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
-            >
-              <Plus className="size-3.5" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              disabled={sourceCount === 0}
-              onClick={onOpenQuickInit}
-              title={sourceCount === 0 ? "请先导入会话到素材库" : "从素材库快速生成分组与页面"}
-              aria-label="从素材库快速生成"
-              className="flex min-h-6 min-w-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-35"
-            >
-              <Sparkles className="size-3.5" aria-hidden="true" />
-            </button>
           </div>
+        </div>
+        <div className="flex items-center gap-0.5">
+          <button
+            type="button"
+            onClick={() => onAddSection(`分组 ${project.sections.length + 1}`)}
+            title="新建分组"
+            aria-label="新建分组"
+            className="flex min-h-7 min-w-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+          >
+            <Plus className="size-3.5" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            disabled={sourceCount === 0}
+            onClick={onOpenQuickInit}
+            title={sourceCount === 0 ? "请先导入会话到素材库" : "从素材库快速生成分组与页面"}
+            aria-label="从素材库快速生成"
+            className="flex min-h-7 min-w-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-35"
+          >
+            <Sparkles className="size-3.5" aria-hidden="true" />
+          </button>
         </div>
       </div>
 
       {/* Section -> Page Outline Tree */}
-      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-2.5">
+      <div className="studio-scroll-region min-h-0 flex-1 space-y-2 overflow-y-auto p-2.5">
         {project.sections.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-border bg-background/60 px-4 py-8 text-center">
             <p className="text-xs font-medium text-foreground">空白项目目录</p>
