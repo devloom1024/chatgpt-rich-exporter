@@ -23,10 +23,10 @@ import type {
 import { MathFormula } from "@core/math";
 import { splitMarkdownIntoBlocks } from "@core/segments";
 import { uploadImageAssetFile } from "../storage/studio-db";
-import { Badge } from "@ui/badge";
-import { Button } from "@ui/button";
-import { Input } from "@ui/input";
-import { Textarea } from "@ui/textarea";
+import { Badge } from "@refolio/ui/components/badge";
+import { Button } from "@refolio/ui/components/button";
+import { Input } from "@refolio/ui/components/input";
+import { Textarea } from "@refolio/ui/components/textarea";
 
 type BlockInspectorProps = {
   sources: SourceConversation[];

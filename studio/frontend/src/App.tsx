@@ -1,13 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Sparkles, Upload, X } from "lucide-react";
 import { DEFAULT_EXPORT_SETTINGS } from "@core/contracts";
-import { DIL_RUNTIME_CSS } from "@core/dil-runtime";
-import { KATEX_INLINE_CSS } from "@core/generated-katex-css";
 import { countProjectStats, findPageInProject } from "@core/project";
-import { EXPORT_PAGE_CSS } from "@runtime/ConversationPreview";
-import { Button } from "@ui/button";
-import { Input } from "@ui/input";
-import { TooltipProvider } from "@ui/tooltip";
+import { CONTENT_BLOCK_CSS } from "@refolio/core/content";
+import { DIL_CONTENT_CSS } from "@refolio/core/dil/styles";
+import { Button } from "@refolio/ui/components/button";
+import { Input } from "@refolio/ui/components/input";
+import { TooltipProvider } from "@refolio/ui/components/tooltip";
 import { AppShellNav } from "./components/AppShellNav";
 import { ExportModal } from "./components/ExportModal";
 import { ProjectsTabBar } from "./components/ProjectsTabBar";
@@ -104,7 +103,7 @@ export function App() {
 
   return (
     <TooltipProvider delay={350}>
-      <style>{`${KATEX_INLINE_CSS}\n${DIL_RUNTIME_CSS}\n${EXPORT_PAGE_CSS}`}</style>
+      <style>{`@layer content-preview {\n${DIL_CONTENT_CSS}\n${CONTENT_BLOCK_CSS}\n}`}</style>
       <div
         className="relative flex h-screen w-full overflow-hidden bg-sidebar text-foreground"
         onDragOver={(e) => {

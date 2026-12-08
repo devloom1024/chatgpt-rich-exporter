@@ -6,10 +6,12 @@ import { describe, expect, it } from "vitest";
 import { createConversationDocument } from "../src/core/document";
 import { localizeDocumentImages, type AssetProgress } from "../src/core/assets";
 import { createHtmlBundle, createMdxBundle } from "../src/core/bundle";
-import { DilRenderer, DIL_RUNTIME_CSS } from "../src/core/dil-runtime";
+import { DilRenderer } from "../src/core/dil-runtime";
+import { DIL_CONTENT_CSS, DIL_RUNTIME_CSS } from "../src/core/dil-styles";
 import { exportDocumentSelected, packBundleToZipBytes } from "../src/core/export";
 import { parseConversationPayload } from "../src/core/parser";
 import { ConversationPreview } from "../src/runtime/ConversationPreview";
+import { ContentDocumentView } from "../src/runtime/ContentDocumentView";
 import type { InteractiveData } from "../src/core/contracts";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -66,6 +68,41 @@ DIL.render(__dil.jsx(() => {
 };
 
 describe("交互式 DIL 运行时与 HTML / MDX 导出", () => {
+  it("共享正文入口直接渲染内容块，保留 DIL 交互和回退", async () => {
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    try {
+      await act(async () => {
+        root.render(<ContentDocumentView blocks={[
+          { type: "markdown", value: "## 电流" },
+          { type: "table", headers: ["物理量"], rows: [["电荷量"]] },
+          { type: "dil", interactive: sampleDil },
+          { type: "dil", interactive: { kind: "dil", fallbackMarkdown: "备用正文" } }
+        ]} />);
+      });
+      expect(container.querySelector("h2")?.textContent).toBe("电流");
+      expect(container.querySelector('th[scope="col"]')?.textContent).toBe("物理量");
+      expect(container.querySelector(".dil-fallback-md")?.textContent).toBe("备用正文");
+
+      const button = Array.from(container.querySelectorAll("button"))
+        .find((element) => element.textContent?.includes("已断开"));
+      expect(button).toBeDefined();
+      await act(async () => button?.click());
+      expect(button?.textContent).toContain("已闭合");
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
+  it("内嵌 DIL 继承宿主 color-scheme，独立导出保留系统默认值", () => {
+    expect(DIL_CONTENT_CSS).toContain("@supports (color: light-dark(white, black))");
+    expect(DIL_CONTENT_CSS).toContain("--dil-text: light-dark(#0d0d0d, #ededed);");
+    expect(DIL_CONTENT_CSS).toContain("--dil-tok-key: light-dark(#9a6700, #e5b567);");
+    expect(DIL_CONTENT_CSS).not.toContain("color-scheme: light dark;");
+    expect(DIL_RUNTIME_CSS).toContain("color-scheme: light dark;");
+    expect(DIL_RUNTIME_CSS).toContain("@media (prefers-color-scheme: dark)");
+  });
+
   it("DilRenderer 完整支持 slider、button、radio-group、SVG 与扩展组件交互", async () => {
     const container = document.createElement("div");
     document.body.appendChild(container);

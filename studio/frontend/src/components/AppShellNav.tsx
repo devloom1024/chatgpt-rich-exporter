@@ -6,8 +6,8 @@ import {
   Settings,
   Upload
 } from "lucide-react";
-import { Kbd } from "@ui/kbd";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@ui/tooltip";
+import { Kbd } from "@refolio/ui/components/kbd";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@refolio/ui/components/tooltip";
 import type { StudioRoute } from "../router";
 import type { StudioBackendMode } from "../storage/studio-db";
 

@@ -11,10 +11,10 @@ import {
 } from "lucide-react";
 import type { PageBlock, SourceConversation, StudioProject } from "@core/contracts";
 import { countProjectStats, findPageInProject, type NewPageBlockDraft } from "@core/project";
-import { Button } from "@ui/button";
-import { Kbd } from "@ui/kbd";
-import { Separator } from "@ui/separator";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@ui/tooltip";
+import { Button } from "@refolio/ui/components/button";
+import { Kbd } from "@refolio/ui/components/kbd";
+import { Separator } from "@refolio/ui/components/separator";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@refolio/ui/components/tooltip";
 import { BlockInspector } from "../components/BlockInspector";
 import { OutlineSidebar } from "../components/OutlineSidebar";
 import { PageCanvas } from "../components/PageCanvas";

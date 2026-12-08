@@ -5,6 +5,12 @@
   "license": "MIT",
   "private": true,
   "type": "module",
+  "exports": {
+    "./content": "./src/runtime/ContentDocumentView.tsx",
+    "./conversation-preview": "./src/runtime/ConversationPreview.tsx",
+    "./dil": "./src/core/dil-runtime.tsx",
+    "./dil/styles": "./src/core/dil-styles.ts"
+  },
   "scripts": {
     "build:runtime": "node scripts/build-html-runtime.mjs",
     "test": "vitest run",

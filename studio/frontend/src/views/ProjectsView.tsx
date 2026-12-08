@@ -17,16 +17,16 @@ import {
 } from "lucide-react";
 import type { StudioProject } from "@core/contracts";
 import { countProjectStats } from "@core/project";
-import { Badge } from "@ui/badge";
-import { Button } from "@ui/button";
+import { Badge } from "@refolio/ui/components/badge";
+import { Button } from "@refolio/ui/components/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger
-} from "@ui/dropdown-menu";
-import { Input } from "@ui/input";
+} from "@refolio/ui/components/dropdown-menu";
+import { Input } from "@refolio/ui/components/input";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 
 type ProjectsViewProps = {

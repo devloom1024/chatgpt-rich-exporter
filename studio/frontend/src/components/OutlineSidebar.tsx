@@ -16,16 +16,16 @@ import {
   Trash2
 } from "lucide-react";
 import type { StudioProject } from "@core/contracts";
-import { Button } from "@ui/button";
+import { Button } from "@refolio/ui/components/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger
-} from "@ui/dropdown-menu";
-import { Input } from "@ui/input";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@ui/tooltip";
+} from "@refolio/ui/components/dropdown-menu";
+import { Input } from "@refolio/ui/components/input";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@refolio/ui/components/tooltip";
 
 type OutlineSidebarProps = {
   project: StudioProject;

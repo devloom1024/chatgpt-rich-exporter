@@ -8,9 +8,9 @@ import {
   X
 } from "lucide-react";
 import type { StudioProject } from "@core/contracts";
-import { Button } from "@ui/button";
-import { Input } from "@ui/input";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@ui/tooltip";
+import { Button } from "@refolio/ui/components/button";
+import { Input } from "@refolio/ui/components/input";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@refolio/ui/components/tooltip";
 
 type ProjectsTabBarProps = {
   macDesktop: boolean;

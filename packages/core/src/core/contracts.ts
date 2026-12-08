@@ -41,6 +41,10 @@ export type InteractiveData = {
   fallbackMarkdown?: string;
 };
 
+export type ContentBlock =
+  | Block
+  | { type: "dil"; interactive: InteractiveData; fallbackMarkdown?: string };
+
 export type Message = {
   id: string;
   role: MessageRole;

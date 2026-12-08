@@ -1,6 +1,7 @@
 import type {
   Block,
   BlockOrigin,
+  ContentBlock,
   ConversationDocument,
   ExportAsset,
   Message,
@@ -1372,6 +1373,14 @@ export function pageBlockToRenderBlocks(block: PageBlock): Block[] {
     case "dil-widget":
       return [];
   }
+}
+
+export function pageBlockToContentBlocks(block: PageBlock): ContentBlock[] {
+  if (block.kind !== "dil-widget") return pageBlockToRenderBlocks(block);
+  if (block.interactive.code || block.interactive.fallbackMarkdown) {
+    return [{ type: "dil", interactive: block.interactive }];
+  }
+  return [{ type: "text", value: block.title || "交互组件" }];
 }
 
 export function pageBlockToPreviewMessage(

@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@refolio/core": "0.8.0",
     "katex": "^0.19.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"

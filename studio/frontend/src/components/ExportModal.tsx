@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { Download } from "lucide-react";
 import type { ExportFormat, ExportSettings, ExportSplitMode } from "@core/contracts";
-import { Button } from "@ui/button";
-import { Checkbox } from "@ui/checkbox";
+import { Button } from "@refolio/ui/components/button";
+import { Checkbox } from "@refolio/ui/components/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -10,7 +10,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "@ui/dialog";
+} from "@refolio/ui/components/dialog";
 
 type ExportModalProps = {
   projectTitle: string;

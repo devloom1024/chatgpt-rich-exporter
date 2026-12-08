@@ -1,5 +1,4 @@
-import { DIL_RUNTIME_CSS } from "@core/dil-runtime";
-import { KATEX_INLINE_CSS } from "@core/generated-katex-css";
+import { DIL_CONTENT_CSS } from "@refolio/core/dil/styles";
 import type { SiteThemePreset } from "@core/contracts";
 import { normalizeAccentColor } from "./slug";
 
@@ -1200,5 +1199,5 @@ export function buildSiteCss(options: { theme?: SiteThemePreset; accentColor?: s
   const accentRule = accent
     ? `\n:root { --site-accent: ${accent}; --site-accent-soft: color-mix(in srgb, ${accent} 12%, transparent); }\n`
     : "";
-  return `${KATEX_INLINE_CSS}\n${DIL_RUNTIME_CSS}\n${SITE_THEME_CSS}${accentRule}`;
+  return `${DIL_CONTENT_CSS}\n${SITE_THEME_CSS}${accentRule}`;
 }

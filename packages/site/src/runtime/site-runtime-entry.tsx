@@ -1,7 +1,7 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
 import type { InteractiveData } from "@core/contracts";
-import { DilRenderer } from "@core/dil-runtime";
+import { DilRenderer } from "@refolio/core/dil";
 
 type SearchEntry = {
   id: string;

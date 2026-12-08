@@ -1,120 +1,21 @@
-@import "tailwindcss";
-@import "tw-animate-css";
-@source "../../../packages/ui/src";
+@layer content-preview;
+@import "@refolio/ui/styles.css";
 
-/* Sync Tailwind `dark:` variants with `<meta name="color-scheme">` and system preference */
-@custom-variant dark {
-  &:where(:root:has(> head > meta[name="color-scheme"][content="dark"]) *) {
-    @slot;
-  }
-  @media (prefers-color-scheme: dark) {
-    &:where(:root:not(:has(> head > meta[name="color-scheme"][content="light"])) *) {
-      @slot;
-    }
-  }
-}
-
-/* Standard shadcn/ui v4 semantic variables — Archival Bookcloth Workbench */
 :root {
-  color-scheme: light dark;
-
-  --background: light-dark(#ffffff, #15181c);
-  --foreground: light-dark(#16191d, #eceff4);
-  --card: light-dark(#ffffff, #1b1f25);
-  --card-foreground: light-dark(#16191d, #eceff4);
-  --popover: light-dark(#ffffff, #1e232a);
-  --popover-foreground: light-dark(#16191d, #eceff4);
-
-  /* Signature accent: Bookcloth Pine (WCAG AA 6.2:1 on white, 7.6:1 on dark) */
-  --primary: light-dark(#1e6b5a, #43b39a);
-  --primary-foreground: light-dark(#ffffff, #091915);
-
-  --secondary: light-dark(#f1f3f5, #22262e);
-  --secondary-foreground: light-dark(#16191d, #eceff4);
-  --muted: light-dark(#f4f5f6, #1c2026);
-  --muted-foreground: light-dark(#5c6570, #8f98a3);
-  --accent: light-dark(#eaf2ef, #1c2c28);
-  --accent-foreground: light-dark(#144a3e, #9fe3d3);
-
-  --destructive: light-dark(#c9362b, #f07167);
-  --destructive-foreground: light-dark(#ffffff, #1a0a09);
-
-  --border: light-dark(rgba(22, 25, 29, 0.08), rgba(236, 239, 244, 0.09));
-  --input: light-dark(rgba(22, 25, 29, 0.14), rgba(236, 239, 244, 0.14));
-  --ring: light-dark(#1e6b5a, #43b39a);
-
-  /* Workbench Chrome / Sidebar surface (recedes quietly behind paper canvas) */
-  --sidebar: light-dark(#f4f5f6, #0f1114);
-  --sidebar-foreground: light-dark(#16191d, #e4e8ee);
-  --sidebar-primary: light-dark(#1e6b5a, #43b39a);
-  --sidebar-primary-foreground: light-dark(#ffffff, #091915);
-  --sidebar-accent: light-dark(rgba(22, 25, 29, 0.055), rgba(236, 239, 244, 0.07));
-  --sidebar-accent-foreground: light-dark(#16191d, #eceff4);
-  --sidebar-border: light-dark(rgba(22, 25, 29, 0.08), rgba(236, 239, 244, 0.08));
-  --sidebar-ring: light-dark(#1e6b5a, #43b39a);
-
-  /* Proofing signal (editor's margin pencil for modified/pending items) */
+  /* Editor state and scrollbar colors belong to the Studio shell. */
   --proofing: light-dark(#b45309, #f59e0b);
   --proofing-soft: light-dark(rgba(180, 83, 9, 0.1), rgba(245, 158, 11, 0.15));
-
-  --radius: 0.5rem;
-
   --scrollbar-thumb: light-dark(rgba(22, 25, 29, 0.2), rgba(236, 239, 244, 0.22));
-  --scrollbar-track: transparent;
-  font-family: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
-  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
-}
-
-:root:has(> head > meta[name="color-scheme"][content="dark"]) {
-  color-scheme: dark;
-}
-
-:root:has(> head > meta[name="color-scheme"][content="light"]) {
-  color-scheme: light;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --color-card: var(--card);
-  --color-card-foreground: var(--card-foreground);
-  --color-popover: var(--popover);
-  --color-popover-foreground: var(--popover-foreground);
-  --color-primary: var(--primary);
-  --color-primary-foreground: var(--primary-foreground);
-  --color-secondary: var(--secondary);
-  --color-secondary-foreground: var(--secondary-foreground);
-  --color-muted: var(--muted);
-  --color-muted-foreground: var(--muted-foreground);
-  --color-accent: var(--accent);
-  --color-accent-foreground: var(--accent-foreground);
-  --color-destructive: var(--destructive);
-  --color-destructive-foreground: var(--destructive-foreground);
-  --color-border: var(--border);
-  --color-input: var(--input);
-  --color-ring: var(--ring);
-  --color-sidebar: var(--sidebar);
-  --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-  --color-sidebar-accent: var(--sidebar-accent);
-  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-ring: var(--sidebar-ring);
   --color-proofing: var(--proofing);
   --color-proofing-soft: var(--proofing-soft);
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
 }
 
 @layer base {
-  * {
-    box-sizing: border-box;
-    border-color: var(--border);
-  }
   html, body, #root {
     height: 100%;
     width: 100%;
@@ -182,7 +83,7 @@
     background-clip: content-box;
   }
   *::-webkit-scrollbar-track {
-    background: var(--scrollbar-track);
+    background: transparent;
   }
 }
 
@@ -250,45 +151,23 @@
   }
 }
 
-/* Override exported page chrome padding when embedded inside Studio block flow */
-.studio-block-preview .export-page,
-.studio-block-preview .export-page.is-compact {
-  max-width: none;
-  margin: 0;
-  padding: 0 !important;
-  background: transparent !important;
-  color: var(--foreground) !important;
-  font-family: inherit;
+.studio-block-preview {
+  color: var(--dil-text);
   font-size: 15px;
   line-height: 1.72;
 }
-.studio-block-preview .export-header {
-  display: none;
-}
-.studio-block-preview .export-messages {
-  gap: 10px;
-}
-.studio-block-preview .export-message {
-  padding: 0;
-  border-top: 0;
-  border-bottom: 0;
-}
-.studio-block-preview .export-message + .export-message.role-assistant {
-  padding-top: 10px;
-  border-top: 0;
-}
 .studio-block-preview blockquote {
-  border-left: 2.5px solid color-mix(in srgb, var(--primary) 55%, transparent);
-  background: color-mix(in srgb, var(--muted) 55%, transparent);
+  border-left: 2.5px solid var(--dil-border-strong);
+  background: var(--dil-surface);
   padding: 0.5rem 0.875rem;
   border-radius: 0 var(--radius-md) var(--radius-md) 0;
   margin: 0.5rem 0;
-  color: var(--muted-foreground);
+  color: var(--dil-muted);
 }
 .studio-block-preview pre {
-  border: 1px solid var(--border);
+  border: 1px solid var(--dil-border);
   border-radius: var(--radius-lg);
-  background: var(--muted);
+  background: var(--dil-surface);
 }
 .studio-block-preview table {
   border-collapse: collapse;
@@ -296,20 +175,8 @@
   font-size: 13.5px;
 }
 .studio-block-preview th {
-  background: color-mix(in srgb, var(--muted) 75%, transparent);
+  background: var(--dil-surface);
   font-weight: 600;
-}
-
-/* Sources Library: left-aligned editorial conversation stream (no right-floating chat bubble) */
-.studio-source-message .export-message.role-user {
-  display: block;
-}
-.studio-source-message .export-user-bubble {
-  max-width: 100%;
-  padding: 0;
-  border-radius: 0;
-  background: transparent;
-  color: var(--foreground);
 }
 
 /* Wails v3 macOS HiddenInset draggable titlebar region */

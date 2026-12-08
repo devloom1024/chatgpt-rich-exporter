@@ -12,11 +12,11 @@ import {
 import type { SiteConfig, SiteThemePreset, StudioProject } from "@core/contracts";
 import { countProjectStats } from "@core/project";
 import { slugify } from "@site/slug";
-import { Badge } from "@ui/badge";
-import { Button } from "@ui/button";
-import { Checkbox } from "@ui/checkbox";
-import { Input } from "@ui/input";
-import { Textarea } from "@ui/textarea";
+import { Badge } from "@refolio/ui/components/badge";
+import { Button } from "@refolio/ui/components/button";
+import { Checkbox } from "@refolio/ui/components/checkbox";
+import { Input } from "@refolio/ui/components/input";
+import { Textarea } from "@refolio/ui/components/textarea";
 import { isDesktopRuntime, openExternalUrl, type SitePublishStatus, type StudioBackendMode } from "../storage/studio-db";
 import { resolveSitePreviewUrl } from "../loaders/site-publisher";
 

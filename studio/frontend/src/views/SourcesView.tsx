@@ -13,12 +13,13 @@ import {
 } from "lucide-react";
 import type { SourceConversation, StudioProject } from "@core/contracts";
 import { extractMessageTitle } from "@core/bundle";
-import { ConversationPreview } from "@runtime/ConversationPreview";
-import { hydrateDocumentWithAssets } from "../loaders/importer";
+import { ContentDocumentView } from "@refolio/core/content";
+import { messageToContentBlocks } from "@refolio/core/conversation-preview";
+import { hydrateContentBlocksWithAssets } from "../loaders/importer";
 import { isDesktopRuntime, openExternalUrl } from "../storage/studio-db";
-import { Badge } from "@ui/badge";
-import { Button } from "@ui/button";
-import { Input } from "@ui/input";
+import { Badge } from "@refolio/ui/components/badge";
+import { Button } from "@refolio/ui/components/button";
+import { Input } from "@refolio/ui/components/input";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 
 type SourcesViewProps = {
@@ -409,11 +410,7 @@ export function SourcesView({
                         const isPicked = activeSelectedSet ? activeSelectedSet.has(msg.id) : false;
                         const isCitedInActive = citedMessagesInActiveProject.has(`${activeSource.id}::${msg.id}`);
                         const isUser = msg.role === "user";
-                        const singleDoc = hydrateDocumentWithAssets({
-                          ...activeSource.document,
-                          title: "",
-                          messages: [msg]
-                        }, assetUrlMap);
+                        const contentBlocks = hydrateContentBlocksWithAssets(messageToContentBlocks(msg), assetUrlMap);
 
                         return (
                           <article
@@ -475,8 +472,8 @@ export function SourcesView({
                               )}
                             </div>
 
-                            <div className="studio-block-preview studio-source-message">
-                              <ConversationPreview doc={singleDoc} compact />
+                            <div className="studio-block-preview">
+                              <ContentDocumentView blocks={contentBlocks} />
                             </div>
                           </article>
                         );

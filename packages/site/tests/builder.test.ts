@@ -189,6 +189,7 @@ describe("packages/site 静态教程站编译器", () => {
 
     // Theme accent applied in CSS
     expect(fileMap.get("assets/site.css")).toContain("--site-accent: #2563eb");
+    expect(fileMap.get("assets/site.css")).toContain("--dil-text: light-dark(#0d0d0d, #ededed);");
 
     // First tutorial page content checks
     const page1Path = "physics-guide/第一章-电流与电路/电流的形成.html";

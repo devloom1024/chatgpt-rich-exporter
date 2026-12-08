@@ -1,5 +1,5 @@
+import type { ContentBlock } from "@refolio/core/content";
 import type {
-  ConversationDocument,
   ExportAsset,
   InteractiveData
 } from "@core/contracts";
@@ -97,50 +97,42 @@ function rewriteInteractiveUrls(interactive: InteractiveData, urlMap: Record<str
   return cloned;
 }
 
-export function hydrateDocumentWithAssets(
-  doc: ConversationDocument,
+export function hydrateContentBlocksWithAssets(
+  blocks: readonly ContentBlock[],
   urlMap: Record<string, string>
-): ConversationDocument {
+): readonly ContentBlock[] {
   const entries = Object.entries(urlMap);
-  if (!entries.length) return doc;
+  if (!entries.length) return blocks;
 
-  return {
-    ...doc,
-    messages: doc.messages.map((message) => ({
-      ...message,
-      blocks: message.blocks.map((block) => {
-        if (block.type === "image") {
-          const hit = urlMap[block.src] || urlMap[block.src.replace(/^\.\.?\//, "")];
-          return hit ? { ...block, src: hit } : block;
-        }
-        if (block.type === "image-gallery") {
-          return {
-            ...block,
-            images: block.images.map((img) => {
-              const hit = urlMap[img.src]
-                || urlMap[img.src.replace(/^\.\.?\//, "")]
-                || (img.assetHash ? urlMap[img.assetHash] : undefined);
-              return hit ? { ...img, src: hit } : img;
-            })
-          };
-        }
-        if (block.type === "markdown") {
-          let value = block.value;
-          for (const [path, url] of entries) {
-            if (!path.startsWith("assets/")) continue;
-            value = value.split(`./${path}`).join(url);
-            value = value.split(`../${path}`).join(url);
-            value = value.split(path).join(url);
-          }
-          return { ...block, value };
-        }
-        return block;
-      }),
-      ...(message.interactive ? { interactive: rewriteInteractiveUrls(message.interactive, urlMap) } : {})
-    })),
-    assets: doc.assets.map((asset) => ({
-      ...asset,
-      sourceUrl: asset.localPath ? urlMap[asset.localPath] || asset.sourceUrl : asset.sourceUrl
-    }))
-  };
+  return blocks.map((block) => {
+    if (block.type === "image") {
+      const hit = urlMap[block.src] || urlMap[block.src.replace(/^\.\.?\//, "")];
+      return hit ? { ...block, src: hit } : block;
+    }
+    if (block.type === "image-gallery") {
+      return {
+        ...block,
+        images: block.images.map((image) => {
+          const hit = urlMap[image.src]
+            || urlMap[image.src.replace(/^\.\.?\//, "")]
+            || (image.assetHash ? urlMap[image.assetHash] : undefined);
+          return hit ? { ...image, src: hit } : image;
+        })
+      };
+    }
+    if (block.type === "markdown") {
+      let value = block.value;
+      for (const [path, url] of entries) {
+        if (!path.startsWith("assets/")) continue;
+        value = value.split(`./${path}`).join(url);
+        value = value.split(`../${path}`).join(url);
+        value = value.split(path).join(url);
+      }
+      return { ...block, value };
+    }
+    if (block.type === "dil") {
+      return { ...block, interactive: rewriteInteractiveUrls(block.interactive, urlMap) };
+    }
+    return block;
+  });
 }

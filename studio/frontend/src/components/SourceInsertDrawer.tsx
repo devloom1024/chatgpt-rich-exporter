@@ -12,9 +12,9 @@ import {
 } from "lucide-react";
 import type { SourceConversation, StudioProject } from "@core/contracts";
 import { extractMessageTitle } from "@core/bundle";
-import { Badge } from "@ui/badge";
-import { Button } from "@ui/button";
-import { Input } from "@ui/input";
+import { Badge } from "@refolio/ui/components/badge";
+import { Button } from "@refolio/ui/components/button";
+import { Input } from "@refolio/ui/components/input";
 
 type SourceInsertDrawerProps = {
   sources: SourceConversation[];

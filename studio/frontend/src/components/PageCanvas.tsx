@@ -30,22 +30,22 @@ import type {
   StudioProject
 } from "@core/contracts";
 import {
-  pageBlockToPreviewMessage,
+  pageBlockToContentBlocks,
   type NewPageBlockDraft
 } from "@core/project";
-import { ConversationPreview } from "@runtime/ConversationPreview";
-import { hydrateDocumentWithAssets } from "../loaders/importer";
-import { Badge } from "@ui/badge";
-import { Button } from "@ui/button";
+import { ContentDocumentView } from "@refolio/core/content";
+import { hydrateContentBlocksWithAssets } from "../loaders/importer";
+import { Badge } from "@refolio/ui/components/badge";
+import { Button } from "@refolio/ui/components/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger
-} from "@ui/dropdown-menu";
-import { Separator } from "@ui/separator";
-import { Textarea } from "@ui/textarea";
+} from "@refolio/ui/components/dropdown-menu";
+import { Separator } from "@refolio/ui/components/separator";
+import { Textarea } from "@refolio/ui/components/textarea";
 
 type PageCanvasProps = {
   project: StudioProject;
@@ -339,20 +339,7 @@ export function PageCanvas({
                 const isHidden = block.included === false;
                 const kindLabel = BLOCK_KIND_LABELS[block.kind];
                 const origin = block.origin;
-                const srcConv = origin ? sources[origin.conversationId] : undefined;
-
-                const previewMsg = pageBlockToPreviewMessage(block, 0, activeSection);
-                const singleBlockDoc = previewMsg
-                  ? hydrateDocumentWithAssets({
-                    id: block.id,
-                    title: "",
-                    sourceUrl: srcConv?.document.sourceUrl || "",
-                    source: srcConv?.document.source || "none",
-                    messages: [previewMsg],
-                    assets: srcConv?.document.assets || [],
-                    metadata: { messageCount: 1 }
-                  }, assetUrlMap)
-                  : null;
+                const contentBlocks = hydrateContentBlocksWithAssets(pageBlockToContentBlocks(block), assetUrlMap);
 
                 return (
                   <div
@@ -552,8 +539,8 @@ export function PageCanvas({
                         />
                       ) : (
                         <div className={`studio-block-preview ${isHidden ? "opacity-45 grayscale" : ""}`}>
-                          {singleBlockDoc ? (
-                            <ConversationPreview doc={singleBlockDoc} compact />
+                          {contentBlocks.length > 0 ? (
+                            <ContentDocumentView blocks={contentBlocks} />
                           ) : (
                             <div className="py-1 text-xs text-muted-foreground">空白内容块</div>
                           )}
