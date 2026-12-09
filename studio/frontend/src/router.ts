@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 
-export type StudioView = "projects" | "editor" | "sources" | "site" | "settings";
+export type StudioView = "projects" | "create-project" | "project-details" | "editor" | "sources" | "site" | "settings";
 
 export type StudioRoute =
   | { view: "projects" }
+  | { view: "create-project"; sourceIds?: string[] }
+  | { view: "project-details"; projectId: string }
   | { view: "editor"; projectId: string }
   | { view: "sources"; sourceId?: string }
   | { view: "site" }
@@ -24,7 +26,12 @@ export function parseStudioHash(hash: string): StudioRoute {
   });
 
   const [head, second] = parts;
+  if (head === "create-project") {
+    const sourceIds = parts.slice(1);
+    return sourceIds.length ? { view: "create-project", sourceIds } : { view: "create-project" };
+  }
   if (head === "projects" && second) {
+    if (parts[2] === "details") return { view: "project-details", projectId: second };
     return { view: "editor", projectId: second };
   }
   if (head === "sources") {
@@ -43,6 +50,10 @@ export function formatStudioHash(route: StudioRoute): string {
   switch (route.view) {
     case "projects":
       return "#/projects";
+    case "create-project":
+      return ["#/create-project", ...(route.sourceIds || []).map(encodeURIComponent)].join("/");
+    case "project-details":
+      return `#/projects/${encodeURIComponent(route.projectId)}/details`;
     case "editor":
       return `#/projects/${encodeURIComponent(route.projectId)}`;
     case "sources":
@@ -58,6 +69,10 @@ export function getRouteDocumentTitle(route: StudioRoute, activeProjectTitle?: s
   switch (route.view) {
     case "projects":
       return "项目库 | Refolio Studio";
+    case "create-project":
+      return "新建项目 | Refolio Studio";
+    case "project-details":
+      return "项目资料 | Refolio Studio";
     case "editor":
       return activeProjectTitle ? `${activeProjectTitle} | Refolio Studio` : "项目编辑 | Refolio Studio";
     case "sources":

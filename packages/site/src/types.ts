@@ -61,6 +61,7 @@ export type CompiledSiteProject = {
   id: string;
   title: string;
   description?: string;
+  logoPath?: string;
   slug: string;
   tags: string[];
   updatedAt: string;

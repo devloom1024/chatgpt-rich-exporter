@@ -1,4 +1,4 @@
-import { DEFAULT_SITE_CONFIG, type ExportAsset, type SiteConfig, type SourceConversation, type StudioProject } from "@core/contracts";
+import { DEFAULT_SITE_CONFIG, type ExportAsset, type ProjectLogo, type SiteConfig, type SourceConversation, type StudioProject } from "@core/contracts";
 
 const LAST_PROJECT_KEY = "refolio-last-project-id-v3";
 const REMOTE_TOKEN_KEY = "refolio-remote-token-v1";
@@ -320,6 +320,25 @@ export async function uploadImageAssetFile(file: File): Promise<{
   });
   if (!res.ok) throw new Error(`图片上传失败 (${res.status})`);
   return { src: localPath, assetHash: hash };
+}
+
+export async function prepareProjectLogoFile(file: File): Promise<File> {
+  if (file.size > 2 * 1024 * 1024) throw new Error("项目 Logo 不能超过 2 MB。");
+  const header = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+  const startsWith = (signature: number[], offset = 0) => signature.every((byte, index) => header[index + offset] === byte);
+  if (startsWith([137, 80, 78, 71, 13, 10, 26, 10])) return new File([file], "logo.png", { type: "image/png" });
+  if (startsWith([255, 216, 255])) return new File([file], "logo.jpg", { type: "image/jpeg" });
+  if (startsWith([82, 73, 70, 70]) && startsWith([87, 69, 66, 80], 8)) {
+    return new File([file], "logo.webp", { type: "image/webp" });
+  }
+  throw new Error("请选择 PNG、JPEG 或 WebP 图片。");
+}
+
+export async function saveProjectLogoFile(file: File): Promise<ProjectLogo> {
+  const image = await prepareProjectLogoFile(file);
+  const { assetHash, dataUrl } = await uploadImageAssetFile(image);
+  if (!assetHash) throw new Error("无法保存项目 Logo。");
+  return { assetHash, mime: image.type as ProjectLogo["mime"], ...(dataUrl ? { dataUrl } : {}) };
 }
 
 export async function loadStudioSnapshot(): Promise<{

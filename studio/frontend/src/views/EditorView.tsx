@@ -1,21 +1,8 @@
-import { useMemo } from "react";
-import {
-  AlertCircle,
-  ChevronRight,
-  Download,
-  Library,
-  Loader2,
-  PanelLeft,
-  PanelLeftClose,
-  SlidersHorizontal
-} from "lucide-react";
+import { useEffect, useId, useMemo, useRef } from "react";
 import type { PageBlock, SourceConversation, StudioProject } from "@core/contracts";
 import { countProjectStats, findPageInProject, type NewPageBlockDraft } from "@core/project";
-import { Button } from "@refolio/ui/components/button";
-import { Kbd } from "@refolio/ui/components/kbd";
-import { Separator } from "@refolio/ui/components/separator";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@refolio/ui/components/tooltip";
 import { BlockInspector } from "../components/BlockInspector";
+import { EditorToolbar } from "../components/EditorToolbar";
 import { OutlineSidebar } from "../components/OutlineSidebar";
 import { PageCanvas } from "../components/PageCanvas";
 import { SourceInsertDrawer } from "../components/SourceInsertDrawer";
@@ -28,14 +15,14 @@ type EditorViewProps = {
   activePageId: string | null;
   editingBlockRef: { pageId: string; blockId: string } | null;
   rightPanelMode: "closed" | "inspector" | "insert-sources";
-  hideHiddenBlocks: boolean;
-  outlineOpen: boolean;
   saveState: "idle" | "saving" | "saved" | "error";
   lastSavedAt: Date | null;
+  hideHiddenBlocks: boolean;
+  outlineOpen: boolean;
   onToggleOutline: () => void;
   onChangeRightPanelMode: (mode: "closed" | "inspector" | "insert-sources") => void;
+  onOpenExportModal: () => void;
   onToggleHideHidden: () => void;
-  onRenameProject: (title: string) => void;
   onSelectPage: (pageId: string) => void;
   onSelectBlock: (pageId: string, blockId: string) => void;
   onEditBlock: (pageId: string, blockId: string) => void;
@@ -64,16 +51,9 @@ type EditorViewProps = {
   onAddMessageToCurrentPage: (source: SourceConversation, messageId: string) => void;
   onAddMessageAsNewPage: (source: SourceConversation, messageId: string) => void;
   onOpenQuickInit: (initialSourceIds?: string[]) => void;
-  onOpenExportModal: () => void;
   onOpenSourceInLibrary: (sourceId?: string) => void;
   onTriggerImport: () => void;
 };
-
-function formatSavedTime(date: Date): string {
-  const hh = String(date.getHours()).padStart(2, "0");
-  const mm = String(date.getMinutes()).padStart(2, "0");
-  return `${hh}:${mm}`;
-}
 
 export function EditorView({
   project,
@@ -83,12 +63,13 @@ export function EditorView({
   activePageId,
   editingBlockRef,
   rightPanelMode,
-  hideHiddenBlocks,
-  outlineOpen,
   saveState,
   lastSavedAt,
+  hideHiddenBlocks,
+  outlineOpen,
   onToggleOutline,
   onChangeRightPanelMode,
+  onOpenExportModal,
   onToggleHideHidden,
   onSelectPage,
   onSelectBlock,
@@ -118,12 +99,15 @@ export function EditorView({
   onAddMessageToCurrentPage,
   onAddMessageAsNewPage,
   onOpenQuickInit,
-  onOpenExportModal,
   onOpenSourceInLibrary,
   onTriggerImport
 }: EditorViewProps) {
-  const stats = useMemo(() => countProjectStats(project), [project]);
   const activePair = useMemo(() => findPageInProject(project, activePageId), [project, activePageId]);
+  const canExport = useMemo(() => countProjectStats(project).includedPages > 0, [project]);
+  const panelId = useId();
+  const inspectorButtonRef = useRef<HTMLButtonElement>(null);
+  const sourcesButtonRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
 
   const activeEditingBlock = useMemo(() => {
     if (!editingBlockRef) return undefined;
@@ -132,160 +116,102 @@ export function EditorView({
     return blk ? { pageId: editingBlockRef.pageId, block: blk } : undefined;
   }, [project, editingBlockRef]);
 
+  useEffect(() => {
+    const panel = panelRef.current;
+    if (panel && getComputedStyle(panel).position === "absolute") {
+      panel.focus({ preventScroll: true });
+    }
+  }, [rightPanelMode]);
+
+  const closeRightPanel = () => {
+    if (panelRef.current?.contains(document.activeElement)) {
+      const trigger = rightPanelMode === "inspector" ? inspectorButtonRef : sourcesButtonRef;
+      trigger.current?.focus();
+    }
+    onChangeRightPanelMode("closed");
+  };
+
+  const rightPanel = rightPanelMode !== "closed" && (
+    <div
+      id={panelId}
+      ref={panelRef}
+      tabIndex={-1}
+      role="region"
+      aria-label={rightPanelMode === "inspector" ? "块属性" : "插入素材"}
+      className="studio-editor-panel min-h-0 min-w-0 border-s border-(--studio-chrome-border) bg-background outline-none"
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || event.defaultPrevented || !event.currentTarget.contains(event.target as Node)) return;
+        event.preventDefault();
+        closeRightPanel();
+      }}
+    >
+      {rightPanelMode === "inspector" ? (
+        <BlockInspector
+          sources={sourcesList}
+          assetUrlMap={assetUrlMap}
+          editingBlock={activeEditingBlock}
+          onClose={closeRightPanel}
+          onOpenSourceInLibrary={(sourceId) => onOpenSourceInLibrary(sourceId)}
+          onUpdateBlock={onUpdateBlock}
+          onRestoreBlock={onRestoreBlock}
+          onSplitMarkdownBlock={onSplitMarkdownBlock}
+          onSplitGalleryBlock={onSplitGalleryBlock}
+          onConvertBlockToEditable={onConvertBlockToEditable}
+        />
+      ) : (
+        <SourceInsertDrawer
+          sources={sourcesList}
+          currentProject={project}
+          activePageId={activePageId}
+          onClose={closeRightPanel}
+          onOpenFullLibrary={(sourceId) => onOpenSourceInLibrary(sourceId)}
+          onQuickCreateSectionFromSource={(src) => onOpenQuickInit([src.id])}
+          onAddMessageToCurrentPage={onAddMessageToCurrentPage}
+          onAddMessageAsNewPage={onAddMessageAsNewPage}
+        />
+      )}
+    </div>
+  );
+
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
-      {/* Slim Editor Toolbar (40px): Breadcrumb + quiet save indicator + primary actions */}
-      <div className="relative z-10 flex h-10 w-full shrink-0 items-center justify-between gap-3 border-b border-border bg-background px-3">
-        <div className="flex min-w-0 flex-1 items-center gap-1.5">
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  className="text-muted-foreground hover:text-foreground"
-                  onClick={onToggleOutline}
-                  aria-label={outlineOpen ? "收起目录" : "展开目录"}
-                />
-              }
-            >
-              {outlineOpen ? <PanelLeftClose className="size-4" aria-hidden="true" /> : <PanelLeft className="size-4" aria-hidden="true" />}
-            </TooltipTrigger>
-            <TooltipContent side="bottom">
-              <span>{outlineOpen ? "收起目录" : "展开目录"}</span>
-              <Kbd>⌘\</Kbd>
-            </TooltipContent>
-          </Tooltip>
-
-          {/* Location breadcrumb (replaces duplicated project title) */}
-          <nav aria-label="当前页面位置" className="flex min-w-0 items-center gap-1 text-xs">
-            {activePair ? (
-              <>
-                <span className="max-w-44 truncate text-muted-foreground">
-                  {activePair.section.title}
-                </span>
-                <ChevronRight className="size-3 shrink-0 text-muted-foreground/60" aria-hidden="true" />
-                <span className="max-w-72 truncate font-medium text-foreground">
-                  {activePair.page.title || "未命名页面"}
-                </span>
-              </>
-            ) : (
-              <span className="truncate text-muted-foreground">
-                {project.title || "未命名项目"}
-              </span>
-            )}
-          </nav>
-
-          {/* Quiet save status indicator */}
-          {saveState !== "idle" && (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <span className="ml-1 hidden shrink-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground tabular-nums sm:inline-flex" />
-                }
-              >
-                {saveState === "saving" && (
-                  <>
-                    <Loader2 className="size-3 motion-safe:animate-spin text-muted-foreground" aria-hidden="true" />
-                    <span>保存中…</span>
-                  </>
-                )}
-                {saveState === "saved" && (
-                  <>
-                    <span className="size-1.5 rounded-full bg-primary" aria-hidden="true" />
-                    <span>{lastSavedAt ? `${formatSavedTime(lastSavedAt)} 已保存` : "已保存"}</span>
-                  </>
-                )}
-                {saveState === "error" && (
-                  <>
-                    <AlertCircle className="size-3 text-destructive" aria-hidden="true" />
-                    <span className="text-destructive">保存失败</span>
-                  </>
-                )}
-              </TooltipTrigger>
-              {lastSavedAt && (
-                <TooltipContent side="bottom">
-                  最近保存于 {lastSavedAt.toLocaleString()}
-                </TooltipContent>
-              )}
-            </Tooltip>
-          )}
-        </div>
-
-        {/* Right: Quiet ghost tools + single Bookcloth Primary CTA */}
-        <div className="flex shrink-0 items-center gap-1">
-          <Button
-            variant={rightPanelMode === "insert-sources" ? "secondary" : "ghost"}
-            size="sm"
-            className={`h-7 gap-1.5 px-2.5 text-xs ${
-              rightPanelMode === "insert-sources" ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:text-foreground"
-            }`}
-            onClick={() =>
-              onChangeRightPanelMode(rightPanelMode === "insert-sources" ? "closed" : "insert-sources")
-            }
-          >
-            <Library className="size-3.5" aria-hidden="true" />
-            <span>插入素材</span>
-            {sourcesList.length > 0 && (
-              <span className="rounded bg-muted px-1.5 py-0 text-[10px] font-medium text-muted-foreground tabular-nums">
-                {sourcesList.length}
-              </span>
-            )}
-          </Button>
-
-          <Button
-            variant={rightPanelMode === "inspector" ? "secondary" : "ghost"}
-            size="sm"
-            className={`h-7 gap-1.5 px-2.5 text-xs ${
-              rightPanelMode === "inspector" ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:text-foreground"
-            }`}
-            onClick={() =>
-              onChangeRightPanelMode(rightPanelMode === "inspector" ? "closed" : "inspector")
-            }
-          >
-            <SlidersHorizontal className="size-3.5" aria-hidden="true" />
-            <span className="hidden sm:inline">块属性</span>
-          </Button>
-
-          <Separator orientation="vertical" className="mx-1 h-4" />
-
-          <Button
-            variant="default"
-            size="sm"
-            className="h-7 gap-1.5 px-3 text-xs"
-            disabled={stats.includedPages === 0}
-            onClick={onOpenExportModal}
-          >
-            <Download className="size-3.5" aria-hidden="true" />
-            <span>导出</span>
-          </Button>
-        </div>
-      </div>
-
-      {/* Focused Three-Pane Editor Interior */}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-        {outlineOpen && (
-          <OutlineSidebar
-            project={project}
-            activePageId={activePageId}
-            sourceCount={sourcesList.length}
-            onSelectPage={onSelectPage}
-            onAddSection={onAddSection}
-            onRenameSection={onRenameSection}
-            onToggleSectionCollapsed={onToggleSectionCollapsed}
-            onReorderSection={onReorderSection}
-            onDeleteSection={onDeleteSection}
-            onAddPage={onAddPage}
-            onRenamePage={onRenamePage}
-            onTogglePageIncluded={onTogglePageIncluded}
-            onDeletePage={onDeletePage}
-            onMovePage={onMovePage}
-            onMergePageIntoPrev={onMergePageIntoPrev}
-            onOpenQuickInit={() => onOpenQuickInit()}
-          />
-        )}
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+        <OutlineSidebar
+          open={outlineOpen}
+          onToggle={onToggleOutline}
+          project={project}
+          activePageId={activePageId}
+          sourceCount={sourcesList.length}
+          onSelectPage={onSelectPage}
+          onAddSection={onAddSection}
+          onRenameSection={onRenameSection}
+          onToggleSectionCollapsed={onToggleSectionCollapsed}
+          onReorderSection={onReorderSection}
+          onDeleteSection={onDeleteSection}
+          onAddPage={onAddPage}
+          onRenamePage={onRenamePage}
+          onTogglePageIncluded={onTogglePageIncluded}
+          onDeletePage={onDeletePage}
+          onMovePage={onMovePage}
+          onMergePageIntoPrev={onMergePageIntoPrev}
+          onOpenQuickInit={() => onOpenQuickInit()}
+        />
 
         <PageCanvas
+          actions={
+            <EditorToolbar
+              rightPanelMode={rightPanelMode}
+              rightPanelId={panelId}
+              sourcesButtonRef={sourcesButtonRef}
+              inspectorButtonRef={inspectorButtonRef}
+              saveState={saveState}
+              lastSavedAt={lastSavedAt}
+              canExport={canExport}
+              onChangeRightPanelMode={onChangeRightPanelMode}
+              onOpenExportModal={onOpenExportModal}
+            />
+          }
+          rightPanel={rightPanel}
           project={project}
           activeSection={activePair?.section}
           activePage={activePair?.page}
@@ -309,34 +235,6 @@ export function EditorView({
           onOpenQuickInit={() => onOpenQuickInit()}
           onTriggerImport={onTriggerImport}
         />
-
-        {rightPanelMode === "inspector" && (
-          <BlockInspector
-            sources={sourcesList}
-            assetUrlMap={assetUrlMap}
-            editingBlock={activeEditingBlock}
-            onClose={() => onChangeRightPanelMode("closed")}
-            onOpenSourceInLibrary={(sourceId) => onOpenSourceInLibrary(sourceId)}
-            onUpdateBlock={onUpdateBlock}
-            onRestoreBlock={onRestoreBlock}
-            onSplitMarkdownBlock={onSplitMarkdownBlock}
-            onSplitGalleryBlock={onSplitGalleryBlock}
-            onConvertBlockToEditable={onConvertBlockToEditable}
-          />
-        )}
-
-        {rightPanelMode === "insert-sources" && (
-          <SourceInsertDrawer
-            sources={sourcesList}
-            currentProject={project}
-            activePageId={activePageId}
-            onClose={() => onChangeRightPanelMode("closed")}
-            onOpenFullLibrary={(sourceId) => onOpenSourceInLibrary(sourceId)}
-            onQuickCreateSectionFromSource={(src) => onOpenQuickInit([src.id])}
-            onAddMessageToCurrentPage={onAddMessageToCurrentPage}
-            onAddMessageAsNewPage={onAddMessageAsNewPage}
-          />
-        )}
       </div>
     </div>
   );

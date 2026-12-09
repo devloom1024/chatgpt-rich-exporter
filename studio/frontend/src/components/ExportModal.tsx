@@ -62,7 +62,7 @@ export function ExportModal({
   onExport,
   onClose
 }: ExportModalProps) {
-  const [format, setFormat] = useState<ExportFormat>("html-package");
+  const [format, setFormat] = useState<ExportFormat>(pageCount > 0 ? "html-package" : "source-package");
   const [splitMode, setSplitMode] = useState<ExportSplitMode>(
     initialSettings.splitMode === "single" || initialSettings.splitMode === "per-section"
       ? initialSettings.splitMode
@@ -96,7 +96,7 @@ export function ExportModal({
           <div className="space-y-2">
             <div className="font-semibold text-foreground">1. 选择导出格式</div>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" role="group" aria-label="导出格式">
-              {FORMAT_CARDS.map((card) => (
+              {FORMAT_CARDS.filter((card) => pageCount > 0 || card.id === "source-package").map((card) => (
                 <button
                   key={card.id}
                   type="button"

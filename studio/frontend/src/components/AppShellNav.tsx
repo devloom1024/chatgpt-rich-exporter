@@ -17,7 +17,6 @@ type AppShellNavProps = {
   backendMode: StudioBackendMode;
   projectCount: number;
   sourceCount: number;
-  sitePublished: boolean;
   pendingPairCount: number;
   needsRemoteToken: boolean;
   onActivateProjectsDomain: () => void;
@@ -38,7 +37,6 @@ export function AppShellNav({
   backendMode,
   projectCount,
   sourceCount,
-  sitePublished,
   pendingPairCount,
   needsRemoteToken,
   onActivateProjectsDomain,
@@ -46,15 +44,14 @@ export function AppShellNav({
   onTriggerImport
 }: AppShellNavProps) {
   const settingsAlertCount = pendingPairCount + (needsRemoteToken ? 1 : 0);
-  const inProjectsDomain = route.view === "projects" || route.view === "editor";
+  const inProjectsDomain = route.view === "projects" || route.view === "editor" || route.view === "create-project" || route.view === "project-details";
 
   return (
     <aside
       aria-label="主功能导航"
-      className="flex h-full w-14 shrink-0 flex-col items-center border-r border-sidebar-border bg-sidebar text-sidebar-foreground select-none"
+      className="flex h-full w-14 shrink-0 flex-col items-center bg-sidebar text-sidebar-foreground select-none"
     >
-      {/* Top 40px bar: aligns with every view's h-10 header */}
-      <div className="wails-drag-bar flex h-10 w-full shrink-0 items-center justify-center">
+      <div className="wails-drag-bar flex h-12 w-full shrink-0 items-center justify-center">
         {!macDesktop && (
           <Tooltip>
             <TooltipTrigger
@@ -109,7 +106,7 @@ export function AppShellNav({
                 type="button"
                 aria-current={route.view === "sources" ? "page" : undefined}
                 onClick={() => onNavigate({ view: "sources" })}
-                className={`relative flex w-11 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg py-1.5 transition-colors active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring ${
+                className={`flex w-11 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg py-1.5 transition-colors active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring ${
                   route.view === "sources"
                     ? "bg-accent text-primary"
                     : "text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground"
@@ -119,14 +116,6 @@ export function AppShellNav({
           >
             <Library className="size-[17px] stroke-[1.75]" aria-hidden="true" />
             <span className="text-[10px] font-medium leading-3 tracking-[0.01em]">素材</span>
-            {sourceCount > 0 && (
-              <span
-                className="absolute right-0.5 top-0.5 rounded-full bg-background/90 px-1 text-[9px] font-semibold leading-3.5 text-muted-foreground tabular-nums ring-1 ring-border"
-                aria-hidden="true"
-              >
-                {sourceCount > 99 ? "99+" : sourceCount}
-              </span>
-            )}
           </TooltipTrigger>
           <TooltipContent side="right">
             <span>全局素材库 ({sourceCount})</span>
@@ -141,7 +130,7 @@ export function AppShellNav({
                 type="button"
                 aria-current={route.view === "site" ? "page" : undefined}
                 onClick={() => onNavigate({ view: "site" })}
-                className={`relative flex w-11 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg py-1.5 transition-colors active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring ${
+                className={`flex w-11 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg py-1.5 transition-colors active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring ${
                   route.view === "site"
                     ? "bg-accent text-primary"
                     : "text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground"
@@ -151,12 +140,6 @@ export function AppShellNav({
           >
             <Globe className="size-[17px] stroke-[1.75]" aria-hidden="true" />
             <span className="text-[10px] font-medium leading-3 tracking-[0.01em]">站点</span>
-            {sitePublished && (
-              <span
-                className="absolute right-1.5 top-1.5 size-1.5 rounded-full bg-primary ring-2 ring-sidebar"
-                aria-hidden="true"
-              />
-            )}
           </TooltipTrigger>
           <TooltipContent side="right">
             <span>站点与发布</span>

@@ -16,6 +16,7 @@ import { isMacDesktop, useStudioStore } from "./state/useStudioStore";
 import { isDesktopRuntime, openExternalUrl } from "./storage/studio-db";
 import { EditorView } from "./views/EditorView";
 import { ProjectsView } from "./views/ProjectsView";
+import { ProjectDetailsView } from "./views/ProjectDetailsView";
 import { SettingsView } from "./views/SettingsView";
 import { SiteView } from "./views/SiteView";
 import { SourcesView } from "./views/SourcesView";
@@ -27,6 +28,10 @@ export function App() {
   const [dragging, setDragging] = useState(false);
   const [quickTokenInput, setQuickTokenInput] = useState("");
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const detailsProject = route.view === "project-details"
+    ? store.projects.find((project) => project.id === route.projectId)
+    : undefined;
 
   const macDesktop = isMacDesktop();
 
@@ -105,7 +110,7 @@ export function App() {
     <TooltipProvider delay={350}>
       <style>{`@layer content-preview {\n${DIL_CONTENT_CSS}\n${CONTENT_BLOCK_CSS}\n}`}</style>
       <div
-        className="relative flex h-screen w-full overflow-hidden bg-sidebar text-foreground"
+        className="studio-window relative flex h-screen w-full overflow-hidden bg-sidebar text-foreground"
         onDragOver={(e) => {
           const isFiles = Array.from(e.dataTransfer?.types || []).includes("Files");
           if (!isFiles) return;
@@ -127,6 +132,7 @@ export function App() {
           if (e.dataTransfer.files?.length) void store.handleFiles(e.dataTransfer.files);
         }}
       >
+        {macDesktop && <div aria-hidden="true" className="studio-window-drag-strip wails-drag-bar" />}
         {/* Global hidden file input */}
         <input
           ref={fileInputRef}
@@ -148,7 +154,6 @@ export function App() {
           backendMode={store.backendMode}
           projectCount={store.projects.length}
           sourceCount={store.sourcesList.length}
-          sitePublished={Boolean(store.sitePublishStatus?.published)}
           pendingPairCount={store.pendingPairs.length}
           needsRemoteToken={store.needsRemoteToken}
           onActivateProjectsDomain={store.activateProjectsDomain}
@@ -157,22 +162,18 @@ export function App() {
         />
 
         {/* Right Primary Column: Active Domain Content */}
-        <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
+        <main className="studio-workspace flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
           {/* Projects Domain Top Multi-Project Tab Bar (All Projects + Open Project Tabs) */}
           {(route.view === "projects" || route.view === "editor") && (
             <ProjectsTabBar
               macDesktop={macDesktop}
               activeTab={route.view === "editor" ? route.projectId : "all"}
-              totalProjectCount={store.projects.length}
               openProjects={store.openProjects}
-              sourceCount={store.sourcesList.length}
               onSelectAllProjects={store.activateAllProjectsTab}
               onSelectProjectTab={(projectId) => store.openProjectInEditor(projectId)}
               onCloseProjectTab={store.closeProjectTab}
               onRenameProject={store.handleRenameProject}
-              onCreateNewProject={() => { void store.handleCreateNewProject(); }}
-              onOpenQuickInitNewProject={() => store.setQuickInitTarget({ mode: "new-project" })}
-              onTriggerImport={triggerImport}
+              onCreateNewProject={() => navigate({ view: "create-project" })}
             />
           )}
           {/* Remote Studio quick auth bar (when unauthenticated outside Settings) */}
@@ -242,16 +243,38 @@ export function App() {
           {route.view === "projects" && (
             <ProjectsView
               projects={store.projects}
-              openProjectIds={store.openProjects.map((p) => p.id)}
-              sourceCount={store.sourcesList.length}
-              onOpenProject={(projectId) => store.openProjectInEditor(projectId)}
-              onCreateNewProject={() => { void store.handleCreateNewProject(); }}
-              onOpenQuickInitNewProject={() => store.setQuickInitTarget({ mode: "new-project" })}
-              onRenameProject={store.handleRenameProject}
+              onOpenProject={store.openProjectInEditor}
+              onCreateNewProject={() => navigate({ view: "create-project" })}
+              onEditProjectDetails={(projectId) => navigate({ view: "project-details", projectId })}
               onDeleteProject={(projectId) => { void store.handleDeleteProject(projectId); }}
-              onExportProject={(projectId) => store.setExportTargetProjectId(projectId)}
-              onTriggerImport={triggerImport}
-              onOpenSources={() => navigate({ view: "sources" })}
+              onExportProject={store.setExportTargetProjectId}
+            />
+          )}
+
+          {route.view === "create-project" && (
+            <ProjectDetailsView
+              key={JSON.stringify(route.sourceIds || [])}
+              macDesktop={macDesktop}
+              sources={store.sourcesList}
+              sourceIds={route.sourceIds}
+              onSave={store.handleCreateNewProject}
+              onCancel={() => navigate(route.sourceIds?.length === 1
+                ? { view: "sources", sourceId: route.sourceIds[0] }
+                : { view: "projects" })}
+            />
+          )}
+
+          {detailsProject && (
+            <ProjectDetailsView
+              key={detailsProject.id}
+              macDesktop={macDesktop}
+              project={detailsProject}
+              sources={store.sourcesList}
+              onSave={async (details) => {
+                await store.saveProjectDetails(detailsProject.id, details);
+                navigate({ view: "projects" });
+              }}
+              onCancel={() => navigate({ view: "projects" })}
             />
           )}
 
@@ -268,12 +291,11 @@ export function App() {
               onTriggerImport={triggerImport}
               onExportSourcesPack={store.handleExportSourcesPack}
               onCreateProjectFromSource={(src) =>
-                store.setQuickInitTarget({ mode: "new-project", initialSourceIds: [src.id] })
+                navigate({ view: "create-project", sourceIds: [src.id] })
               }
               onAppendSourceToActiveProject={(src) => {
                 if (!store.activeProject) return;
                 store.setQuickInitTarget({
-                  mode: "append-project",
                   projectId: store.activeProject.id,
                   initialSourceIds: [src.id]
                 });
@@ -300,14 +322,14 @@ export function App() {
               activePageId={store.activePageId}
               editingBlockRef={store.editingBlockRef}
               rightPanelMode={store.rightPanelMode}
-              hideHiddenBlocks={store.hideHiddenBlocks}
-              outlineOpen={store.outlineOpen}
               saveState={store.saveState}
               lastSavedAt={store.lastSavedAt}
+              hideHiddenBlocks={store.hideHiddenBlocks}
+              outlineOpen={store.outlineOpen}
               onToggleOutline={() => store.setOutlineOpen((v) => !v)}
               onChangeRightPanelMode={store.setRightPanelMode}
+              onOpenExportModal={() => store.setExportTargetProjectId(route.projectId)}
               onToggleHideHidden={() => store.setHideHiddenBlocks((v) => !v)}
-              onRenameProject={(title) => store.handleRenameProject(store.activeProject!.id, title)}
               onSelectPage={(pageId) => store.setActivePageId(store.activeProject!.id, pageId)}
               onSelectBlock={(pageId, blockId) => store.setEditingBlockRef({ pageId, blockId })}
               onEditBlock={(pageId, blockId) => {
@@ -344,12 +366,10 @@ export function App() {
               }
               onOpenQuickInit={(initialSourceIds) =>
                 store.setQuickInitTarget({
-                  mode: "append-project",
                   projectId: store.activeProject!.id,
                   initialSourceIds
                 })
               }
-              onOpenExportModal={() => store.setExportTargetProjectId(store.activeProject!.id)}
               onOpenSourceInLibrary={(sourceId) => navigate({ view: "sources", sourceId })}
               onTriggerImport={triggerImport}
             />
@@ -394,7 +414,6 @@ export function App() {
           <QuickInitModal
             sources={store.sourcesList}
             initialSelectedIds={store.quickInitTarget.initialSourceIds}
-            mode={store.quickInitTarget.mode}
             onConfirm={(selected, options) => { void store.handleQuickInitConfirm(selected, options); }}
             onClose={() => store.setQuickInitTarget(null)}
           />

@@ -12,6 +12,9 @@ describe("Studio Hash 路由解析与格式化", () => {
   it("正确解析并往返格式化所有多视图路由", () => {
     const routes = [
       { view: "projects" as const },
+      { view: "create-project" as const },
+      { view: "create-project" as const, sourceIds: ["src/with space", "另一个会话"] },
+      { view: "project-details" as const, projectId: "proj/with space" },
       { view: "editor" as const, projectId: "proj-123" },
       { view: "sources" as const },
       { view: "sources" as const, sourceId: "src/with space" },
@@ -27,6 +30,8 @@ describe("Studio Hash 路由解析与格式化", () => {
 
   it("按视图生成唯一页面标题", () => {
     expect(getRouteDocumentTitle({ view: "projects" })).toBe("项目库 | Refolio Studio");
+    expect(getRouteDocumentTitle({ view: "create-project" })).toBe("新建项目 | Refolio Studio");
+    expect(getRouteDocumentTitle({ view: "project-details", projectId: "p1" })).toBe("项目资料 | Refolio Studio");
     expect(getRouteDocumentTitle({ view: "editor", projectId: "p1" }, "量子力学导论")).toBe("量子力学导论 | Refolio Studio");
     expect(getRouteDocumentTitle({ view: "sources" })).toBe("全局素材库 | Refolio Studio");
     expect(getRouteDocumentTitle({ view: "site" })).toBe("站点与发布 | Refolio Studio");

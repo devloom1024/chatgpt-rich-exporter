@@ -1,26 +1,27 @@
-import { useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   Archive,
+  ArrowLeft,
   ExternalLink,
-  FilePlus2,
-  FolderKanban,
   Library,
+  MoreHorizontal,
   Plus,
   Search,
-  Sparkles,
-  Trash2,
-  Upload
+  Trash2
 } from "lucide-react";
 import type { SourceConversation, StudioProject } from "@core/contracts";
 import { extractMessageTitle } from "@core/bundle";
 import { ContentDocumentView } from "@refolio/core/content";
 import { messageToContentBlocks } from "@refolio/core/conversation-preview";
 import { hydrateContentBlocksWithAssets } from "../loaders/importer";
-import { isDesktopRuntime, openExternalUrl } from "../storage/studio-db";
 import { Badge } from "@refolio/ui/components/badge";
 import { Button } from "@refolio/ui/components/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@refolio/ui/components/dropdown-menu";
 import { Input } from "@refolio/ui/components/input";
+import { ToggleGroup, ToggleGroupItem } from "@refolio/ui/components/toggle-group";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@refolio/ui/components/tooltip";
 import { ConfirmDialog } from "../components/ConfirmDialog";
+import { cn } from "../lib/utils";
 
 type SourcesViewProps = {
   macDesktop: boolean;
@@ -66,6 +67,11 @@ export function SourcesView({
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>("all");
   const [messageFilter, setMessageFilter] = useState<MessageFilter>("all");
   const [pendingDelete, setPendingDelete] = useState<{ source: SourceConversation; refCount: number } | null>(null);
+  const [showListOnNarrow, setShowListOnNarrow] = useState(!selectedSourceId);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const backRef = useRef<HTMLButtonElement>(null);
+  const readerRef = useRef<HTMLElement>(null);
+  const previousShowListOnNarrow = useRef(showListOnNarrow);
 
   const referencingProjectsBySource = useMemo(() => {
     const map = new Map<string, StudioProject[]>();
@@ -127,114 +133,115 @@ export function SourcesView({
     () => (activeSource?.selectedMessageIds?.length ? new Set(activeSource.selectedMessageIds) : null),
     [activeSource]
   );
+  const currentMessageFilter = messageFilter === "picked" && !activeSelectedSet ? "all" : messageFilter;
+  const activeSourceId = activeSource?.id;
+
+  useEffect(() => {
+    if (readerRef.current) readerRef.current.scrollTop = 0;
+  }, [activeSourceId]);
+
+  useLayoutEffect(() => {
+    if (previousShowListOnNarrow.current === showListOnNarrow) return;
+    previousShowListOnNarrow.current = showListOnNarrow;
+    const target = showListOnNarrow ? searchRef.current : backRef.current;
+    if (target?.offsetWidth) target.focus({ preventScroll: true });
+  }, [showListOnNarrow]);
 
   const displayedMessages = useMemo(() => {
     if (!activeSource) return [];
     return activeSource.document.messages.filter((msg) => {
-      if (messageFilter === "assistant" && msg.role !== "assistant") return false;
-      if (messageFilter === "picked" && (!activeSelectedSet || !activeSelectedSet.has(msg.id))) return false;
+      if (currentMessageFilter === "assistant" && msg.role !== "assistant") return false;
+      if (currentMessageFilter === "picked" && !activeSelectedSet?.has(msg.id)) return false;
       return true;
     });
-  }, [activeSource, messageFilter, activeSelectedSet]);
+  }, [activeSource, currentMessageFilter, activeSelectedSet]);
+
+  function selectSource(sourceId: string) {
+    onSelectSource(sourceId);
+    setShowListOnNarrow(false);
+  }
+
+  const libraryActions = (
+    <div className="flex shrink-0 items-center gap-1">
+      {sources.length > 0 && (
+        <Tooltip>
+          <TooltipTrigger render={<Button variant="ghost" size="icon" onClick={onExportSourcesPack} aria-label="备份全库" />}>
+            <Archive aria-hidden="true" />
+          </TooltipTrigger>
+          <TooltipContent side="bottom">备份全库</TooltipContent>
+        </Tooltip>
+      )}
+      <Button onClick={onTriggerImport} aria-label="导入会话">导入</Button>
+    </div>
+  );
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
-      {/* Top Header (unified h-10 matching Left Rail & ProjectsTabBar) */}
-      <header className={`wails-drag-bar flex h-10 shrink-0 items-center justify-between gap-3 border-b border-sidebar-border bg-sidebar pr-4 ${macDesktop ? "pl-9" : "pl-4"}`}>
-        <div className="flex min-w-0 items-center gap-2">
-          <h1 className="truncate text-xs font-semibold text-foreground">全局素材库</h1>
-          <span className="rounded bg-background/80 px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground tabular-nums ring-1 ring-border">
-            {sources.length} 个会话
-          </span>
-        </div>
-
-        <div className="flex shrink-0 items-center gap-1.5">
-          {sources.length > 0 && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-7 gap-1.5 px-2.5 text-xs text-muted-foreground hover:text-foreground"
-              onClick={onExportSourcesPack}
-            >
-              <Archive className="size-3.5" aria-hidden="true" />
-              <span>备份全库</span>
-            </Button>
-          )}
-          <Button
-            size="sm"
-            className="h-7 gap-1.5 px-2.5 text-xs"
-            onClick={onTriggerImport}
-          >
-            <Upload className="size-3.5" aria-hidden="true" />
-            <span>导入会话</span>
-          </Button>
-        </div>
-      </header>
-
-      {/* Body: Master-Detail Split */}
+    <div className="studio-sources flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
       {sources.length === 0 ? (
-        <div className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-6 py-16">
-          <div className="max-w-md space-y-4 text-center">
-            <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl border border-border bg-sidebar text-primary">
-              <Library className="size-5 stroke-[1.7]" aria-hidden="true" />
-            </div>
-            <h2 className="text-base font-semibold text-foreground">全局素材库为空</h2>
-            <p className="text-xs leading-6 text-muted-foreground">
-              从 Chrome 扩展直接推送，或将导出的 <code className="rounded bg-muted px-1 py-0.5 font-mono">-source.zip</code> / <code className="rounded bg-muted px-1 py-0.5 font-mono">.json</code> 拖入窗口。素材以只读归档保存，供任意项目复用与溯源恢复。
-            </p>
-            <div className="pt-1">
-              <Button size="sm" className="gap-1.5" onClick={onTriggerImport}>
-                <Upload className="size-3.5" aria-hidden="true" />
-                <span>导入第一个会话</span>
-              </Button>
-            </div>
+        <div className="studio-scroll-region min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-7">
+          <div className="mx-auto flex max-w-(--studio-page-width) flex-col gap-6">
+            <header className={cn("wails-drag-bar flex flex-wrap items-center justify-between gap-3", macDesktop && "ps-5")}>
+              <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">素材库</h1>
+              {libraryActions}
+            </header>
+            <section className="flex flex-col items-center gap-3 rounded-xl border border-(--studio-chrome-border) px-4 py-12 text-center">
+              <Library className="size-7 text-muted-foreground" strokeWidth={1.5} aria-hidden="true" />
+              <h2 className="text-lg font-semibold tracking-tight">还没有素材</h2>
+              <p className="text-sm leading-relaxed text-muted-foreground">
+                从 Chrome 扩展推送会话，或将导出的会话包拖入窗口。
+              </p>
+            </section>
           </div>
         </div>
       ) : (
-        <div className="flex min-h-0 flex-1 overflow-hidden">
-          {/* Left Master List: crisp desktop reader list */}
+        <div
+          className="studio-source-body flex min-h-0 flex-1 overflow-hidden"
+          data-pane={showListOnNarrow || !activeSource ? "list" : "reader"}
+        >
           <aside
             aria-label="素材会话列表"
-            className="flex h-full w-72 shrink-0 flex-col border-r border-sidebar-border bg-sidebar"
+            className="studio-source-list flex h-full shrink-0 flex-col border-e border-(--studio-chrome-border) bg-sidebar/50"
           >
-            <div className="space-y-2 border-b border-sidebar-border p-2.5">
+            <header className={cn(
+              "wails-drag-bar flex min-h-8 shrink-0 flex-wrap items-center justify-between gap-2 pe-3 pt-6 pb-4",
+              macDesktop ? "ps-9" : "ps-3"
+            )}>
+              <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">素材库</h1>
+              {libraryActions}
+            </header>
+            <div className="flex flex-col gap-3 border-b border-(--studio-chrome-border) px-3 pb-3">
               <search className="relative">
-                <Search className="pointer-events-none absolute left-2.5 top-2 size-3.5 text-muted-foreground" aria-hidden="true" />
+                <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
                 <Input
+                  ref={searchRef}
                   type="search"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="搜索会话标题或消息…"
+                  placeholder="搜索会话或消息"
                   aria-label="搜索素材会话"
-                  className="h-7.5 w-full bg-background pl-8 text-xs"
+                  className="w-full bg-background pl-9"
                 />
               </search>
-              <div className="grid grid-cols-3 gap-1 rounded-md bg-background/60 p-0.5 ring-1 ring-border" role="group" aria-label="筛选素材">
-                {([
-                  ["all", "全部"],
-                  ["unused", "未引用"],
-                  ["picked", "含勾选"]
-                ] as const).map(([key, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    aria-pressed={sourceFilter === key}
-                    onClick={() => setSourceFilter(key)}
-                    className={`cursor-pointer rounded py-1 text-[11px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring ${
-                      sourceFilter === key
-                        ? "bg-card text-foreground shadow-2xs"
-                        : "text-muted-foreground hover:text-foreground"
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
+              <ToggleGroup
+                size="sm"
+                spacing={0}
+                variant="outline"
+                value={[sourceFilter]}
+                aria-label="筛选素材"
+                className="w-full"
+                onValueChange={([value]) => {
+                  if (value === "all" || value === "unused" || value === "picked") setSourceFilter(value);
+                }}
+              >
+                <ToggleGroupItem className="flex-1" value="all">全部</ToggleGroupItem>
+                <ToggleGroupItem className="flex-1" value="unused">未引用</ToggleGroupItem>
+                <ToggleGroupItem className="flex-1" value="picked">含勾选</ToggleGroupItem>
+              </ToggleGroup>
             </div>
 
-            <div className="studio-scroll-region min-h-0 flex-1 space-y-0.5 overflow-y-auto p-1.5">
+            <div className="studio-scroll-region flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-2">
               {filteredSources.length === 0 ? (
-                <p className="px-3 py-8 text-center text-xs text-muted-foreground">没有匹配的素材会话</p>
+                <p role="status" className="px-3 py-8 text-center text-sm text-muted-foreground">没有匹配的素材会话</p>
               ) : (
                 filteredSources.map((src) => {
                   const isActive = activeSource?.id === src.id;
@@ -246,17 +253,17 @@ export function SourcesView({
                       key={src.id}
                       type="button"
                       aria-current={isActive ? "true" : undefined}
-                      onClick={() => onSelectSource(src.id)}
-                      className={`w-full cursor-pointer rounded-lg px-2.5 py-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-ring ${
+                      onClick={() => selectSource(src.id)}
+                      className={`w-full shrink-0 cursor-pointer rounded-lg px-2.5 py-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-ring ${
                         isActive
                           ? "bg-accent text-accent-foreground"
                           : "text-foreground/85 hover:bg-sidebar-accent"
                       }`}
                     >
-                      <div className="line-clamp-2 text-xs font-medium leading-4.5">
+                      <div className="line-clamp-2 text-sm font-medium leading-snug">
                         {src.document.title || src.id}
                       </div>
-                      <div className="mt-1.5 flex items-center justify-between gap-2 text-[10.5px] text-muted-foreground tabular-nums">
+                      <div className="mt-1.5 flex items-center justify-between gap-2 text-xs text-muted-foreground tabular-nums">
                         <span className="flex items-center gap-2">
                           <span>{src.document.messages.length} 条消息</span>
                           {pickedCount > 0 && <span>勾选 {pickedCount}</span>}
@@ -277,211 +284,187 @@ export function SourcesView({
             </div>
           </aside>
 
-          {/* Right Detail Pane: Unified Left-Aligned Editorial Conversation Stream */}
-          <section className="studio-pane-container flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
-            {!activeSource ? (
-              <div className="flex flex-1 items-center justify-center text-xs text-muted-foreground">
-                在左侧选择一个会话以完整阅读与分拣
-              </div>
-            ) : (
-              <>
-                {/* Clean Detail Header */}
-                <div className="shrink-0 border-b border-border bg-background px-6 py-4">
-                  <div className="mx-auto max-w-[780px] space-y-2.5">
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <h2 className="text-lg font-bold tracking-tight text-foreground">
+          <section
+            ref={readerRef}
+            aria-label="素材会话详情"
+            className="studio-source-reader studio-scroll-region min-h-0 min-w-0 flex-1 overflow-y-auto bg-background px-4 py-6 sm:px-7"
+          >
+            {activeSource && (
+              <div className="mx-auto flex max-w-(--studio-reading-width) flex-col gap-5">
+                <header className="flex flex-col gap-4 border-b border-(--studio-chrome-border) pb-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="flex min-w-0 flex-[1_1_16rem] flex-col gap-2">
+                      <div className="flex min-w-0 items-start gap-2">
+                        <Tooltip>
+                          <TooltipTrigger render={
+                            <Button
+                              ref={backRef}
+                              variant="ghost"
+                              size="icon"
+                              className="studio-source-back"
+                              onClick={() => setShowListOnNarrow(true)}
+                              aria-label="返回素材列表"
+                            />
+                          }>
+                            <ArrowLeft aria-hidden="true" />
+                          </TooltipTrigger>
+                          <TooltipContent side="bottom">返回素材列表</TooltipContent>
+                        </Tooltip>
+                        <h2 className="min-w-0 text-xl font-semibold tracking-tight break-anywhere sm:text-2xl">
                           {activeSource.document.title || activeSource.id}
                         </h2>
-                        <div className="flex flex-wrap items-center gap-3 text-[11.5px] text-muted-foreground tabular-nums">
-                          <span>{activeSource.document.messages.length} 条消息</span>
-                          {activeSelectedSet && <span>已勾选 {activeSelectedSet.size} 条</span>}
-                          <span>导入于 {new Date(activeSource.importedAt).toLocaleString()}</span>
-                          {activeSource.document.sourceUrl && /^https?:\/\//i.test(activeSource.document.sourceUrl) && (
-                            <a
-                              href={activeSource.document.sourceUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              onClick={(e) => {
-                                if (isDesktopRuntime()) {
-                                  e.preventDefault();
-                                  void openExternalUrl(activeSource.document.sourceUrl);
-                                }
-                              }}
-                              className="inline-flex items-center gap-1 text-primary underline-offset-2 hover:underline"
-                            >
-                              <span>查看原对话</span>
-                              <ExternalLink className="size-3" aria-hidden="true" />
-                            </a>
-                          )}
-                        </div>
                       </div>
-
-                      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                        <Button
-                          size="sm"
-                          className="h-7 gap-1.5 px-2.5 text-xs"
-                          onClick={() => onCreateProjectFromSource(activeSource)}
-                        >
-                          <Sparkles className="size-3.5" aria-hidden="true" />
-                          <span>以此创建项目</span>
-                        </Button>
-                        {activeProject && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="h-7 gap-1.5 px-2.5 text-xs"
-                            onClick={() => onAppendSourceToActiveProject(activeSource)}
-                            title={`追加生成到《${activeProject.title}》`}
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground tabular-nums">
+                        <span>{activeSource.document.messages.length} 条消息</span>
+                        {activeSelectedSet && <span>已勾选 {activeSelectedSet.size} 条</span>}
+                        <span>导入于 {new Date(activeSource.importedAt).toLocaleString()}</span>
+                        {activeSource.document.sourceUrl && /^https?:\/\//i.test(activeSource.document.sourceUrl) && (
+                          <a
+                            href={activeSource.document.sourceUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-primary underline-offset-2 hover:underline"
                           >
-                            <Plus className="size-3.5" aria-hidden="true" />
-                            <span>追加到当前项目</span>
-                          </Button>
+                            查看原对话
+                            <ExternalLink className="size-3" aria-hidden="true" />
+                          </a>
                         )}
-                        <Button
-                          size="icon-sm"
-                          variant="ghost"
-                          className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                          onClick={() => setPendingDelete({ source: activeSource, refCount: activeRefProjects.length })}
-                          title="删除此原始素材"
-                          aria-label="删除此原始素材"
-                        >
-                          <Trash2 className="size-3.5" aria-hidden="true" />
-                        </Button>
                       </div>
                     </div>
-
-                    {/* Referenced projects + Message Filter */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                        <span className="text-muted-foreground">关联项目</span>
-                        {activeRefProjects.length === 0 ? (
-                          <span className="text-muted-foreground/75">暂无</span>
-                        ) : (
-                          activeRefProjects.map((proj) => (
-                            <button
-                              key={proj.id}
-                              type="button"
-                              onClick={() => onOpenProject(proj.id)}
-                              className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border bg-sidebar px-2 py-0.5 font-medium text-foreground transition-colors hover:border-primary/40 hover:bg-accent hover:text-accent-foreground focus-visible:outline-2 focus-visible:outline-ring"
-                            >
-                              <FolderKanban className="size-3 text-primary" aria-hidden="true" />
-                              <span>{proj.title}</span>
-                            </button>
-                          ))
-                        )}
-                      </div>
-
-                      <div className="flex items-center gap-0.5 rounded-md bg-sidebar p-0.5 text-[11px] ring-1 ring-border" role="group" aria-label="筛选消息视图">
-                        {([
-                          ["all", "全部消息"],
-                          ["assistant", "仅助手回复"],
-                          ...(activeSelectedSet ? [["picked", `原勾选 (${activeSelectedSet.size})`]] : [])
-                        ] as Array<[MessageFilter, string]>).map(([key, label]) => (
-                          <button
-                            key={key}
-                            type="button"
-                            aria-pressed={messageFilter === key}
-                            onClick={() => setMessageFilter(key)}
-                            className={`cursor-pointer rounded px-2.5 py-0.5 font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring ${
-                              messageFilter === key
-                                ? "bg-background text-foreground shadow-2xs"
-                                : "text-muted-foreground hover:text-foreground"
-                            }`}
+                    <div className="flex shrink-0 items-center gap-1">
+                      <Button variant="outline" onClick={() => onCreateProjectFromSource(activeSource)}>创建项目</Button>
+                      <DropdownMenu>
+                        <DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label="更多素材操作" />}>
+                          <MoreHorizontal aria-hidden="true" />
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                          {activeProject && (
+                            <>
+                              <DropdownMenuItem onClick={() => onAppendSourceToActiveProject(activeSource)}>
+                                <Plus aria-hidden="true" />
+                                追加到当前项目
+                              </DropdownMenuItem>
+                              <DropdownMenuSeparator />
+                            </>
+                          )}
+                          <DropdownMenuItem
+                            variant="destructive"
+                            onClick={() => setPendingDelete({ source: activeSource, refCount: activeRefProjects.length })}
                           >
-                            {label}
-                          </button>
-                        ))}
-                      </div>
+                            <Trash2 aria-hidden="true" />
+                            删除此原始素材
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
                     </div>
                   </div>
-                </div>
 
-                {/* High-Fidelity Left-Aligned Conversation Document Stream */}
-                <div className="studio-scroll-region min-h-0 flex-1 overflow-y-auto px-6 py-6">
-                  <div className="mx-auto max-w-[780px] space-y-3">
-                    {displayedMessages.length === 0 ? (
-                      <div className="rounded-xl border border-dashed border-border bg-sidebar/50 px-6 py-12 text-center text-xs text-muted-foreground">
-                        当前筛选条件下没有消息
-                      </div>
-                    ) : (
-                      displayedMessages.map((msg) => {
-                        const origIndex = activeSource.document.messages.findIndex((m) => m.id === msg.id);
-                        const isPicked = activeSelectedSet ? activeSelectedSet.has(msg.id) : false;
-                        const isCitedInActive = citedMessagesInActiveProject.has(`${activeSource.id}::${msg.id}`);
-                        const isUser = msg.role === "user";
-                        const contentBlocks = hydrateContentBlocksWithAssets(messageToContentBlocks(msg), assetUrlMap);
+                  {activeRefProjects.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                      <span className="text-muted-foreground">关联项目</span>
+                      {activeRefProjects.map((proj) => (
+                        <Button key={proj.id} size="xs" variant="outline" onClick={() => onOpenProject(proj.id)}>
+                          {proj.title || "未命名项目"}
+                        </Button>
+                      ))}
+                    </div>
+                  )}
 
-                        return (
-                          <article
-                            key={msg.id}
-                            className={`group rounded-xl border transition-colors ${
-                              isUser
-                                ? "border-border/80 bg-sidebar/75 px-5 py-3.5"
-                                : "border-border bg-card px-5 py-4"
-                            }`}
-                          >
-                            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-                              <div className="flex items-center gap-2 text-xs">
-                                <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                                  #{origIndex + 1}
-                                </span>
-                                <span
-                                  className={`font-semibold ${
-                                    isUser ? "text-muted-foreground" : "text-foreground"
-                                  }`}
-                                >
-                                  {isUser ? "你" : (msg.label || "ChatGPT")}
-                                </span>
-                                {isPicked && (
-                                  <Badge variant="secondary" className="px-1.5 py-0 text-[10px]">
-                                    原勾选
-                                  </Badge>
-                                )}
-                                {isCitedInActive && (
-                                  <Badge className="border-primary/25 bg-accent px-1.5 py-0 text-[10px] text-accent-foreground">
-                                    已加入当前项目
-                                  </Badge>
-                                )}
-                              </div>
+                  <ToggleGroup
+                    size="sm"
+                    spacing={0}
+                    variant="outline"
+                    aria-label="筛选消息视图"
+                    value={[currentMessageFilter]}
+                    onValueChange={([value]) => {
+                      if (value === "all" || value === "assistant" || value === "picked") setMessageFilter(value);
+                    }}
+                  >
+                    <ToggleGroupItem value="all">全部消息</ToggleGroupItem>
+                    <ToggleGroupItem value="assistant">仅助手回复</ToggleGroupItem>
+                    {activeSelectedSet && <ToggleGroupItem value="picked">原勾选 ({activeSelectedSet.size})</ToggleGroupItem>}
+                  </ToggleGroup>
+                </header>
 
-                              {activeProject && (
-                                <div className="studio-hover-reveal flex items-center gap-1 opacity-80 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
-                                  <Button
-                                    variant="ghost"
-                                    size="xs"
-                                    className="gap-1 text-[11px] text-muted-foreground hover:bg-background hover:text-foreground"
-                                    disabled={!activePageId}
-                                    onClick={() => onAddMessageToActivePage(activeSource, msg.id)}
-                                    title={activePageId ? `拆解并追加到《${activeProject.title}》当前页` : "当前项目还没有页面"}
-                                  >
-                                    <Plus className="size-3" aria-hidden="true" />
-                                    <span>加入当前页</span>
-                                  </Button>
-                                  <Button
-                                    variant="outline"
-                                    size="xs"
-                                    className="gap-1 text-[11px]"
-                                    onClick={() => onAddMessageAsNewPage(activeSource, msg.id)}
-                                    title={`在《${activeProject.title}》中独立建页`}
-                                  >
-                                    <FilePlus2 className="size-3" aria-hidden="true" />
-                                    <span>建为新页</span>
-                                  </Button>
-                                </div>
+                <div className="flex min-w-0 flex-col gap-5">
+                  {displayedMessages.length === 0 ? (
+                    <div role="status" className="px-4 py-12 text-center text-sm text-muted-foreground">
+                      当前筛选条件下没有消息
+                    </div>
+                  ) : (
+                    displayedMessages.map((msg) => {
+                      const origIndex = activeSource.document.messages.findIndex((m) => m.id === msg.id);
+                      const isPicked = activeSelectedSet ? activeSelectedSet.has(msg.id) : false;
+                      const isCitedInActive = citedMessagesInActiveProject.has(`${activeSource.id}::${msg.id}`);
+                      const isUser = msg.role === "user";
+                      const contentBlocks = hydrateContentBlocksWithAssets(messageToContentBlocks(msg), assetUrlMap);
+
+                      return (
+                        <article
+                          key={msg.id}
+                          className={isUser
+                            ? "group min-w-0 rounded-xl bg-muted/60 px-4 py-3.5 sm:px-5"
+                            : "group min-w-0 border-b border-(--studio-chrome-border) px-1 pb-5 last:border-b-0"
+                          }
+                        >
+                          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 text-xs">
+                              <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                                #{origIndex + 1}
+                              </span>
+                              <span
+                                className={`font-semibold ${
+                                  isUser ? "text-muted-foreground" : "text-foreground"
+                                }`}
+                              >
+                                {isUser ? "你" : (msg.label || "ChatGPT")}
+                              </span>
+                              {isPicked && (
+                                <Badge variant="secondary" className="px-1.5 py-0 text-[10px]">
+                                  原勾选
+                                </Badge>
+                              )}
+                              {isCitedInActive && (
+                                <Badge className="border-primary/25 bg-accent px-1.5 py-0 text-[10px] text-accent-foreground">
+                                  已加入当前项目
+                                </Badge>
                               )}
                             </div>
 
-                            <div className="studio-block-preview">
-                              <ContentDocumentView blocks={contentBlocks} />
-                            </div>
-                          </article>
-                        );
-                      })
-                    )}
-                  </div>
+                            {activeProject && (
+                              <div className="studio-hover-reveal flex items-center gap-1 opacity-80 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+                                <Button
+                                  variant="ghost"
+                                  size="xs"
+                                  className="gap-1 text-[11px] text-muted-foreground hover:bg-background hover:text-foreground"
+                                  disabled={!activePageId}
+                                  onClick={() => onAddMessageToActivePage(activeSource, msg.id)}
+                                  title={activePageId ? `拆解并追加到《${activeProject.title}》当前页` : "当前项目还没有页面"}
+                                >
+                                  <span>加入当前页</span>
+                                </Button>
+                                <Button
+                                  variant="outline"
+                                  size="xs"
+                                  className="gap-1 text-[11px]"
+                                  onClick={() => onAddMessageAsNewPage(activeSource, msg.id)}
+                                  title={`在《${activeProject.title}》中独立建页`}
+                                >
+                                  <span>建为新页</span>
+                                </Button>
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="studio-block-preview">
+                            <ContentDocumentView blocks={contentBlocks} />
+                          </div>
+                        </article>
+                      );
+                    })
+                  )}
                 </div>
-              </>
+              </div>
             )}
           </section>
         </div>

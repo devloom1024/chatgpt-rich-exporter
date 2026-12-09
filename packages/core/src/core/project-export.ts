@@ -23,6 +23,7 @@ import {
   collectAssetsForProject,
   collectAssetsForSources,
   createSourceConversation,
+  getProjectLogoAsset,
   getReferencedSourceIds,
   materializePageDocument,
   materializeProjectDocument,
@@ -48,7 +49,7 @@ type SerializedStudioPackageManifest = {
 };
 
 export type StudioImportResult =
-  | { kind: "project"; project: StudioProject; sources: SourceConversation[] }
+  | { kind: "project"; project: StudioProject; sources: SourceConversation[]; logoAsset?: ExportAsset }
   | { kind: "sources"; sources: SourceConversation[] };
 
 function safeFileSegment(raw: string, maxLen = 64): string {
@@ -209,7 +210,8 @@ export function createProjectSourceBundle(
   if (manifestFile && typeof manifestFile.content === "string") {
     const parsed = JSON.parse(manifestFile.content) as SerializedStudioPackageManifest;
     parsed.packageKind = "project";
-    parsed.project = project;
+    const logo = project.logo;
+    parsed.project = logo ? { ...project, logo: { assetHash: logo.assetHash, mime: logo.mime } } : project;
     parsed.assets = stripAssetContent(projectAssets);
     manifestFile.content = JSON.stringify(parsed, null, 2);
   }
@@ -245,6 +247,8 @@ export function parseAnyZipToStudioImport(
       const manifest = raw as unknown as SerializedStudioPackageManifest;
       const allAssets = attachAssetsFromZip((manifest.assets || []) as ExportAsset[], files);
       const assetByPath = new Map(allAssets.filter((a) => a.localPath).map((a) => [a.localPath!, a]));
+      const projectLogoPath = getProjectLogoAsset(manifest.project?.logo)?.localPath;
+      const sourceAssets = projectLogoPath ? allAssets.filter((asset) => asset.localPath !== projectLogoPath) : allAssets;
 
       const sources: SourceConversation[] = [];
       for (const entry of manifest.sourceEntries) {
@@ -256,7 +260,7 @@ export function parseAnyZipToStudioImport(
           const norm = a.localPath?.replace(/^\.\//, "");
           return norm && assetByPath.has(norm) ? assetByPath.get(norm)! : a;
         });
-        const finalAssets = hydratedAssets.length > 0 ? hydratedAssets : allAssets;
+        const finalAssets = hydratedAssets.length > 0 ? hydratedAssets : sourceAssets;
         sources.push(createSourceConversation(
           { ...conv, id: entry.id, assets: finalAssets },
           {
@@ -268,7 +272,8 @@ export function parseAnyZipToStudioImport(
       }
 
       if (manifest.packageKind === "project" && manifest.project) {
-        return { kind: "project", project: manifest.project, sources };
+        const logoAsset = projectLogoPath ? assetByPath.get(projectLogoPath) : undefined;
+        return { kind: "project", project: manifest.project, sources, logoAsset };
       }
       return { kind: "sources", sources };
     }

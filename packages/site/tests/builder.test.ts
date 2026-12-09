@@ -113,6 +113,23 @@ function makeSampleProject(overrides: Partial<StudioProject> = {}): StudioProjec
 }
 
 describe("packages/site 静态教程站编译器", () => {
+  it("publishes project marks in single-project, index and portal pages using relocatable paths", () => {
+    const logoHash = "d".repeat(64);
+    const path = `assets/media/${logoHash}.png`;
+    const project = makeSampleProject({ logo: { assetHash: logoHash, mime: "image/png" } });
+    const config = { ...DEFAULT_SITE_CONFIG, basePath: "/docs/" };
+    const single = buildStaticSite({ config, projects: [project], sources: {} });
+    expect(single.diskAssetRefs).toContainEqual({ path, assetHash: logoHash, mime: "image/png" });
+    expect(single.files.find((file) => file.path === "index.html")?.content).toContain(`src="./${path}"`);
+    expect(single.files.find((file) => file.path === "physics-guide/index.html")?.content).toContain(`src="../${path}"`);
+
+    const sibling = makeSampleProject({ id: "other", slug: "old-project", title: "旧项目" });
+    const portal = buildStaticSite({ config, projects: [project, sibling], sources: {} });
+    const home = portal.files.find((file) => file.path === "index.html")?.content;
+    expect(home).toContain(`src="./${path}"`);
+    expect(home).toContain('site-project-initial" aria-hidden="true">旧</span>');
+  });
+
   it("slugify 与 relativeHref 支持中英文路径和可重定位相对链接", () => {
     expect(slugify("Hello, World! 2026")).toBe("hello-world-2026");
     expect(slugify("第一章：电流与电路")).toBe("第一章-电流与电路");

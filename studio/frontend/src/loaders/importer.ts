@@ -3,23 +3,31 @@ import type {
   ExportAsset,
   InteractiveData
 } from "@core/contracts";
+import { getProjectLogoAsset } from "@core/project";
 import {
   parseAnyZipToStudioImport,
   parseJsonToStudioImport,
   type StudioImportResult
 } from "@core/project-export";
+import { getStudioApiBaseUrl, getStudioAuthToken, getStudioBackendMode, saveProjectLogoFile } from "../storage/studio-db";
 
 export async function importStudioFile(file: File): Promise<StudioImportResult> {
   const lower = file.name.toLowerCase();
+  let result: StudioImportResult;
   if (lower.endsWith(".zip")) {
     const bytes = new Uint8Array(await file.arrayBuffer());
-    return parseAnyZipToStudioImport(bytes, file.name.replace(/\.zip$/i, ""));
-  }
-  if (lower.endsWith(".json")) {
+    result = parseAnyZipToStudioImport(bytes, file.name.replace(/\.zip$/i, ""));
+  } else if (lower.endsWith(".json")) {
     const raw = JSON.parse(await file.text()) as unknown;
-    return parseJsonToStudioImport(raw, file.name.replace(/\.json$/i, ""));
+    result = parseJsonToStudioImport(raw, file.name.replace(/\.json$/i, ""));
+  } else {
+    throw new Error(`不支持的文件类型：${file.name}（请导入 .zip 源包/导出包或 .json 文件）`);
   }
-  throw new Error(`不支持的文件类型：${file.name}（请导入 .zip 源包/导出包或 .json 文件）`);
+  if (result.kind !== "project") return result;
+  const asset = result.logoAsset?.content ? result.logoAsset : getProjectLogoAsset(result.project.logo);
+  if (!(asset?.content instanceof Uint8Array)) return result;
+  const logo = await saveProjectLogoFile(new File([new Uint8Array(asset.content)], "logo", { type: asset.mime }));
+  return { ...result, project: { ...result.project, logo } };
 }
 
 function mimeForPath(path: string): string {
@@ -43,8 +51,6 @@ function bytesToDataUrl(mime: string, content: Uint8Array | string): string {
   }
   return `data:${mime};base64,${btoa(binary)}`;
 }
-
-import { getStudioApiBaseUrl, getStudioAuthToken, getStudioBackendMode } from "../storage/studio-db";
 
 export function buildAssetUrlMap(assets: ExportAsset[]): Record<string, string> {
   const map: Record<string, string> = {};

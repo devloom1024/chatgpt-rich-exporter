@@ -9,6 +9,34 @@
   scrollbar-color: var(--scrollbar-thumb) transparent;
 }
 
+.studio-window {
+  --studio-frame-inset: 0.5rem;
+  --studio-sidebar-width: 16rem;
+  --studio-page-width: 60rem;
+  --studio-reading-width: 48rem;
+  --studio-chrome-border: color-mix(in srgb, var(--border) 55%, transparent);
+}
+
+.studio-workspace {
+  margin-block: var(--studio-frame-inset);
+  margin-inline-end: var(--studio-frame-inset);
+  border: 1px solid var(--studio-chrome-border);
+  border-radius: 0.75rem;
+}
+
+.studio-window-drag-strip {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 3.5rem 0;
+  block-size: var(--studio-frame-inset);
+}
+
+@media (width < 64rem) {
+  .studio-window {
+    --studio-frame-inset: 0.25rem;
+  }
+}
+
 @theme inline {
   --color-proofing: var(--proofing);
   --color-proofing-soft: var(--proofing-soft);
@@ -126,8 +154,45 @@
 /* Responsive Projects Hub card grid */
 .studio-project-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
-  gap: 0.875rem;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
+  gap: 1rem;
+}
+
+.studio-canvas-layout {
+  grid-template: "heading" auto "document" minmax(0, 1fr) / minmax(0, 1fr);
+}
+
+.studio-canvas-heading {
+  grid-area: heading;
+  scrollbar-gutter: stable both-edges;
+}
+
+.studio-canvas-document {
+  grid-area: document;
+  scrollbar-gutter: stable both-edges;
+}
+
+@media (width >= 72rem) {
+  .studio-canvas-layout:has(> .studio-editor-panel) {
+    grid-template-columns: minmax(0, 1fr) 22rem;
+    grid-template-areas: "heading panel" "document panel";
+  }
+
+  .studio-editor-panel {
+    grid-area: panel;
+  }
+}
+
+@media (width < 72rem) {
+  .studio-editor-panel {
+    position: absolute;
+    grid-area: document;
+    z-index: 1;
+    inset-block: 0;
+    inset-inline-end: 0;
+    inline-size: min(22rem, 100%);
+    box-shadow: -8px 0 24px color-mix(in srgb, var(--foreground) 8%, transparent);
+  }
 }
 
 /* Container-aware editor canvas & panels */
@@ -135,19 +200,93 @@
   container-type: inline-size;
 }
 
+.studio-sources {
+  container: studio-sources / inline-size;
+}
+
+.studio-source-back {
+  display: none;
+}
+
+.studio-source-list,
+.studio-settings-sidebar {
+  inline-size: var(--studio-sidebar-width);
+}
+
+@container studio-sources (width < 42rem) {
+  .studio-source-back {
+    display: inline-flex;
+  }
+
+  .studio-source-body[data-pane="list"] > .studio-source-reader,
+  .studio-source-body[data-pane="reader"] > .studio-source-list {
+    display: none;
+  }
+
+  .studio-source-list {
+    inline-size: 100%;
+    border-inline-end: 0;
+  }
+}
+
+.studio-site {
+  container: studio-site / inline-size;
+}
+
+.studio-site-columns {
+  display: grid;
+  align-items: start;
+  gap: 2rem;
+}
+
+.studio-settings {
+  container: studio-settings / inline-size;
+}
+
+.studio-settings-sidebar {
+  border-inline-end: 1px solid var(--studio-chrome-border);
+}
+
+@container studio-settings (width < 40rem) {
+  .studio-settings-layout {
+    flex-direction: column;
+  }
+
+  .studio-settings-sidebar {
+    inline-size: auto;
+    border-inline-end: 0;
+  }
+
+  .studio-settings-nav button {
+    inline-size: auto;
+  }
+}
+
+@container studio-site (width >= 52rem) {
+  .studio-site-columns {
+    grid-template-columns: minmax(0, 1.2fr) minmax(18rem, 1fr);
+  }
+
+  .studio-site-preview {
+    position: sticky;
+    inset-block-start: 0;
+  }
+}
+
 .studio-canvas-sheet {
-  padding: 2rem 1.25rem 5rem;
+  max-inline-size: 52rem;
+  padding-inline: 1.25rem;
 }
 
 @container (min-width: 680px) {
   .studio-canvas-sheet {
-    padding: 2.5rem 2.75rem 6rem;
+    padding-inline: 2.75rem;
   }
 }
 
 @container (min-width: 860px) {
   .studio-canvas-sheet {
-    padding: 2.75rem 4rem 6rem;
+    padding-inline: 4rem;
   }
 }
 

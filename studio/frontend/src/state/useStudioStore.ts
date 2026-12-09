@@ -69,10 +69,11 @@ import {
   type SitePublishStatus
 } from "../storage/studio-db";
 import type { StudioRoute } from "../router";
+import type { ProjectSourceOptions } from "../components/ProjectSourcePicker";
 
-export type QuickInitTarget =
-  | { mode: "new-project"; initialSourceIds?: string[] }
-  | { mode: "append-project"; projectId: string; initialSourceIds?: string[] };
+export type QuickInitTarget = { projectId: string; initialSourceIds?: string[] };
+
+export type ProjectDetails = Pick<StudioProject, "title" | "description" | "logo">;
 
 export type StatusBanner = {
   message: string;
@@ -132,6 +133,7 @@ export function useStudioStore(
   const projectsRef = useRef<StudioProject[]>([]);
   const openProjectIdsRef = useRef<string[]>([]);
   const dirtyProjectIdsRef = useRef<Set<string>>(new Set());
+  const projectWrites = useRef(new Map<string, Promise<void>>());
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -194,20 +196,35 @@ export function useStudioStore(
     };
   }, []);
 
+  const saveProjectRevision = useCallback((project: StudioProject) => {
+    const writes = projectWrites.current;
+    const previous = writes.get(project.id);
+    const save = (previous?.catch(() => undefined) ?? Promise.resolve()).then(() => saveProjectToDb(project));
+    writes.set(project.id, save);
+    const clear = () => {
+      if (writes.get(project.id) === save) writes.delete(project.id);
+    };
+    void save.then(clear, clear);
+    return save;
+  }, []);
+
   const scheduleProjectSave = useCallback((updated: StudioProject) => {
     dirtyProjectIdsRef.current.add(updated.id);
     setSaveState("saving");
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     saveTimerRef.current = setTimeout(() => {
-      void saveProjectToDb(updated)
+      const latest = projectsRef.current.find((project) => project.id === updated.id);
+      if (!latest) return;
+      void saveProjectRevision(latest)
         .then(() => {
+          if (projectsRef.current.find((project) => project.id === latest.id) !== latest) return;
           dirtyProjectIdsRef.current.delete(updated.id);
           setSaveState("saved");
           setLastSavedAt(new Date());
         })
         .catch(() => setSaveState("error"));
     }, 300);
-  }, []);
+  }, [saveProjectRevision]);
 
   useEffect(() => {
     return () => {
@@ -217,8 +234,7 @@ export function useStudioStore(
 
   const mutateProject = useCallback((
     projectId: string,
-    updater: (prev: StudioProject) => StudioProject,
-    options?: { immediateSave?: boolean }
+    updater: (prev: StudioProject) => StudioProject
   ) => {
     const existing = projectsRef.current.find((p) => p.id === projectId);
     if (!existing) return;
@@ -229,17 +245,7 @@ export function useStudioStore(
     projectsRef.current = nextList;
     setProjects(nextList);
 
-    if (options?.immediateSave) {
-      setSaveState("saving");
-      void saveProjectToDb(nextProj)
-        .then(() => {
-          setSaveState("saved");
-          setLastSavedAt(new Date());
-        })
-        .catch(() => setSaveState("error"));
-    } else {
-      scheduleProjectSave(nextProj);
-    }
+    scheduleProjectSave(nextProj);
   }, [scheduleProjectSave]);
 
   const loadSnapshotFromBackend = useCallback(async (initial = false) => {
@@ -316,7 +322,7 @@ export function useStudioStore(
   // If deep-linked to a deleted/missing project after DB loads, redirect gracefully to projects hub
   useEffect(() => {
     if (!dbReady) return;
-    if (route.view === "editor" && !projects.some((p) => p.id === route.projectId)) {
+    if ((route.view === "editor" || route.view === "project-details") && !projects.some((p) => p.id === route.projectId)) {
       navigate({ view: "projects" }, { replace: true });
     }
   }, [dbReady, route, projects, navigate]);
@@ -407,7 +413,7 @@ export function useStudioStore(
 
   const activateProjectsDomain = useCallback(() => {
     // Clicking "项目" while already editing a project tab returns to "全部项目"
-    if (route.view === "editor") {
+    if (route.view === "editor" || route.view === "create-project" || route.view === "project-details") {
       setLastProjectsTab("all");
       navigate({ view: "projects" });
       return;
@@ -435,29 +441,51 @@ export function useStudioStore(
     setEditingBlockRef(null);
   }, []);
 
-  const handleCreateNewProject = useCallback(async (title?: string) => {
-    const fresh = createEmptyProject(title || `新项目 ${projects.length + 1}`);
-    const nextList = [fresh, ...projectsRef.current];
-    projectsRef.current = nextList;
-    setProjects(nextList);
-    setOpenProjectIds((prev) => [...prev, fresh.id]);
-    setLastProjectsTab(fresh.id);
-    setLastActiveProjectIdState(fresh.id);
-    setLastActiveProjectId(fresh.id);
-    setEditingBlockRef(null);
-    setRightPanelMode(sourcesList.length > 0 ? "insert-sources" : "closed");
+  const handleCreateNewProject = useCallback(async (
+    details: ProjectDetails,
+    generation?: { sources: SourceConversation[]; options: ProjectSourceOptions }
+  ) => {
+    const base = { ...createEmptyProject(details.title), ...details };
+    const created = generation
+      ? appendSectionsToProject(base, generation.sources, { ...generation.options, sortOrder: "selection" }).project
+      : base;
+
+    if (generation && created.sections.length === 0) {
+      throw new Error("所选素材无法按当前选项生成页面，请调整素材或拆页方式。");
+    }
+    await saveProjectToDb(created);
+
+    const projects = [created, ...projectsRef.current];
+    projectsRef.current = projects;
+    setProjects(projects);
+    setActivePageIdByProject((previous) => ({ ...previous, [created.id]: firstPageId(created) }));
+    openProjectInEditor(created.id);
+    setSaveState("saved");
+    setLastSavedAt(new Date());
+    flashBanner(`已创建《${created.title}》`);
+  }, [openProjectInEditor, flashBanner]);
+
+  const saveProjectDetails = useCallback(async (projectId: string, details: ProjectDetails) => {
+    const current = projectsRef.current.find((project) => project.id === projectId);
+    if (!current) throw new Error("项目不存在。");
+    const updated = { ...current, ...details, updatedAt: new Date().toISOString() };
+    const projects = [updated, ...projectsRef.current.filter((project) => project.id !== projectId)];
+    projectsRef.current = projects;
+    setProjects(projects);
+    dirtyProjectIdsRef.current.add(projectId);
     setSaveState("saving");
     try {
-      await saveProjectToDb(fresh);
-      setSaveState("saved");
-      setLastSavedAt(new Date());
-    } catch {
+      await saveProjectRevision(updated);
+      if (projectsRef.current.find((project) => project.id === projectId) === updated) {
+        dirtyProjectIdsRef.current.delete(projectId);
+        setSaveState("saved");
+        setLastSavedAt(new Date());
+      }
+    } catch (error) {
       setSaveState("error");
+      throw error;
     }
-    navigate({ view: "editor", projectId: fresh.id });
-    flashBanner("已创建空白项目，可手动新建分组或从素材库快速生成");
-    return fresh;
-  }, [projects.length, sourcesList.length, navigate, flashBanner]);
+  }, [saveProjectRevision]);
 
   const handleRenameProject = useCallback((projectId: string, title: string) => {
     const trimmed = title.trim();
@@ -540,7 +568,7 @@ export function useStudioStore(
             `已将 ${addedSources.length} 个会话存入全局素材库`,
             "生成到当前项目",
             () => {
-              setQuickInitTarget({ mode: "append-project", projectId: activeProject.id, initialSourceIds: addedIds });
+              setQuickInitTarget({ projectId: activeProject.id, initialSourceIds: addedIds });
               setStatusBanner(null);
             }
           );
@@ -552,7 +580,7 @@ export function useStudioStore(
             `已导入 ${addedSources.length} 个会话到全局素材库`,
             "立即创建项目",
             () => {
-              setQuickInitTarget({ mode: "new-project", initialSourceIds: addedIds });
+              navigate({ view: "create-project", sourceIds: addedIds });
               setStatusBanner(null);
             }
           );
@@ -569,45 +597,6 @@ export function useStudioStore(
   ) => {
     if (!quickInitTarget) return;
 
-    if (quickInitTarget.mode === "new-project") {
-      const defaultTitle = selectedSources.length === 1
-        ? (selectedSources[0]!.document.title || `新项目 ${projects.length + 1}`)
-        : `新项目 ${projects.length + 1}`;
-      const base = createEmptyProject(defaultTitle);
-      const res = appendSectionsToProject(base, selectedSources, {
-        strategy: options.strategy,
-        sortOrder: "selection",
-        useSelectedOnly: options.useSelectedOnly
-      });
-      const createdProject = res.project;
-      const nextList = [createdProject, ...projectsRef.current]
-        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-      projectsRef.current = nextList;
-      setProjects(nextList);
-      setOpenProjectIds((prev) => [...prev, createdProject.id]);
-      setLastProjectsTab(createdProject.id);
-      setLastActiveProjectIdState(createdProject.id);
-      setLastActiveProjectId(createdProject.id);
-      const firstNewPage = res.addedSections[0]?.pages[0]?.id || firstPageId(createdProject);
-      setActivePageIdByProject((prev) => ({ ...prev, [createdProject.id]: firstNewPage }));
-      setQuickInitTarget(null);
-      setRightPanelMode("closed");
-      setSaveState("saving");
-      try {
-        await saveProjectToDb(createdProject);
-        setSaveState("saved");
-        setLastSavedAt(new Date());
-      } catch {
-        setSaveState("error");
-      }
-      navigate({ view: "editor", projectId: createdProject.id });
-      flashBanner(
-        `已创建《${createdProject.title}》（${res.addedSections.length} 个分组 · ${res.addedSections.reduce((n, s) => n + s.pages.length, 0)} 个页面）`
-      );
-      return;
-    }
-
-    // append-project mode
     const targetProj = projects.find((p) => p.id === quickInitTarget.projectId);
     if (!targetProj) {
       setQuickInitTarget(null);
@@ -939,6 +928,7 @@ export function useStudioStore(
     activateAllProjectsTab,
     setActivePageId,
     handleCreateNewProject,
+    saveProjectDetails,
     handleRenameProject,
     handleDeleteProject,
     handleFiles,

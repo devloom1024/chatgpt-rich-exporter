@@ -11,6 +11,7 @@ import type {
   PageCodeBlock,
   PageInitStrategy,
   PageMarkdownBlock,
+  ProjectLogo,
   ProjectPage,
   ProjectSection,
   SourceConversation,
@@ -1301,7 +1302,39 @@ export function collectAssetsForProject(
       allBlocks.push(...page.blocks);
     }
   }
-  return collectAssetsForBlocks(allBlocks, sources);
+  const assets = collectAssetsForBlocks(allBlocks, sources);
+  const logoAsset = getProjectLogoAsset(project.logo);
+  return logoAsset ? mergeAssets(assets, [logoAsset]) : assets;
+}
+
+export function getProjectLogoAsset(logo: ProjectLogo | undefined): ExportAsset | undefined {
+  if (!logo || typeof logo.assetHash !== "string" || !/^[a-f0-9]{64}$/.test(logo.assetHash)) return;
+  const extension = logo.mime === "image/png" ? "png"
+    : logo.mime === "image/webp" ? "webp"
+    : logo.mime === "image/jpeg" ? "jpg"
+    : undefined;
+  if (!extension) return;
+
+  let content: Uint8Array | undefined;
+  if (logo.dataUrl !== undefined) {
+    const prefix = `data:${logo.mime};base64,`;
+    if (typeof logo.dataUrl !== "string" || !logo.dataUrl.startsWith(prefix)) return;
+    try {
+      content = Uint8Array.from(atob(logo.dataUrl.slice(prefix.length)), (byte) => byte.charCodeAt(0));
+    } catch {
+      return;
+    }
+  }
+
+  return {
+    id: `project-logo:${logo.assetHash}`,
+    kind: "image",
+    mime: logo.mime,
+    localPath: `assets/images/project-logo-${logo.assetHash}.${extension}`,
+    assetHash: logo.assetHash,
+    content,
+    status: content ? "embedded" : "downloaded"
+  };
 }
 
 function formatCodeBlockMarkdown(block: PageCodeBlock): string {

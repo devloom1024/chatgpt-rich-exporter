@@ -24,6 +24,14 @@ function rootPrefixForPath(filePath: string): string {
   return depth <= 0 ? "./" : "../".repeat(depth);
 }
 
+function renderProjectMark(project: CompiledSiteProject, fromPath: string): string {
+  if (project.logoPath) {
+    return `<img class="site-project-logo" src="${escapeHtml(relativeHref(fromPath, project.logoPath))}" alt="" width="40" height="40">`;
+  }
+  const initial = Array.from(project.title.trim())[0]?.toUpperCase() || "R";
+  return `<span class="site-project-logo site-project-initial" aria-hidden="true">${escapeHtml(initial)}</span>`;
+}
+
 function renderSiteHeader(config: SiteConfig, fromPath: string, options: { showMobileMenu?: boolean } = {}): string {
   const homeHref = relativeHref(fromPath, "index.html");
   const brandLetter = (config.title.trim()[0] || "R").toUpperCase();
@@ -182,7 +190,7 @@ export function renderHomeHtml(
     const body = [
       `<main class="site-home-main">`,
       `  <section class="site-hero">`,
-      `    <h1>${escapeHtml(project.title)}</h1>`,
+      `    <div class="site-project-heading">${renderProjectMark(project, fromPath)}<h1>${escapeHtml(project.title)}</h1></div>`,
       `    <p class="site-hero-desc">${escapeHtml(project.description || config.description)}</p>`,
       tagsHtml,
       cta,
@@ -222,7 +230,7 @@ export function renderHomeHtml(
         return [
           `<a class="site-project-card" href="${href}" data-site-project-tags="${escapeHtml(tagsAttr)}">`,
           `  <div>`,
-          `    <h2>${escapeHtml(project.title)}</h2>`,
+          `    <div class="site-project-heading">${renderProjectMark(project, fromPath)}<h2>${escapeHtml(project.title)}</h2></div>`,
           project.description ? `    <p>${escapeHtml(project.description)}</p>` : "",
           tagsHtml,
           `  </div>`,
@@ -277,7 +285,7 @@ export function renderProjectIndexHtml(
     `    <span>${escapeHtml(project.title)}</span>`,
     `  </nav>`,
     `  <section class="site-hero">`,
-    `    <h1>${escapeHtml(project.title)}</h1>`,
+    `    <div class="site-project-heading">${renderProjectMark(project, fromPath)}<h1>${escapeHtml(project.title)}</h1></div>`,
     project.description ? `    <p class="site-hero-desc">${escapeHtml(project.description)}</p>` : "",
     tagsHtml,
     cta,

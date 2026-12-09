@@ -298,11 +298,18 @@ export type SourceSortOrder = "selection" | "natural-title" | "created-time";
 
 export type ProjectPublishStatus = "draft" | "published";
 
+export type ProjectLogo = {
+  assetHash: string;
+  mime: "image/png" | "image/jpeg" | "image/webp";
+  dataUrl?: string;
+};
+
 export type StudioProject = {
   schemaVersion: 3;
   id: string;
   title: string;
   description?: string;
+  logo?: ProjectLogo;
   slug?: string;
   publishStatus?: ProjectPublishStatus;
   tags?: string[];

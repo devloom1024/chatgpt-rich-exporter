@@ -7,7 +7,7 @@ import {
   type SourceConversation,
   type StudioProject
 } from "@core/contracts";
-import { collectAssetsForProject } from "@core/project";
+import { collectAssetsForProject, getProjectLogoAsset } from "@core/project";
 import { SITE_RUNTIME_JS } from "./generated-site-runtime";
 import { renderPageBlocksToHtml } from "./render-blocks";
 import { normalizeBasePath, relativeHref, uniqueSlug } from "./slug";
@@ -248,11 +248,14 @@ export function buildStaticSite(input: SiteBuildInput): SiteBuildResult {
 
     const allPages = compiledSections.flatMap((s) => s.pages);
     if (allPages.length === 0) continue;
+    const logoAsset = getProjectLogoAsset(project.logo);
+    const logoPath = logoAsset?.assetHash ? assetRegistry.byHash.get(logoAsset.assetHash) : undefined;
 
     compiledProjects.push({
       id: project.id,
       title: project.title,
       description: project.description,
+      logoPath,
       slug: projectSlug,
       tags: (project.tags || []).map((t) => t.trim()).filter(Boolean),
       updatedAt: project.updatedAt || publishedAt,

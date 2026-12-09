@@ -274,6 +274,33 @@ a {
   margin-bottom: 36px;
 }
 
+.site-project-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.site-project-heading :is(h1, h2) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.site-project-logo {
+  flex: none;
+  inline-size: 2.5rem;
+  block-size: 2.5rem;
+  object-fit: contain;
+  border-radius: 0.625rem;
+}
+
+.site-project-initial {
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  font-size: 1rem;
+  font-weight: 650;
+}
+
 .site-hero h1 {
   margin: 0;
   font-family: var(--site-font-display);

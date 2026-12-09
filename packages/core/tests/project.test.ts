@@ -400,8 +400,16 @@ DIL.render(__dil.jsx(() => {
     singleRefProject = appendSectionsToProject(singleRefProject, [srcA], { strategy: "assistant-per-page" }).project;
     expect(Array.from(getReferencedSourceIds(singleRefProject))).toEqual(["ca"]);
 
+    const logoHash = "d".repeat(64);
+    const logoBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+    singleRefProject.logo = {
+      assetHash: logoHash,
+      mime: "image/png",
+      dataUrl: "data:image/png;base64," + btoa(String.fromCharCode(...logoBytes))
+    };
     const projZip = packBundleBytes(createProjectSourceBundle(singleRefProject, sources));
     const rawFiles = unzipSync(projZip);
+    expect(rawFiles[`assets/images/project-logo-${logoHash}.png`]).toEqual(logoBytes);
     expect(rawFiles["sources/ca.json"]).toBeDefined();
     expect(rawFiles["sources/cb.json"]).toBeUndefined();
     expect(strFromU8(rawFiles["workspace.json"]!)).toContain('"schemaVersion": 3');
@@ -411,6 +419,8 @@ DIL.render(__dil.jsx(() => {
     if (importedProj.kind === "project") {
       expect(importedProj.project.schemaVersion).toBe(3);
       expect(importedProj.project.title).toBe("仅关联 A 的项目");
+      expect(importedProj.project.logo).toEqual({ assetHash: logoHash, mime: "image/png" });
+      expect(importedProj.logoAsset?.content).toEqual(logoBytes);
       expect(importedProj.sources).toHaveLength(1);
     }
   });
