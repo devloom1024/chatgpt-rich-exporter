@@ -6,7 +6,6 @@ import { Checkbox } from "@refolio/ui/components/checkbox";
 
 export type ProjectSourceOptions = {
   strategy: PageInitStrategy;
-  useSelectedOnly: boolean;
 };
 
 export function useProjectSourceSelection(sources: SourceConversation[], initialSelectedIds?: string[]) {
@@ -14,7 +13,6 @@ export function useProjectSourceSelection(sources: SourceConversation[], initial
   const [orderedIds, setOrderedIds] = useState<string[]>([]);
   const [selectedIds, setSelectedIds] = useState<string[] | null>(() => initialSelectedIds ?? null);
   const [strategy, setStrategy] = useState<PageInitStrategy>("assistant-per-page");
-  const [useSelectedOnly, setUseSelectedOnly] = useState(true);
 
   const sourceMap = useMemo(() => new Map(sources.map((s) => [s.id, s])), [sources]);
 
@@ -47,7 +45,7 @@ export function useProjectSourceSelection(sources: SourceConversation[], initial
   const selectedSources = displayedSources.filter((source) => selectedIds === null || selectedIds.includes(source.id));
   return {
     sources, sortOrder, setSortOrder, selectedIds, selectedSources, displayedSources,
-    strategy, setStrategy, useSelectedOnly, setUseSelectedOnly, moveSource, toggleSelect
+    strategy, setStrategy, moveSource, toggleSelect
   };
 }
 
@@ -55,7 +53,7 @@ export function ProjectSourcePicker({ selection }: { selection: ReturnType<typeo
   const idPrefix = useId();
   const {
     sources, sortOrder, setSortOrder, selectedIds, selectedSources, displayedSources,
-    strategy, setStrategy, useSelectedOnly, setUseSelectedOnly, moveSource, toggleSelect
+    strategy, setStrategy, moveSource, toggleSelect
   } = selection;
 
   return (
@@ -103,9 +101,7 @@ export function ProjectSourcePicker({ selection }: { selection: ReturnType<typeo
                   <span className="font-mono text-[10.5px] text-muted-foreground">{idx + 1}.</span>
                   <span className="truncate font-medium text-foreground">{src.document.title || src.id}</span>
                   <span className="shrink-0 text-[10.5px] text-muted-foreground">
-                    ({src.selectedMessageIds?.length && useSelectedOnly
-                      ? `${src.selectedMessageIds.length}/${src.document.messages.length}`
-                      : src.document.messages.length}条)
+                    ({src.document.messages.length}条)
                   </span>
                 </label>
                 <div className="flex shrink-0 items-center gap-0.5">
@@ -164,15 +160,6 @@ export function ProjectSourcePicker({ selection }: { selection: ReturnType<typeo
           ))}
         </div>
       </fieldset>
-
-      <label htmlFor={idPrefix + "-selected-only"} className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-border bg-background/60 px-3 py-2">
-        <span className="text-foreground">若插件导入时已勾选部分消息，优先仅使用已勾选消息</span>
-        <Checkbox
-          id={idPrefix + "-selected-only"}
-          checked={useSelectedOnly}
-          onCheckedChange={(checked) => setUseSelectedOnly(Boolean(checked))}
-        />
-      </label>
     </div>
   );
 }

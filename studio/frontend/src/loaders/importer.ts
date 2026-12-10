@@ -6,7 +6,7 @@ import type {
 import { getProjectLogoAsset } from "@core/project";
 import type { StudioImportResult } from "@core/project-export";
 import { parseStudioFile, type ImportWorkerReply } from "./import-parser";
-import { getStudioApiBaseUrl, getStudioAuthToken, getStudioBackendMode, saveProjectLogoFile } from "../storage/studio-db";
+import { getStudioApiBaseUrl, getStudioAuthToken, getStudioBackendMode, prepareProjectAssets, saveProjectLogoFile } from "../storage/studio-db";
 
 export async function importStudioFile(file: File): Promise<StudioImportResult> {
   if (typeof Worker !== "undefined" && /\.(zip|json)$/i.test(file.name)) {
@@ -44,9 +44,9 @@ export async function importStudioFile(file: File): Promise<StudioImportResult> 
 
 export async function prepareImportedProject(result: Extract<StudioImportResult, { kind: "project" }>) {
   const asset = result.logoAsset?.content ? result.logoAsset : getProjectLogoAsset(result.project.logo);
-  if (!(asset?.content instanceof Uint8Array)) return result.project;
+  if (!(asset?.content instanceof Uint8Array)) return prepareProjectAssets(result.project);
   const logo = await saveProjectLogoFile(new File([new Uint8Array(asset.content)], "logo", { type: asset.mime }));
-  return { ...result.project, logo };
+  return prepareProjectAssets({ ...result.project, logo });
 }
 
 function mimeForPath(path: string): string {

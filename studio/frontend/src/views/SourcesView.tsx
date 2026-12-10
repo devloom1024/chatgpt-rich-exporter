@@ -5,18 +5,16 @@ import {
   ExternalLink,
   Library,
   MoreHorizontal,
-  Plus,
   Search,
   Trash2
 } from "lucide-react";
-import type { SourceConversation, StudioProject } from "@core/contracts";
+import type { SourceConversation } from "@core/contracts";
 import { extractMessageTitle } from "@core/bundle";
 import { ContentDocumentView } from "@refolio/core/content";
 import { messageToContentBlocks } from "@refolio/core/conversation-preview";
-import { hydrateContentBlocksWithAssets } from "../loaders/importer";
-import { Badge } from "@refolio/ui/components/badge";
+import { buildAssetUrlMap, hydrateContentBlocksWithAssets } from "../loaders/importer";
 import { Button } from "@refolio/ui/components/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@refolio/ui/components/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@refolio/ui/components/dropdown-menu";
 import { Input } from "@refolio/ui/components/input";
 import { ToggleGroup, ToggleGroupItem } from "@refolio/ui/components/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@refolio/ui/components/tooltip";
@@ -30,11 +28,7 @@ import type { ImportProgress, ImportReport } from "../state/useStudioStore";
 type SourcesViewProps = {
   macDesktop: boolean;
   sources: SourceConversation[];
-  projects: StudioProject[];
-  activeProject: StudioProject | null;
-  activePageId: string | null;
   selectedSourceId?: string;
-  assetUrlMap: Record<string, string>;
   importProgress: ImportProgress | null;
   importReport: ImportReport | null;
   onSelectSource: (sourceId: string) => void;
@@ -43,25 +37,16 @@ type SourcesViewProps = {
   onDismissImportReport: () => void;
   onExportSourcesPack: () => void;
   onCreateProjectFromSource: (source: SourceConversation) => void;
-  onAppendSourceToActiveProject: (source: SourceConversation) => void;
   onDeleteSource: (sourceId: string) => void;
-  onOpenProject: (projectId: string) => void;
-  onAddMessageToActivePage: (source: SourceConversation, messageId: string) => void;
-  onAddMessageAsNewPage: (source: SourceConversation, messageId: string) => void;
 };
 
-type SourceFilter = "all" | "unused" | "picked";
-type MessageFilter = "all" | "assistant" | "picked";
+type MessageFilter = "all" | "assistant";
 const SOURCE_READER_MIN_WIDTH = 360;
 
 export function SourcesView({
   macDesktop,
   sources,
-  projects,
-  activeProject,
-  activePageId,
   selectedSourceId,
-  assetUrlMap,
   importProgress,
   importReport,
   onSelectSource,
@@ -70,16 +55,11 @@ export function SourcesView({
   onDismissImportReport,
   onExportSourcesPack,
   onCreateProjectFromSource,
-  onAppendSourceToActiveProject,
   onDeleteSource,
-  onOpenProject,
-  onAddMessageToActivePage,
-  onAddMessageAsNewPage
 }: SourcesViewProps) {
   const [search, setSearch] = useState("");
-  const [sourceFilter, setSourceFilter] = useState<SourceFilter>("all");
   const [messageFilter, setMessageFilter] = useState<MessageFilter>("all");
-  const [pendingDelete, setPendingDelete] = useState<{ source: SourceConversation; refCount: number } | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<SourceConversation | null>(null);
   const [showListOnNarrow, setShowListOnNarrow] = useState(!selectedSourceId);
   const searchRef = useRef<HTMLInputElement>(null);
   const sourceListId = useId();
@@ -92,52 +72,16 @@ export function SourcesView({
   const readerRef = useRef<HTMLElement>(null);
   const previousShowListOnNarrow = useRef(showListOnNarrow);
 
-  const referencingProjectsBySource = useMemo(() => {
-    const map = new Map<string, StudioProject[]>();
-    for (const proj of projects) {
-      const seen = new Set<string>();
-      for (const sec of proj.sections) {
-        for (const p of sec.pages) {
-          for (const blk of p.blocks) {
-            if (blk.origin?.conversationId) seen.add(blk.origin.conversationId);
-          }
-        }
-      }
-      for (const srcId of seen) {
-        const list = map.get(srcId) || [];
-        list.push(proj);
-        map.set(srcId, list);
-      }
-    }
-    return map;
-  }, [projects]);
-
-  const citedMessagesInActiveProject = useMemo(() => {
-    const set = new Set<string>();
-    if (!activeProject) return set;
-    for (const sec of activeProject.sections) {
-      for (const p of sec.pages) {
-        for (const b of p.blocks) {
-          if (b.origin) set.add(`${b.origin.conversationId}::${b.origin.messageId}`);
-        }
-      }
-    }
-    return set;
-  }, [activeProject]);
-
   const filteredSources = useMemo(() => {
     const q = search.trim().toLowerCase();
     return sources.filter((s) => {
-      const refCount = referencingProjectsBySource.get(s.id)?.length || 0;
-      if (sourceFilter === "unused" && refCount > 0) return false;
-      if (sourceFilter === "picked" && !(s.selectedMessageIds && s.selectedMessageIds.length > 0)) return false;
       if (!q) return true;
       return (
         (s.document.title || "").toLowerCase().includes(q) ||
         s.document.messages.some((m) => extractMessageTitle(m).toLowerCase().includes(q))
       );
     });
-  }, [sources, search, sourceFilter, referencingProjectsBySource]);
+  }, [sources, search]);
 
   const activeSource = useMemo(() => {
     if (selectedSourceId) {
@@ -147,12 +91,7 @@ export function SourcesView({
     return filteredSources[0] || sources[0] || null;
   }, [selectedSourceId, filteredSources, sources]);
 
-  const activeRefProjects = activeSource ? (referencingProjectsBySource.get(activeSource.id) || []) : [];
-  const activeSelectedSet = useMemo(
-    () => (activeSource?.selectedMessageIds?.length ? new Set(activeSource.selectedMessageIds) : null),
-    [activeSource]
-  );
-  const currentMessageFilter = messageFilter === "picked" && !activeSelectedSet ? "all" : messageFilter;
+  const assetUrlMap = useMemo(() => buildAssetUrlMap(activeSource?.document.assets ?? []), [activeSource]);
   const activeSourceId = activeSource?.id;
   const lastReadSourceId = useRef(activeSourceId);
   const lastSelectedSourceId = useRef(selectedSourceId);
@@ -184,12 +123,9 @@ export function SourcesView({
 
   const displayedMessages = useMemo(() => {
     if (!activeSource) return [];
-    return activeSource.document.messages.filter((msg) => {
-      if (currentMessageFilter === "assistant" && msg.role !== "assistant") return false;
-      if (currentMessageFilter === "picked" && !activeSelectedSet?.has(msg.id)) return false;
-      return true;
-    });
-  }, [activeSource, currentMessageFilter, activeSelectedSet]);
+    const messages = activeSource.document.messages;
+    return messageFilter === "assistant" ? messages.filter((msg) => msg.role === "assistant") : messages;
+  }, [activeSource, messageFilter]);
 
   function selectSource(sourceId: string) {
     onSelectSource(sourceId);
@@ -271,21 +207,6 @@ export function SourcesView({
                   className="w-full bg-background pl-9"
                 />
               </search>
-              <ToggleGroup
-                size="sm"
-                spacing={0}
-                variant="outline"
-                value={[sourceFilter]}
-                aria-label="筛选素材"
-                className="w-full"
-                onValueChange={([value]) => {
-                  if (value === "all" || value === "unused" || value === "picked") setSourceFilter(value);
-                }}
-              >
-                <ToggleGroupItem className="flex-1" value="all">全部</ToggleGroupItem>
-                <ToggleGroupItem className="flex-1" value="unused">未引用</ToggleGroupItem>
-                <ToggleGroupItem className="flex-1" value="picked">含勾选</ToggleGroupItem>
-              </ToggleGroup>
             </div>
 
             <div className="studio-scroll-region flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-2">
@@ -294,8 +215,6 @@ export function SourcesView({
               ) : (
                 filteredSources.map((src) => {
                   const isActive = activeSource?.id === src.id;
-                  const refCount = referencingProjectsBySource.get(src.id)?.length || 0;
-                  const pickedCount = src.selectedMessageIds?.length || 0;
 
                   return (
                     <button
@@ -313,18 +232,7 @@ export function SourcesView({
                         {src.document.title || src.id}
                       </div>
                       <div className="mt-1.5 flex items-center justify-between gap-2 text-xs text-muted-foreground tabular-nums">
-                        <span className="flex items-center gap-2">
-                          <span>{src.document.messages.length} 条消息</span>
-                          {pickedCount > 0 && <span>勾选 {pickedCount}</span>}
-                        </span>
-                        {refCount > 0 ? (
-                          <span className="inline-flex items-center gap-1 font-medium text-primary">
-                            <span className="size-1.5 rounded-full bg-primary" aria-hidden="true" />
-                            <span>{refCount} 项目</span>
-                          </span>
-                        ) : (
-                          <span>未引用</span>
-                        )}
+                        <span>{src.document.messages.length} 条消息</span>
                       </div>
                     </button>
                   );
@@ -379,7 +287,6 @@ export function SourcesView({
                       </div>
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground tabular-nums">
                         <span>{activeSource.document.messages.length} 条消息</span>
-                        {activeSelectedSet && <span>已勾选 {activeSelectedSet.size} 条</span>}
                         <span>导入于 {new Date(activeSource.importedAt).toLocaleString()}</span>
                         {activeSource.document.sourceUrl && /^https?:\/\//i.test(activeSource.document.sourceUrl) && (
                           <a
@@ -401,18 +308,9 @@ export function SourcesView({
                           <MoreHorizontal aria-hidden="true" />
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end">
-                          {activeProject && (
-                            <>
-                              <DropdownMenuItem onClick={() => onAppendSourceToActiveProject(activeSource)}>
-                                <Plus aria-hidden="true" />
-                                追加到当前项目
-                              </DropdownMenuItem>
-                              <DropdownMenuSeparator />
-                            </>
-                          )}
                           <DropdownMenuItem
                             variant="destructive"
-                            onClick={() => setPendingDelete({ source: activeSource, refCount: activeRefProjects.length })}
+                            onClick={() => setPendingDelete(activeSource)}
                           >
                             <Trash2 aria-hidden="true" />
                             删除此原始素材
@@ -422,30 +320,18 @@ export function SourcesView({
                     </div>
                   </div>
 
-                  {activeRefProjects.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                      <span className="text-muted-foreground">关联项目</span>
-                      {activeRefProjects.map((proj) => (
-                        <Button key={proj.id} size="xs" variant="outline" onClick={() => onOpenProject(proj.id)}>
-                          {proj.title || "未命名项目"}
-                        </Button>
-                      ))}
-                    </div>
-                  )}
-
                   <ToggleGroup
                     size="sm"
                     spacing={0}
                     variant="outline"
                     aria-label="筛选消息视图"
-                    value={[currentMessageFilter]}
+                    value={[messageFilter]}
                     onValueChange={([value]) => {
-                      if (value === "all" || value === "assistant" || value === "picked") setMessageFilter(value);
+                      if (value === "all" || value === "assistant") setMessageFilter(value);
                     }}
                   >
                     <ToggleGroupItem value="all">全部消息</ToggleGroupItem>
                     <ToggleGroupItem value="assistant">仅助手回复</ToggleGroupItem>
-                    {activeSelectedSet && <ToggleGroupItem value="picked">原勾选 ({activeSelectedSet.size})</ToggleGroupItem>}
                   </ToggleGroup>
                 </header>
 
@@ -457,8 +343,6 @@ export function SourcesView({
                   ) : (
                     displayedMessages.map((msg) => {
                       const origIndex = activeSource.document.messages.findIndex((m) => m.id === msg.id);
-                      const isPicked = activeSelectedSet ? activeSelectedSet.has(msg.id) : false;
-                      const isCitedInActive = citedMessagesInActiveProject.has(`${activeSource.id}::${msg.id}`);
                       const isUser = msg.role === "user";
                       const contentBlocks = hydrateContentBlocksWithAssets(messageToContentBlocks(msg), assetUrlMap);
 
@@ -482,41 +366,7 @@ export function SourcesView({
                               >
                                 {isUser ? "你" : (msg.label || "ChatGPT")}
                               </span>
-                              {isPicked && (
-                                <Badge variant="secondary" className="px-1.5 py-0 text-[10px]">
-                                  原勾选
-                                </Badge>
-                              )}
-                              {isCitedInActive && (
-                                <Badge className="border-primary/25 bg-accent px-1.5 py-0 text-[10px] text-accent-foreground">
-                                  已加入当前项目
-                                </Badge>
-                              )}
                             </div>
-
-                            {activeProject && (
-                              <div className="studio-hover-reveal flex items-center gap-1 opacity-80 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
-                                <Button
-                                  variant="ghost"
-                                  size="xs"
-                                  className="gap-1 text-[11px] text-muted-foreground hover:bg-background hover:text-foreground"
-                                  disabled={!activePageId}
-                                  onClick={() => onAddMessageToActivePage(activeSource, msg.id)}
-                                  title={activePageId ? `拆解并追加到《${activeProject.title}》当前页` : "当前项目还没有页面"}
-                                >
-                                  <span>加入当前页</span>
-                                </Button>
-                                <Button
-                                  variant="outline"
-                                  size="xs"
-                                  className="gap-1 text-[11px]"
-                                  onClick={() => onAddMessageAsNewPage(activeSource, msg.id)}
-                                  title={`在《${activeProject.title}》中独立建页`}
-                                >
-                                  <span>建为新页</span>
-                                </Button>
-                              </div>
-                            )}
                           </div>
 
                           <div className="studio-block-preview">
@@ -537,16 +387,14 @@ export function SourcesView({
         open={pendingDelete !== null}
         title="确认删除原始素材？"
         message={pendingDelete
-          ? (pendingDelete.refCount > 0
-            ? `此会话曾被导入到 ${pendingDelete.refCount} 个项目中。删除原始素材不会破坏项目里已拆解的内容，但将无法再「恢复原文」。确定删除吗？`
-            : `确定从全局素材库永久删除《${pendingDelete.source.document.title || pendingDelete.source.id}》吗？`)
+          ? `确定删除《${pendingDelete.document.title || pendingDelete.id}》吗？已生成的项目文档和历史版本会保留。`
           : ""}
         confirmLabel="确认删除"
         cancelLabel="取消"
         destructive
         onCancel={() => setPendingDelete(null)}
         onConfirm={() => {
-          if (pendingDelete) onDeleteSource(pendingDelete.source.id);
+          if (pendingDelete) onDeleteSource(pendingDelete.id);
           setPendingDelete(null);
         }}
       />

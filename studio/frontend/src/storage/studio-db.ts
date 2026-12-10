@@ -1,9 +1,23 @@
+import { collectAssetsForProject } from "@core/project";
 import { DEFAULT_SITE_CONFIG, type ExportAsset, type ProjectLogo, type SiteConfig, type SourceConversation, type StudioProject } from "@core/contracts";
 
 const LAST_PROJECT_KEY = "refolio-last-project-id-v3";
 const REMOTE_TOKEN_KEY = "refolio-remote-token-v1";
 
 export type StudioBackendMode = "local" | "desktop" | "remote" | "memory";
+
+export type ProjectVersionSummary = {
+  versionNo: number;
+  createdAt: string;
+  label?: string;
+  restoredFromVersionNo?: number;
+};
+
+export type ProjectVersion = ProjectVersionSummary & { project: StudioProject };
+
+export class ProjectWriteConflict extends Error {
+  constructor() { super("此项目已在另一个窗口更新。请先复制本窗口未保存的内容，再刷新页面。"); }
+}
 
 export type StudioHealthInfo = {
   app: string;
@@ -57,6 +71,7 @@ declare global {
 
 const memorySources = new Map<string, SourceConversation>();
 const memoryProjects = new Map<string, StudioProject>();
+const memoryProjectVersions = new Map<string, ProjectVersion[]>();
 let memoryLastProjectId: string | null = null;
 let memorySiteConfig: SiteConfig = { ...DEFAULT_SITE_CONFIG };
 let memorySiteStatus: SitePublishStatus = {
@@ -222,21 +237,22 @@ function assetBytes(asset: ExportAsset): Uint8Array | null {
  * then returns sanitized SourceConversation clones with binary `content` stripped
  * and `assetHash` populated so SQLite stays lightweight.
  */
-async function uploadAssetsAndStripBinaries(sources: SourceConversation[]): Promise<SourceConversation[]> {
+async function uploadAssetsAndStripBinaries(assets: ExportAsset[]): Promise<Map<ExportAsset, ExportAsset>> {
   const assetEntries: Array<{ hash: string; bytes: Uint8Array; asset: ExportAsset }> = [];
   const byHash = new Map<string, { bytes: Uint8Array; asset: ExportAsset }>();
   const assetHashLookup = new WeakMap<ExportAsset, string>();
 
-  for (const src of sources) {
-    for (const asset of src.document.assets || []) {
-      const bytes = assetBytes(asset);
-      if (!bytes || bytes.byteLength === 0) continue;
-      const hash = asset.assetHash || (await sha256Hex(bytes));
-      assetHashLookup.set(asset, hash);
-      if (!byHash.has(hash)) {
-        byHash.set(hash, { bytes, asset });
-        assetEntries.push({ hash, bytes, asset });
-      }
+  for (const asset of assets) {
+    const bytes = assetBytes(asset);
+    if (!bytes || bytes.byteLength === 0) continue;
+    const hash = await sha256Hex(bytes);
+    if (asset.assetHash && asset.assetHash !== hash) {
+      throw new Error(`附件校验失败：${asset.localPath || asset.id}`);
+    }
+    assetHashLookup.set(asset, hash);
+    if (!byHash.has(hash)) {
+      byHash.set(hash, { bytes, asset });
+      assetEntries.push({ hash, bytes, asset });
     }
   }
 
@@ -268,21 +284,19 @@ async function uploadAssetsAndStripBinaries(sources: SourceConversation[]): Prom
     }
   }
 
-  return sources.map((src) => ({
-    ...src,
-    document: {
-      ...src.document,
-      assets: (src.document.assets || []).map((asset) => {
-        const hash = assetHashLookup.get(asset) || asset.assetHash;
-        if (!hash) return asset;
-        const { content: _stripped, ...rest } = asset;
-        return {
-          ...rest,
-          assetHash: hash
-        };
-      })
-    }
+  return new Map(assets.map((asset) => {
+    const hash = assetHashLookup.get(asset) || asset.assetHash;
+    if (!hash) return [asset, asset];
+    const { content: _content, ...metadata } = asset;
+    return [asset, { ...metadata, assetHash: hash }];
   }));
+}
+
+export async function prepareProjectAssets(project: StudioProject): Promise<StudioProject> {
+  const assets = collectAssetsForProject(project, {});
+  if (await detectAndBootstrapBackend() === "memory") return { ...project, assets };
+  const uploaded = await uploadAssetsAndStripBinaries(assets);
+  return { ...project, assets: assets.map((asset) => uploaded.get(asset) ?? asset) };
 }
 
 export async function uploadImageAssetFile(file: File): Promise<{
@@ -345,13 +359,15 @@ export async function loadStudioSnapshot(): Promise<{
   sources: SourceConversation[];
   projects: StudioProject[];
   lastActiveProjectId: string | null;
+  draftRevisions: Record<string, number>;
 }> {
   const mode = await detectAndBootstrapBackend();
   if (mode === "memory") {
     return {
       sources: Array.from(memorySources.values()).sort((a, b) => b.importedAt.localeCompare(a.importedAt)),
       projects: Array.from(memoryProjects.values()).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
-      lastActiveProjectId: getLastActiveProjectId()
+      lastActiveProjectId: getLastActiveProjectId(),
+      draftRevisions: {}
     };
   }
 
@@ -361,11 +377,13 @@ export async function loadStudioSnapshot(): Promise<{
     sources?: SourceConversation[];
     projects?: StudioProject[];
     lastActiveProjectId?: string | null;
+    draftRevisions?: Record<string, number>;
   };
   return {
     sources: data.sources || [],
     projects: data.projects || [],
-    lastActiveProjectId: data.lastActiveProjectId ?? null
+    lastActiveProjectId: data.lastActiveProjectId ?? null,
+    draftRevisions: data.draftRevisions ?? {}
   };
 }
 
@@ -391,7 +409,14 @@ export async function saveSourcesToDb(sources: SourceConversation[]): Promise<So
     return sources;
   }
 
-  const sanitized = await uploadAssetsAndStripBinaries(sources);
+  const uploaded = await uploadAssetsAndStripBinaries(sources.flatMap((source) => source.document.assets));
+  const sanitized = sources.map((source) => ({
+    ...source,
+    document: {
+      ...source.document,
+      assets: source.document.assets.map((asset) => uploaded.get(asset) ?? asset)
+    }
+  }));
   const res = await apiFetch("/api/sources", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -411,24 +436,107 @@ export async function deleteSourceFromDb(id: string): Promise<void> {
   if (!res.ok) throw new Error(`deleteSource failed: ${res.status}`);
 }
 
-export async function saveProjectToDb(project: StudioProject): Promise<void> {
+export async function pruneUnusedAssets(): Promise<number> {
+  const response = await apiFetch("/api/assets/prune", { method: "POST" });
+  if (!response.ok) throw new Error(`无法清理未使用的文件（${response.status}）`);
+  const result = await response.json() as { removed: number };
+  return result.removed;
+}
+
+function projectHeaders(expectedRevision?: number): HeadersInit {
+  return {
+    "Content-Type": "application/json",
+    ...(expectedRevision === undefined ? {} : { "If-Match": `"${expectedRevision}"` })
+  };
+}
+
+async function readProjectResponse<T>(response: Response): Promise<T> {
+  if (response.status === 409) throw new ProjectWriteConflict();
+  if (!response.ok) throw new Error(`无法保存或读取项目（${response.status}）`);
+  return response.json() as Promise<T>;
+}
+
+function addMemoryProjectVersion(project: StudioProject, label?: string, restoredFromVersionNo?: number): ProjectVersion {
+  const versions = memoryProjectVersions.get(project.id) ?? [];
+  const snapshot = { versionNo: versions.length + 1, createdAt: new Date().toISOString(),
+    label, restoredFromVersionNo, project: structuredClone(project) };
+  memoryProjectVersions.set(project.id, [...versions, snapshot]);
+  return snapshot;
+}
+
+export async function saveProjectToDb(project: StudioProject, expectedRevision?: number): Promise<number | undefined> {
   const mode = await detectAndBootstrapBackend();
+  const draft = await prepareProjectAssets(project);
   if (mode === "memory") {
-    memoryProjects.set(project.id, project);
+    if (!memoryProjects.has(project.id)) addMemoryProjectVersion(draft);
+    memoryProjects.set(project.id, draft);
     return;
   }
   const res = await apiFetch(`/api/projects/${encodeURIComponent(project.id)}`, {
     method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(project)
+    headers: projectHeaders(expectedRevision),
+    body: JSON.stringify(draft)
   });
-  if (!res.ok) throw new Error(`saveProject failed: ${res.status}`);
+  const data = await readProjectResponse<{ draftRevision?: number }>(res);
+  return data.draftRevision;
+}
+
+function projectVersionsUrl(projectId: string) {
+  return `/api/projects/${encodeURIComponent(projectId)}/versions`;
+}
+
+export async function listProjectVersions(projectId: string): Promise<ProjectVersionSummary[]> {
+  if (await detectAndBootstrapBackend() === "memory") {
+    return (memoryProjectVersions.get(projectId) ?? []).map(({ project: _project, ...summary }) => summary).reverse();
+  }
+  return readProjectResponse(await apiFetch(projectVersionsUrl(projectId)));
+}
+
+export async function getProjectVersion(projectId: string, versionNo: number): Promise<ProjectVersion> {
+  if (await detectAndBootstrapBackend() === "memory") {
+    const entry = memoryProjectVersions.get(projectId)?.find((version) => version.versionNo === versionNo);
+    if (!entry) throw new Error("项目版本不存在");
+    return structuredClone(entry);
+  }
+  return readProjectResponse(await apiFetch(`${projectVersionsUrl(projectId)}/${versionNo}`));
+}
+
+export async function createProjectVersion(projectId: string, label: string, revision?: number): Promise<ProjectVersion> {
+  if (await detectAndBootstrapBackend() === "memory") {
+    const project = memoryProjects.get(projectId);
+    if (!project) throw new Error("项目不存在");
+    return addMemoryProjectVersion(project, label);
+  }
+  return readProjectResponse(await apiFetch(projectVersionsUrl(projectId), {
+    method: "POST", headers: projectHeaders(revision), body: JSON.stringify({ label })
+  }));
+}
+
+export async function restoreProjectVersion(projectId: string, versionNo: number, revision?: number): Promise<{
+  version: ProjectVersion;
+  draftRevision?: number;
+}> {
+  if (await detectAndBootstrapBackend() === "memory") {
+    const original = await getProjectVersion(projectId, versionNo);
+    const draft = memoryProjects.get(projectId);
+    const latest = memoryProjectVersions.get(projectId)?.at(-1);
+    if (draft && latest && JSON.stringify(draft) !== JSON.stringify(latest.project)) {
+      addMemoryProjectVersion(draft, "恢复前的草稿");
+    }
+    const restored = { ...original.project, publishStatus: draft?.publishStatus, updatedAt: new Date().toISOString() };
+    memoryProjects.set(projectId, restored);
+    return { version: addMemoryProjectVersion(restored, undefined, versionNo) };
+  }
+  return readProjectResponse(await apiFetch(`${projectVersionsUrl(projectId)}/${versionNo}/restore`, {
+    method: "POST", headers: projectHeaders(revision)
+  }));
 }
 
 export async function deleteProjectFromDb(id: string): Promise<void> {
   const mode = await detectAndBootstrapBackend();
   if (mode === "memory") {
     memoryProjects.delete(id);
+    memoryProjectVersions.delete(id);
     return;
   }
   const res = await apiFetch(`/api/projects/${encodeURIComponent(id)}`, { method: "DELETE" });

@@ -43,7 +43,7 @@ it("keeps successful files and retries only parsing or saving failures", async (
     .mockRejectedValueOnce(new SyntaxError("invalid JSON"))
     .mockResolvedValueOnce({ kind: "sources", sources: [source("unsaved")] });
   save.mockImplementationOnce(async (sources) => sources).mockRejectedValueOnce(new Error("offline"));
-  vi.mocked(loadStudioSnapshot).mockResolvedValue({ projects: [], sources: [], lastActiveProjectId: null });
+    vi.mocked(loadStudioSnapshot).mockResolvedValue({ projects: [], sources: [], lastActiveProjectId: null, draftRevisions: {} });
 
   try {
     await act(async () => root.render(<Harness />));

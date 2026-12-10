@@ -64,7 +64,6 @@ function TestEditor({ onOpenExportModal }: { onOpenExportModal: () => void }) {
         onRemoveBlock={noop}
         onReorderBlock={noop}
         onMergeBlockWithPrev={noop}
-        onRestoreBlock={noop}
         onSplitMarkdownBlock={noop}
         onSplitGalleryBlock={noop}
         onConvertBlockToEditable={noop}

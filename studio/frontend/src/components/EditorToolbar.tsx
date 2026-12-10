@@ -1,5 +1,5 @@
 import type { Ref } from "react";
-import { AlertCircle, Library, Loader2 } from "lucide-react";
+import { AlertCircle, History, Library, Loader2 } from "lucide-react";
 import { Button } from "@refolio/ui/components/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@refolio/ui/components/tooltip";
 
@@ -9,6 +9,7 @@ type EditorToolbarProps = {
   sourcesButtonRef: Ref<HTMLButtonElement>;
   saveState: "idle" | "saving" | "saved" | "error";
   lastSavedAt: Date | null;
+  onOpenVersionHistory?: () => void;
   onChangeRightPanelMode: (mode: "closed" | "insert-sources") => void;
 };
 
@@ -18,6 +19,7 @@ export function EditorToolbar({
   sourcesButtonRef,
   saveState,
   lastSavedAt,
+  onOpenVersionHistory,
   onChangeRightPanelMode
 }: EditorToolbarProps) {
   const sourcesOpen = rightPanelMode === "insert-sources";
@@ -42,6 +44,14 @@ export function EditorToolbar({
         )}
       </span>
 
+      {onOpenVersionHistory && (
+        <Tooltip>
+          <TooltipTrigger render={<Button variant="ghost" size="icon" aria-label="版本历史" onClick={onOpenVersionHistory} />}>
+            <History aria-hidden="true" />
+          </TooltipTrigger>
+          <TooltipContent side="bottom">版本历史</TooltipContent>
+        </Tooltip>
+      )}
       <Tooltip>
         <TooltipTrigger render={
           <Button

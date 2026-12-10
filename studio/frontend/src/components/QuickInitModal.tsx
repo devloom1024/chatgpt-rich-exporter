@@ -15,7 +15,7 @@ type QuickInitModalProps = {
 
 export function QuickInitModal({ sources, initialSelectedIds, onConfirm, onClose }: QuickInitModalProps) {
   const selection = useProjectSourceSelection(sources, initialSelectedIds);
-  const { selectedSources, strategy, useSelectedOnly } = selection;
+  const { selectedSources, strategy } = selection;
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
       <DialogContent className="flex max-h-[85vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-lg">
@@ -35,7 +35,7 @@ export function QuickInitModal({ sources, initialSelectedIds, onConfirm, onClose
             type="button"
             autoFocus
             disabled={selectedSources.length === 0}
-            onClick={() => onConfirm(selectedSources, { strategy, useSelectedOnly })}
+            onClick={() => onConfirm(selectedSources, { strategy })}
           >
             生成并追加到当前项目
           </Button>

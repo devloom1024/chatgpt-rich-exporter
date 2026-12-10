@@ -4,7 +4,6 @@ import {
   type ExportFormat,
   type ExportSettings,
   type PageBlock,
-  type PageInitStrategy,
   type SiteConfig,
   type SourceConversation,
   type StudioProject
@@ -31,7 +30,6 @@ import {
   reorderBlockInPage,
   reorderSectionsInProject,
   replacePageBlockWithBlocks,
-  restoreBlockFromSource,
   splitGalleryBlockToImagesInPage,
   splitMarkdownBlockInPage,
   toggleBlockIncludedInProject,
@@ -47,6 +45,7 @@ import { buildAssetUrlMap, importStudioFile, prepareImportedProject } from "../l
 import { exportStaticSiteZipAsync, publishStaticSiteAsync, resolveSitePreviewUrl } from "../loaders/site-publisher";
 import {
   approvePairRequest,
+  createProjectVersion,
   deleteProjectFromDb,
   deleteSourceFromDb,
   getSitePublishStatus,
@@ -58,6 +57,7 @@ import {
   loadStudioSnapshot,
   openExternalUrl,
   rejectPairRequest,
+  restoreProjectVersion,
   saveProjectToDb,
   saveSiteConfig,
   saveSourcesToDb,
@@ -165,8 +165,9 @@ export function useStudioStore(
   const projectsRef = useRef<StudioProject[]>([]);
   const openProjectIdsRef = useRef<string[]>([]);
   const dirtyProjectIdsRef = useRef<Set<string>>(new Set());
-  const projectWrites = useRef(new Map<string, Promise<void>>());
-  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const projectWrites = useRef(new Map<string, Promise<unknown>>());
+  const draftRevisions = useRef<Record<string, number>>({});
+  const saveTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
 
   useEffect(() => {
     projectsRef.current = projects;
@@ -205,10 +206,8 @@ export function useStudioStore(
     return firstPageId(activeProject);
   }, [activeProject, activePageIdByProject]);
 
-  // Global asset URL map covering all sources + currently active project images
   const allAssets = useMemo(() => {
-    const projectForAssets = activeProject || createEmptyProject("");
-    return collectAssetsForProject(projectForAssets, sourcesMap);
+    return activeProject ? collectAssetsForProject(activeProject, sourcesMap) : [];
   }, [activeProject, sourcesMap]);
   const assetUrlMap = useMemo(() => buildAssetUrlMap(allAssets), [allAssets]);
 
@@ -228,23 +227,38 @@ export function useStudioStore(
     };
   }, []);
 
-  const saveProjectRevision = useCallback((project: StudioProject) => {
+  const queueProjectWrite = useCallback(<T,>(projectId: string, write: () => Promise<T>) => {
     const writes = projectWrites.current;
-    const previous = writes.get(project.id);
-    const save = (previous?.catch(() => undefined) ?? Promise.resolve()).then(() => saveProjectToDb(project));
-    writes.set(project.id, save);
+    const previous = writes.get(projectId);
+    const save = (previous?.catch(() => undefined) ?? Promise.resolve()).then(write);
+    writes.set(projectId, save);
     const clear = () => {
-      if (writes.get(project.id) === save) writes.delete(project.id);
+      if (writes.get(projectId) === save) writes.delete(projectId);
     };
     void save.then(clear, clear);
     return save;
   }, []);
 
+  const writeDraft = useCallback(async (project: StudioProject) => {
+    const revision = await saveProjectToDb(project, draftRevisions.current[project.id] ?? 0);
+    if (revision !== undefined) draftRevisions.current[project.id] = revision;
+  }, []);
+
+  const saveProjectRevision = useCallback((project: StudioProject) =>
+    queueProjectWrite(project.id, () => writeDraft(project)), [queueProjectWrite, writeDraft]);
+
+  const cancelScheduledSave = useCallback((projectId: string) => {
+    const timer = saveTimers.current.get(projectId);
+    if (timer !== undefined) clearTimeout(timer);
+    saveTimers.current.delete(projectId);
+  }, []);
+
   const scheduleProjectSave = useCallback((updated: StudioProject) => {
     dirtyProjectIdsRef.current.add(updated.id);
     setSaveState("saving");
-    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-    saveTimerRef.current = setTimeout(() => {
+    cancelScheduledSave(updated.id);
+    saveTimers.current.set(updated.id, setTimeout(() => {
+      saveTimers.current.delete(updated.id);
       const latest = projectsRef.current.find((project) => project.id === updated.id);
       if (!latest) return;
       void saveProjectRevision(latest)
@@ -254,13 +268,16 @@ export function useStudioStore(
           setSaveState("saved");
           setLastSavedAt(new Date());
         })
-        .catch(() => setSaveState("error"));
-    }, 300);
-  }, [saveProjectRevision]);
+        .catch((reason) => {
+          setSaveState("error");
+          if (reason instanceof Error) setError(reason.message);
+        });
+    }, 300));
+  }, [cancelScheduledSave, saveProjectRevision]);
 
   useEffect(() => {
     return () => {
-      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      for (const timer of saveTimers.current.values()) clearTimeout(timer);
     };
   }, []);
 
@@ -287,15 +304,25 @@ export function useStudioStore(
       setNeedsRemoteToken(false);
       const srcRecord = Object.fromEntries(snap.sources.map((s) => [s.id, s]));
       if (sourcesBeforeLoad === sourcesRef.current) replaceSources(srcRecord);
-      setProjects((prev) => {
-        // Preserve any locally dirty projects in flight
-        if (!initial && dirtyProjectIdsRef.current.size > 0) {
-          const localById = new Map(prev.map((p) => [p.id, p]));
-          return snap.projects
-            .map((remote) => (dirtyProjectIdsRef.current.has(remote.id) ? (localById.get(remote.id) || remote) : remote))
-            .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      const preserve = new Set<string>();
+      for (const [id, revision] of Object.entries(snap.draftRevisions ?? {})) {
+        if (!initial && (dirtyProjectIdsRef.current.has(id) || projectWrites.current.has(id)
+            || revision < (draftRevisions.current[id] ?? 0))) {
+          preserve.add(id);
+        } else {
+          draftRevisions.current[id] = revision;
         }
-        return [...snap.projects].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      }
+      setProjects((prev) => {
+        const byId = new Map(snap.projects.map((remote) => [remote.id, remote]));
+        if (!initial) {
+          for (const local of prev) {
+            if (preserve.has(local.id) || dirtyProjectIdsRef.current.has(local.id) || projectWrites.current.has(local.id)) {
+              byId.set(local.id, local);
+            }
+          }
+        }
+        return [...byId.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
       });
       if (initial) {
         void loadSiteConfig().then(setSiteConfig).catch(() => undefined);
@@ -480,13 +507,17 @@ export function useStudioStore(
   ) => {
     const base = { ...createEmptyProject(details.title), ...details };
     const created = generation
-      ? appendSectionsToProject(base, generation.sources, { ...generation.options, sortOrder: "selection" }).project
+      ? appendSectionsToProject(base, generation.sources, {
+        ...generation.options,
+        sortOrder: "selection",
+        useSelectedOnly: false
+      }).project
       : base;
 
     if (generation && created.sections.length === 0) {
       throw new Error("所选素材无法按当前选项生成页面，请调整素材或拆页方式。");
     }
-    await saveProjectToDb(created);
+    await saveProjectRevision(created);
 
     const projects = [created, ...projectsRef.current];
     projectsRef.current = projects;
@@ -496,7 +527,7 @@ export function useStudioStore(
     setSaveState("saved");
     setLastSavedAt(new Date());
     flashBanner(`已创建《${created.title}》`);
-  }, [openProjectInEditor, flashBanner]);
+  }, [openProjectInEditor, flashBanner, saveProjectRevision]);
 
   const saveProjectDetails = useCallback(async (projectId: string, details: ProjectDetails) => {
     const current = projectsRef.current.find((project) => project.id === projectId);
@@ -664,7 +695,7 @@ export function useStudioStore(
 
   const handleQuickInitConfirm = useCallback(async (
     selectedSources: SourceConversation[],
-    options: { strategy: PageInitStrategy; useSelectedOnly: boolean }
+    options: ProjectSourceOptions
   ) => {
     if (!quickInitTarget) return;
 
@@ -676,7 +707,7 @@ export function useStudioStore(
     const res = appendSectionsToProject(targetProj, selectedSources, {
       strategy: options.strategy,
       sortOrder: "selection",
-      useSelectedOnly: options.useSelectedOnly
+      useSelectedOnly: false
     });
     const nextProject = targetProj.sections.length === 0 && targetProj.title.startsWith("新项目") && selectedSources.length === 1
       ? { ...res.project, title: selectedSources[0]!.document.title || res.project.title }
@@ -692,11 +723,16 @@ export function useStudioStore(
   }, [quickInitTarget, projects, mutateProject, navigate, flashBanner]);
 
   const handleDeleteSource = useCallback(async (sourceId: string) => {
-    await writeSources(async () => {
-      await deleteSourceFromDb(sourceId).catch(() => undefined);
-      const { [sourceId]: _removed, ...rest } = sourcesRef.current;
-      replaceSources(rest);
-    });
+    try {
+      await writeSources(async () => {
+        await deleteSourceFromDb(sourceId);
+        const { [sourceId]: _removed, ...rest } = sourcesRef.current;
+        replaceSources(rest);
+      });
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "删除素材失败");
+      return;
+    }
     if (route.view === "sources" && route.sourceId === sourceId) {
       navigate({ view: "sources" }, { replace: true });
     }
@@ -719,6 +755,49 @@ export function useStudioStore(
       }
     })();
   }, [projects, sourcesMap, mutateProject, flashBanner]);
+
+  const saveVersion = useCallback((projectId: string, label = "") => {
+    cancelScheduledSave(projectId);
+    return queueProjectWrite(projectId, async () => {
+      const draft = projectsRef.current.find((project) => project.id === projectId);
+      if (!draft) throw new Error("项目不存在");
+      if (dirtyProjectIdsRef.current.has(projectId)) await writeDraft(draft);
+      const version = await createProjectVersion(projectId, label, draftRevisions.current[projectId]);
+      if (projectsRef.current.find((project) => project.id === projectId) === draft) {
+        dirtyProjectIdsRef.current.delete(projectId);
+        setSaveState("saved");
+        setLastSavedAt(new Date());
+      }
+      return version;
+    });
+  }, [cancelScheduledSave, queueProjectWrite, writeDraft]);
+
+  const restoreVersion = useCallback((projectId: string, number: number) => {
+    cancelScheduledSave(projectId);
+    return queueProjectWrite(projectId, async () => {
+      const draft = projectsRef.current.find((project) => project.id === projectId);
+      if (!draft) throw new Error("项目不存在");
+      if (dirtyProjectIdsRef.current.has(projectId)) await writeDraft(draft);
+      const { version, draftRevision } = await restoreProjectVersion(projectId, number, draftRevisions.current[projectId]);
+      if (draftRevision !== undefined) draftRevisions.current[projectId] = draftRevision;
+      dirtyProjectIdsRef.current.delete(projectId);
+      const updated = projectsRef.current.map((project) => project.id === projectId ? version.project : project);
+      projectsRef.current = updated;
+      setProjects(updated);
+      setActivePageId(projectId, firstPageId(version.project));
+      setSaveState("saved");
+      setLastSavedAt(new Date());
+      flashBanner(`已从 v${number} 恢复为 v${version.versionNo}`);
+      return version;
+    });
+  }, [cancelScheduledSave, queueProjectWrite, writeDraft, setActivePageId, flashBanner]);
+
+  const exportVersion = useCallback(async (project: StudioProject, versionNo: number) => {
+    const output = await exportProjectAsync(project, {}, "source-package");
+    output.filename = output.filename.replace(/\.zip$/, `-v${versionNo}.zip`);
+    await triggerStudioDownload(output);
+    flashBanner(`已导出 ${output.filename}`);
+  }, [flashBanner]);
 
   const handleExportSourcesPack = useCallback(() => {
     if (!sourcesList.length) return;
@@ -767,11 +846,13 @@ export function useStudioStore(
     for (const p of updatedProjects) {
       const prev = existingById.get(p.id);
       if (!prev || prev.updatedAt !== p.updatedAt) {
-        await saveProjectToDb(p).catch(() => undefined);
+        await saveProjectRevision(p);
       }
     }
-    setProjects([...updatedProjects].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
-  }, [projects]);
+    const next = [...updatedProjects].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    projectsRef.current = next;
+    setProjects(next);
+  }, [projects, saveProjectRevision]);
 
   const handlePublishStaticSite = useCallback(async (
     nextConfig: SiteConfig,
@@ -780,7 +861,9 @@ export function useStudioStore(
   ) => {
     setError("");
     await persistSiteAndProjects(nextConfig, updatedProjects);
-    const { result, status } = await publishStaticSiteAsync(nextConfig, selectedProjects, sourcesMap);
+    const versions = await Promise.all(selectedProjects.map((project) => saveVersion(project.id, "发布快照")));
+    const { result, status } = await publishStaticSiteAsync(nextConfig, versions.map((version) => version.project), sourcesMap,
+      Object.fromEntries(versions.map((version) => [version.project.id, version.versionNo])));
     setSitePublishStatus(status);
     const previewUrl = resolveSitePreviewUrl(status);
     flashBanner(
@@ -788,7 +871,7 @@ export function useStudioStore(
       "打开读者端",
       () => { void openExternalUrl(previewUrl); }
     );
-  }, [persistSiteAndProjects, sourcesMap, flashBanner]);
+  }, [persistSiteAndProjects, saveVersion, sourcesMap, flashBanner]);
 
   const handleDownloadStaticSiteZip = useCallback(async (
     nextConfig: SiteConfig,
@@ -888,13 +971,6 @@ export function useStudioStore(
           setEditingBlockRef({ pageId, blockId: res.targetBlockId });
         }
       },
-      restoreBlock: (pageId: string, blockId: string) => {
-        if (!pid) return;
-        mutateProject(pid, (prev) =>
-          updatePageBlockInProject(prev, pageId, blockId, (blk) => restoreBlockFromSource(blk, sourcesMap) || blk)
-        );
-        flashBanner("已将该内容块恢复为素材原文");
-      },
       splitMarkdownBlock: (pageId: string, blockId: string) => {
         if (!pid || !activeProject) return;
         const res = splitMarkdownBlockInPage(activeProject, pageId, blockId);
@@ -926,7 +1002,7 @@ export function useStudioStore(
         if (!pageId) return;
         const res = addMessageBlocksToPage(targetProj, pageId, src, msgId);
         mutateProject(targetProjectId, () => res.project);
-        flashBanner(`已将消息拆解为 ${res.blocks.length} 个内容块并加入页面`);
+        if (res.blocks.length) flashBanner(`已加入《${findPageInProject(res.project, pageId)?.page.title || "未命名页面"}》`);
       },
       addMessageAsNewPage: (targetProjectId: string, sectionId: string | undefined, src: SourceConversation, msgId: string) => {
         const targetProj = projects.find((p) => p.id === targetProjectId);
@@ -1001,6 +1077,9 @@ export function useStudioStore(
     handleQuickInitConfirm,
     handleDeleteSource,
     handleExportProject,
+    saveVersion,
+    restoreVersion,
+    exportVersion,
     handleExportSourcesPack,
     handleApprovePair,
     handleRejectPair,

@@ -6,7 +6,6 @@ import {
   ChevronRight,
   ImageUp,
   Layers,
-  RotateCcw,
   Scissors,
   SlidersHorizontal,
   Star,
@@ -35,7 +34,6 @@ type BlockInspectorProps = {
   onClose: () => void;
   onOpenSourceInLibrary: (sourceId: string) => void;
   onUpdateBlock: (pageId: string, blockId: string, updater: (block: PageBlock) => PageBlock) => void;
-  onRestoreBlock: (pageId: string, blockId: string) => void;
   onSplitMarkdownBlock: (pageId: string, blockId: string) => void;
   onSplitGalleryBlock: (pageId: string, blockId: string) => void;
   onConvertBlockToEditable: (pageId: string, blockId: string) => void;
@@ -71,7 +69,6 @@ export function BlockInspector({
   onClose,
   onOpenSourceInLibrary,
   onUpdateBlock,
-  onRestoreBlock,
   onSplitMarkdownBlock,
   onSplitGalleryBlock,
   onConvertBlockToEditable
@@ -167,7 +164,7 @@ export function BlockInspector({
         {!block || !pageId ? (
           <div className="flex flex-1 flex-col items-center justify-center px-4 text-center text-xs text-muted-foreground">
             <p className="font-medium text-foreground/80">未选中内容块</p>
-            <p className="mt-1 text-[11px] leading-5">点击画布中的内容块以查看属性、修改结构或恢复来源原文</p>
+            <p className="mt-1 text-[11px] leading-5">点击画布中的内容块查看属性</p>
           </div>
         ) : (
           <div className="flex min-h-0 flex-1 flex-col space-y-3">
@@ -192,17 +189,6 @@ export function BlockInspector({
                       >
                         原件
                       </button>
-                    )}
-                    {block.origin.isModified && editingOriginSourceExists && (
-                      <Button
-                        variant="outline"
-                        size="xs"
-                        className="h-5.5 gap-1 px-1.5 text-[10.5px]"
-                        onClick={() => onRestoreBlock(pageId, block.id)}
-                      >
-                        <RotateCcw className="size-2.5" aria-hidden="true" />
-                        <span>恢复</span>
-                      </Button>
                     )}
                   </div>
                 </div>

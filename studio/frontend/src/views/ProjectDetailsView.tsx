@@ -87,8 +87,8 @@ export function ProjectDetailsView({ macDesktop, sources, sourceIds, project, on
     try {
       const logo = logoFile ? await saveProjectLogoFile(logoFile) : logoFile === null ? undefined : project?.logo;
       const details = { title: title.trim(), description: description.trim() || undefined, logo };
-      const { selectedSources, strategy, useSelectedOnly } = selection;
-      await onSave(details, fromSources ? { sources: selectedSources, options: { strategy, useSelectedOnly } } : undefined);
+      const { selectedSources, strategy } = selection;
+      await onSave(details, fromSources ? { sources: selectedSources, options: { strategy } } : undefined);
     } catch (reason) {
       setSubmitError(reason instanceof Error ? reason.message : "无法保存项目。");
     } finally {

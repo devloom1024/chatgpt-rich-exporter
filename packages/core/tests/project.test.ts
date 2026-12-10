@@ -407,10 +407,10 @@ DIL.render(__dil.jsx(() => {
       mime: "image/png",
       dataUrl: "data:image/png;base64," + btoa(String.fromCharCode(...logoBytes))
     };
-    const projZip = packBundleBytes(createProjectSourceBundle(singleRefProject, sources));
+    const projZip = packBundleBytes(createProjectSourceBundle(singleRefProject, {}));
     const rawFiles = unzipSync(projZip);
     expect(rawFiles[`assets/images/project-logo-${logoHash}.png`]).toEqual(logoBytes);
-    expect(rawFiles["sources/ca.json"]).toBeDefined();
+    expect(rawFiles["sources/ca.json"]).toBeUndefined();
     expect(rawFiles["sources/cb.json"]).toBeUndefined();
     expect(strFromU8(rawFiles["workspace.json"]!)).toContain('"schemaVersion": 3');
 
@@ -421,7 +421,10 @@ DIL.render(__dil.jsx(() => {
       expect(importedProj.project.title).toBe("仅关联 A 的项目");
       expect(importedProj.project.logo).toEqual({ assetHash: logoHash, mime: "image/png" });
       expect(importedProj.logoAsset?.content).toEqual(logoBytes);
-      expect(importedProj.sources).toHaveLength(1);
+      expect(importedProj.sources).toHaveLength(0);
+      expect(importedProj.project.assets).toEqual(expect.arrayContaining([
+        expect.objectContaining({ localPath: "assets/images/ca.png", content: expect.any(Uint8Array) })
+      ]));
     }
   });
 });

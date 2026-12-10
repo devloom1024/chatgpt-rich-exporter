@@ -17,6 +17,7 @@ import (
 )
 
 var ErrNotFound = errors.New("record not found")
+var ErrProjectConflict = errors.New("project draft changed")
 
 type Store struct {
 	db *sql.DB
@@ -109,7 +110,8 @@ func (s *Store) migrate() error {
 			mime TEXT NOT NULL DEFAULT 'application/octet-stream',
 			size INTEGER NOT NULL DEFAULT 0,
 			source_url TEXT NOT NULL DEFAULT '',
-			created_at TEXT NOT NULL
+			created_at TEXT NOT NULL,
+			last_seen_at TEXT NOT NULL
 		);`,
 		`CREATE TABLE IF NOT EXISTS sources (
 			id TEXT PRIMARY KEY,
@@ -134,9 +136,43 @@ func (s *Store) migrate() error {
 			description TEXT NOT NULL DEFAULT '',
 			created_at TEXT NOT NULL,
 			updated_at TEXT NOT NULL,
-			payload_json TEXT NOT NULL
+			payload_json TEXT NOT NULL,
+			draft_revision INTEGER NOT NULL DEFAULT 1,
+			last_version_no INTEGER NOT NULL DEFAULT 0
 		);`,
 		`CREATE INDEX IF NOT EXISTS idx_projects_updated_at ON projects(updated_at DESC);`,
+		`CREATE TABLE IF NOT EXISTS project_versions (
+			project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+			version_no INTEGER NOT NULL,
+			payload_json TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			label TEXT NOT NULL DEFAULT '',
+			restored_from_version_no INTEGER,
+			PRIMARY KEY (project_id, version_no)
+		);`,
+		`CREATE TABLE IF NOT EXISTS source_assets (
+			source_id TEXT NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+			asset_key TEXT NOT NULL,
+			asset_hash TEXT NOT NULL REFERENCES assets(hash),
+			PRIMARY KEY (source_id, asset_key)
+		);`,
+		`CREATE TABLE IF NOT EXISTS project_assets (
+			project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+			asset_key TEXT NOT NULL,
+			asset_hash TEXT NOT NULL REFERENCES assets(hash),
+			PRIMARY KEY (project_id, asset_key)
+		);`,
+		`CREATE TABLE IF NOT EXISTS project_version_assets (
+			project_id TEXT NOT NULL,
+			version_no INTEGER NOT NULL,
+			asset_key TEXT NOT NULL,
+			asset_hash TEXT NOT NULL REFERENCES assets(hash),
+			PRIMARY KEY (project_id, version_no, asset_key),
+			FOREIGN KEY (project_id, version_no) REFERENCES project_versions(project_id, version_no) ON DELETE CASCADE
+		);`,
+		`CREATE INDEX IF NOT EXISTS idx_source_assets_hash ON source_assets(asset_hash);`,
+		`CREATE INDEX IF NOT EXISTS idx_project_assets_hash ON project_assets(asset_hash);`,
+		`CREATE INDEX IF NOT EXISTS idx_project_version_assets_hash ON project_version_assets(asset_hash);`,
 	}
 	for _, stmt := range stmts {
 		if _, err := s.db.Exec(stmt); err != nil {
@@ -328,13 +364,14 @@ func (s *Store) UpsertAsset(meta AssetMeta) error {
 		meta.Mime = "application/octet-stream"
 	}
 	_, err := s.db.Exec(
-		`INSERT INTO assets(hash, kind, mime, size, source_url, created_at)
-		 VALUES(?, ?, ?, ?, ?, ?)
+		`INSERT INTO assets(hash, kind, mime, size, source_url, created_at, last_seen_at)
+		 VALUES(?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(hash) DO UPDATE SET
 		   mime = CASE WHEN excluded.mime != '' THEN excluded.mime ELSE assets.mime END,
 		   size = CASE WHEN excluded.size > 0 THEN excluded.size ELSE assets.size END,
-		   source_url = CASE WHEN excluded.source_url != '' THEN excluded.source_url ELSE assets.source_url END`,
-		meta.Hash, meta.Kind, meta.Mime, meta.Size, meta.SourceURL, meta.CreatedAt,
+		   source_url = CASE WHEN excluded.source_url != '' THEN excluded.source_url ELSE assets.source_url END,
+		   last_seen_at = excluded.last_seen_at`,
+		meta.Hash, meta.Kind, meta.Mime, meta.Size, meta.SourceURL, meta.CreatedAt, nowISO(),
 	)
 	return err
 }
@@ -454,6 +491,9 @@ func (s *Store) UpsertSources(payloads []json.RawMessage) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
+		if err := syncAssetReferences(tx, "source_assets", "source_id", id, raw, true); err != nil {
+			return nil, err
+		}
 		if _, err := tx.Exec(`DELETE FROM sources_fts WHERE source_id = ?`, id); err != nil {
 			return nil, err
 		}
@@ -549,17 +589,20 @@ type projectEnvelope struct {
 	UpdatedAt   string `json:"updatedAt"`
 }
 
-func (s *Store) UpsertProject(id string, raw json.RawMessage) error {
+func (s *Store) SaveProjectDraft(id string, raw json.RawMessage, expectedRevision *int) (int, error) {
 	var env projectEnvelope
 	if err := json.Unmarshal(raw, &env); err != nil {
-		return fmt.Errorf("invalid project json: %w", err)
+		return 0, fmt.Errorf("invalid project json: %w", err)
 	}
 	projectID := strings.TrimSpace(id)
 	if projectID == "" {
 		projectID = strings.TrimSpace(env.ID)
 	}
 	if projectID == "" {
-		return errors.New("project id is required")
+		return 0, errors.New("project id is required")
+	}
+	if env.ID != "" && env.ID != projectID {
+		return 0, errors.New("project id does not match request path")
 	}
 	createdAt := env.CreatedAt
 	if createdAt == "" {
@@ -569,34 +612,64 @@ func (s *Store) UpsertProject(id string, raw json.RawMessage) error {
 	if updatedAt == "" {
 		updatedAt = nowISO()
 	}
-	_, err := s.db.Exec(
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	if err := checkDraftRevision(tx, projectID, expectedRevision); err != nil {
+		return 0, err
+	}
+	var revision, version int
+	err = tx.QueryRow(
 		`INSERT INTO projects(id, title, description, created_at, updated_at, payload_json)
 		 VALUES(?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(id) DO UPDATE SET
 		   title = excluded.title,
 		   description = excluded.description,
 		   updated_at = excluded.updated_at,
-		   payload_json = excluded.payload_json`,
+		   payload_json = excluded.payload_json,
+		   draft_revision = projects.draft_revision + 1
+		 RETURNING draft_revision, last_version_no`,
 		projectID, env.Title, env.Description, createdAt, updatedAt, string(raw),
-	)
-	return err
+	).Scan(&revision, &version)
+	if err != nil {
+		return 0, err
+	}
+	if err := syncAssetReferences(tx, "project_assets", "project_id", projectID, raw, false); err != nil {
+		return 0, err
+	}
+	if version == 0 {
+		if _, err := insertProjectVersion(tx, projectID, raw, "", nil); err != nil {
+			return 0, err
+		}
+	}
+	return revision, tx.Commit()
 }
 
 func (s *Store) ListProjects() ([]json.RawMessage, error) {
-	rows, err := s.db.Query(`SELECT payload_json FROM projects ORDER BY updated_at DESC`)
+	projects, _, err := s.ListProjectDrafts()
+	return projects, err
+}
+
+func (s *Store) ListProjectDrafts() ([]json.RawMessage, map[string]int, error) {
+	rows, err := s.db.Query("SELECT id, payload_json, draft_revision FROM projects ORDER BY updated_at DESC")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
-	out := make([]json.RawMessage, 0)
+	out := []json.RawMessage{}
+	revisions := map[string]int{}
 	for rows.Next() {
-		var payload string
-		if err := rows.Scan(&payload); err != nil {
-			return nil, err
+		var id, payload string
+		var revision int
+		if err := rows.Scan(&id, &payload, &revision); err != nil {
+			return nil, nil, err
 		}
 		out = append(out, json.RawMessage(payload))
+		revisions[id] = revision
 	}
-	return out, rows.Err()
+	return out, revisions, rows.Err()
 }
 
 func (s *Store) DeleteProject(id string) error {

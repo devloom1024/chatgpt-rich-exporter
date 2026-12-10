@@ -27,6 +27,7 @@ type EditorViewProps = {
   onToggleOutline: () => void;
   onChangeRightPanelMode: (mode: "closed" | "inspector" | "insert-sources") => void;
   onOpenExportModal: () => void;
+  onOpenVersionHistory?: () => void;
   onToggleHideHidden: () => void;
   onSelectPage: (pageId: string) => void;
   onSelectBlock: (pageId: string, blockId: string) => void;
@@ -47,7 +48,6 @@ type EditorViewProps = {
   onRemoveBlock: (pageId: string, blockId: string) => void;
   onReorderBlock: (pageId: string, from: number, to: number) => void;
   onMergeBlockWithPrev: (pageId: string, blockId: string) => void;
-  onRestoreBlock: (pageId: string, blockId: string) => void;
   onSplitMarkdownBlock: (pageId: string, blockId: string) => void;
   onSplitGalleryBlock: (pageId: string, blockId: string) => void;
   onConvertBlockToEditable: (pageId: string, blockId: string) => void;
@@ -73,6 +73,7 @@ export function EditorView({
   onToggleOutline,
   onChangeRightPanelMode,
   onOpenExportModal,
+  onOpenVersionHistory,
   onToggleHideHidden,
   onSelectPage,
   onSelectBlock,
@@ -93,7 +94,6 @@ export function EditorView({
   onRemoveBlock,
   onReorderBlock,
   onMergeBlockWithPrev,
-  onRestoreBlock,
   onSplitMarkdownBlock,
   onSplitGalleryBlock,
   onConvertBlockToEditable,
@@ -207,7 +207,6 @@ export function EditorView({
           onClose={closeRightPanel}
           onOpenSourceInLibrary={(sourceId) => onOpenSourceInLibrary(sourceId)}
           onUpdateBlock={onUpdateBlock}
-          onRestoreBlock={onRestoreBlock}
           onSplitMarkdownBlock={onSplitMarkdownBlock}
           onSplitGalleryBlock={onSplitGalleryBlock}
           onConvertBlockToEditable={onConvertBlockToEditable}
@@ -215,11 +214,9 @@ export function EditorView({
       ) : (
         <SourceInsertDrawer
           sources={sourcesList}
-          currentProject={project}
           activePageId={activePageId}
           onClose={closeRightPanel}
           onOpenFullLibrary={(sourceId) => onOpenSourceInLibrary(sourceId)}
-          onQuickCreateSectionFromSource={(src) => onOpenQuickInit([src.id])}
           onAddMessageToCurrentPage={onAddMessageToCurrentPage}
           onAddMessageAsNewPage={onAddMessageAsNewPage}
         />
@@ -270,6 +267,7 @@ export function EditorView({
               sourcesButtonRef={sourcesButtonRef}
               saveState={saveState}
               lastSavedAt={lastSavedAt}
+              onOpenVersionHistory={onOpenVersionHistory}
               onChangeRightPanelMode={onChangeRightPanelMode}
             />
           }

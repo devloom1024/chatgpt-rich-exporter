@@ -55,10 +55,13 @@ export function compileStaticSite(
 export async function publishStaticSiteAsync(
   config: SiteConfig,
   projects: StudioProject[],
-  sources: Record<string, SourceConversation>
+  sources: Record<string, SourceConversation>,
+  versions: Record<string, number> = {}
 ): Promise<{ result: SiteBuildResult; status: SitePublishStatus }> {
   const result = compileStaticSite(config, projects, sources);
   const req = toBackendPublishRequest(result);
+  const manifest = req.files.find((file) => file.path === "site-manifest.json");
+  if (manifest) manifest.content = JSON.stringify({ ...JSON.parse(manifest.content), projectVersions: versions }, null, 2);
   const status = await publishSiteToBackend(req);
   return { result, status };
 }

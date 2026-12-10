@@ -5,52 +5,36 @@ import {
   ChevronRight,
   FilePlus2,
   Library,
+  MoreHorizontal,
   Plus,
   Search,
-  Sparkles,
   X
 } from "lucide-react";
-import type { SourceConversation, StudioProject } from "@core/contracts";
+import type { SourceConversation } from "@core/contracts";
 import { extractMessageTitle } from "@core/bundle";
-import { Badge } from "@refolio/ui/components/badge";
 import { Button } from "@refolio/ui/components/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@refolio/ui/components/dropdown-menu";
 import { Input } from "@refolio/ui/components/input";
 
 type SourceInsertDrawerProps = {
   sources: SourceConversation[];
-  currentProject: StudioProject;
   activePageId: string | null;
   onClose: () => void;
   onOpenFullLibrary: (sourceId?: string) => void;
-  onQuickCreateSectionFromSource: (source: SourceConversation) => void;
   onAddMessageToCurrentPage: (source: SourceConversation, messageId: string) => void;
   onAddMessageAsNewPage: (source: SourceConversation, messageId: string) => void;
 };
 
 export function SourceInsertDrawer({
   sources,
-  currentProject,
   activePageId,
   onClose,
   onOpenFullLibrary,
-  onQuickCreateSectionFromSource,
   onAddMessageToCurrentPage,
   onAddMessageAsNewPage
 }: SourceInsertDrawerProps) {
   const [search, setSearch] = useState("");
   const [expandedSourceIds, setExpandedSourceIds] = useState<Record<string, boolean>>({});
-
-  const citedInCurrentProject = useMemo(() => {
-    const set = new Set<string>();
-    for (const sec of currentProject.sections) {
-      for (const p of sec.pages) {
-        for (const b of p.blocks) {
-          if (b.origin) set.add(`${b.origin.conversationId}::${b.origin.messageId}`);
-        }
-      }
-    }
-    return set;
-  }, [currentProject]);
 
   const filteredSources = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -76,9 +60,6 @@ export function SourceInsertDrawer({
           <Library className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
           <span className="truncate text-xs font-semibold text-foreground">
             插入素材
-          </span>
-          <span className="rounded bg-background/80 px-1.5 py-0 text-[10px] font-medium text-muted-foreground tabular-nums ring-1 ring-border">
-            {sources.length}
           </span>
         </div>
         <div className="flex items-center gap-1">
@@ -129,7 +110,6 @@ export function SourceInsertDrawer({
         ) : (
           filteredSources.map((src) => {
             const expanded = Boolean(expandedSourceIds[src.id]);
-            const selectedSet = src.selectedMessageIds?.length ? new Set(src.selectedMessageIds) : null;
 
             return (
               <div key={src.id} className="rounded-lg border border-border bg-background">
@@ -151,20 +131,10 @@ export function SourceInsertDrawer({
                     </div>
                     <div className="mt-1 flex flex-wrap items-center gap-2 pl-5 text-[10.5px] text-muted-foreground tabular-nums">
                       <span>{src.document.messages.length} 条消息</span>
-                      {selectedSet && <span>勾选 {selectedSet.size}</span>}
                     </div>
                   </button>
 
                   <div className="flex shrink-0 items-center gap-0.5 pt-0.5">
-                    <button
-                      type="button"
-                      onClick={() => onQuickCreateSectionFromSource(src)}
-                      title="将此会话一键转为当前项目新分组"
-                      aria-label={`将 ${src.document.title || src.id} 转为新分组`}
-                      className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-primary focus-visible:outline-2 focus-visible:outline-ring"
-                    >
-                      <Sparkles className="size-3.5" aria-hidden="true" />
-                    </button>
                     <button
                       type="button"
                       onClick={() => onOpenFullLibrary(src.id)}
@@ -179,9 +149,7 @@ export function SourceInsertDrawer({
 
                 {expanded && (
                   <div className="space-y-1.5 border-t border-border/70 p-2">
-                    {src.document.messages.map((msg, idx) => {
-                      const isCited = citedInCurrentProject.has(`${src.id}::${msg.id}`);
-                      const isPicked = selectedSet ? selectedSet.has(msg.id) : false;
+                    {src.document.messages.map((msg) => {
                       const title = extractMessageTitle(msg).slice(0, 64);
 
                       return (
@@ -190,39 +158,35 @@ export function SourceInsertDrawer({
                           className="rounded-md border border-border/60 bg-sidebar/40 p-2 text-xs transition-colors hover:border-border"
                         >
                           <div className="flex items-center gap-1.5 text-[10.5px] text-muted-foreground">
-                            <span className="font-mono tabular-nums">#{idx + 1}</span>
                             <span className={msg.role === "assistant" ? "font-medium text-foreground" : ""}>
                               {msg.role === "user" ? "你" : "ChatGPT"}
                             </span>
-                            {isPicked && <Badge variant="secondary" className="px-1.5 py-0 text-[9.5px]">原勾选</Badge>}
-                            {isCited && (
-                              <Badge className="border-primary/25 bg-accent px-1.5 py-0 text-[9.5px] text-accent-foreground">
-                                已加入
-                              </Badge>
-                            )}
                           </div>
                           <div className="mt-1 line-clamp-2 text-[11.5px] text-foreground">{title}</div>
-                          <div className="mt-2 flex items-center gap-1.5">
-                            <Button
-                              variant="secondary"
-                              size="xs"
-                              className="flex-1 gap-1 text-[10.5px]"
-                              disabled={!activePageId}
-                              onClick={() => onAddMessageToCurrentPage(src, msg.id)}
-                              title={activePageId ? "将此消息拆解为原子块并追加到当前页" : "请先在左侧选择或新建页面"}
-                            >
-                              <Plus className="size-3" aria-hidden="true" />
-                              <span>加入本页</span>
-                            </Button>
-                            <Button
-                              variant="outline"
-                              size="xs"
-                              className="flex-1 gap-1 text-[10.5px]"
-                              onClick={() => onAddMessageAsNewPage(src, msg.id)}
-                            >
-                              <FilePlus2 className="size-3" aria-hidden="true" />
-                              <span>独立建页</span>
-                            </Button>
+                          <div className="mt-2 flex items-center gap-1">
+                            {activePageId ? (
+                              <>
+                                <Button variant="secondary" size="xs" className="flex-1"
+                                  onClick={() => onAddMessageToCurrentPage(src, msg.id)}>
+                                  <Plus aria-hidden="true" />加入本页
+                                </Button>
+                                <DropdownMenu>
+                                  <DropdownMenuTrigger render={<Button variant="ghost" size="icon-xs" aria-label={`更多操作：${title}`} />}>
+                                    <MoreHorizontal aria-hidden="true" />
+                                  </DropdownMenuTrigger>
+                                  <DropdownMenuContent align="end">
+                                    <DropdownMenuItem onClick={() => onAddMessageAsNewPage(src, msg.id)}>
+                                      <FilePlus2 aria-hidden="true" />独立建页
+                                    </DropdownMenuItem>
+                                  </DropdownMenuContent>
+                                </DropdownMenu>
+                              </>
+                            ) : (
+                              <Button variant="secondary" size="xs" className="flex-1"
+                                onClick={() => onAddMessageAsNewPage(src, msg.id)}>
+                                <FilePlus2 aria-hidden="true" />独立建页
+                              </Button>
+                            )}
                           </div>
                         </div>
                       );

@@ -26,6 +26,8 @@ import {
   type StudioColorScheme
 } from "../lib/theme";
 import type { PendingPairRequest, StudioBackendMode, StudioHealthInfo } from "../storage/studio-db";
+import { pruneUnusedAssets } from "../storage/studio-db";
+import { ConfirmDialog } from "../components/ConfirmDialog";
 
 type SettingsViewProps = {
   macDesktop: boolean;
@@ -78,6 +80,9 @@ export function SettingsView({
   const [showToken, setShowToken] = useState(false);
   const [savingToken, setSavingToken] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [confirmCleanup, setConfirmCleanup] = useState(false);
+  const [cleaning, setCleaning] = useState(false);
+  const [cleanupResult, setCleanupResult] = useState("");
   const detailRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -384,7 +389,34 @@ export function SettingsView({
                       下载备份
                     </Button>
                   </div>
+                  {backendMode !== "memory" && (
+                    <div className="flex flex-wrap items-center justify-between gap-3 py-3.5">
+                      <div className="flex flex-col gap-1">
+                        <h3 className="font-medium">未使用的附件</h3>
+                        {cleanupResult && <p role="status" className="text-xs text-muted-foreground">{cleanupResult}</p>}
+                      </div>
+                      <Button variant="outline" disabled={cleaning} onClick={() => setConfirmCleanup(true)}>
+                        {cleaning ? "正在清理…" : "清理附件"}
+                      </Button>
+                    </div>
+                  )}
                 </div>
+                <ConfirmDialog
+                  open={confirmCleanup}
+                  title="清理未使用的附件？"
+                  message="仅清理超过 24 小时且未被素材、项目草稿和历史版本使用的文件。"
+                  confirmLabel="清理附件"
+                  destructive
+                  onCancel={() => setConfirmCleanup(false)}
+                  onConfirm={() => {
+                    setConfirmCleanup(false);
+                    setCleaning(true);
+                    void pruneUnusedAssets()
+                      .then((removed) => setCleanupResult(removed ? `已清理 ${removed} 个文件` : "没有可清理的文件"))
+                      .catch((reason: unknown) => setCleanupResult(reason instanceof Error ? reason.message : "清理失败"))
+                      .finally(() => setCleaning(false));
+                  }}
+                />
               </section>
             )}
 

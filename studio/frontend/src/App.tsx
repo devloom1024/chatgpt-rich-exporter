@@ -10,6 +10,7 @@ import { TooltipProvider } from "@refolio/ui/components/tooltip";
 import { AppShellNav } from "./components/AppShellNav";
 import { ExportModal } from "./components/ExportModal";
 import { IMPORT_PHASE_LABEL } from "./components/ImportStatusCard";
+import { ProjectVersionHistory } from "./components/ProjectVersionHistory";
 import { ProjectsTabBar } from "./components/ProjectsTabBar";
 import { QuickInitModal } from "./components/QuickInitModal";
 import { getRouteDocumentTitle, useStudioRoute } from "./router";
@@ -26,6 +27,7 @@ export function App() {
   const { route, navigate } = useStudioRoute();
   const store = useStudioStore(route, navigate);
 
+  const [historyProjectId, setHistoryProjectId] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [quickTokenInput, setQuickTokenInput] = useState("");
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -298,11 +300,7 @@ export function App() {
             <SourcesView
               macDesktop={macDesktop}
               sources={store.sourcesList}
-              projects={store.projects}
-              activeProject={store.activeProject}
-              activePageId={store.activePageId}
               selectedSourceId={route.sourceId}
-              assetUrlMap={store.assetUrlMap}
               importProgress={store.importProgress}
               importReport={store.importReport}
               onSelectSource={(sourceId) => navigate({ view: "sources", sourceId }, { replace: true })}
@@ -313,23 +311,7 @@ export function App() {
               onCreateProjectFromSource={(src) =>
                 navigate({ view: "create-project", sourceIds: [src.id] })
               }
-              onAppendSourceToActiveProject={(src) => {
-                if (!store.activeProject) return;
-                store.setQuickInitTarget({
-                  projectId: store.activeProject.id,
-                  initialSourceIds: [src.id]
-                });
-              }}
               onDeleteSource={(id) => { void store.handleDeleteSource(id); }}
-              onOpenProject={(projectId) => store.openProjectInEditor(projectId)}
-              onAddMessageToActivePage={(src, msgId) => {
-                if (!store.activeProject) return;
-                store.editorActions.addMessageToPage(store.activeProject.id, store.activePageId, src, msgId);
-              }}
-              onAddMessageAsNewPage={(src, msgId) => {
-                if (!store.activeProject) return;
-                store.editorActions.addMessageAsNewPage(store.activeProject.id, activeSectionId, src, msgId);
-              }}
             />
           )}
 
@@ -349,6 +331,7 @@ export function App() {
               onToggleOutline={() => store.setOutlineOpen((v) => !v)}
               onChangeRightPanelMode={store.setRightPanelMode}
               onOpenExportModal={() => store.setExportTargetProjectId(route.projectId)}
+              onOpenVersionHistory={() => setHistoryProjectId(route.projectId)}
               onToggleHideHidden={() => store.setHideHiddenBlocks((v) => !v)}
               onSelectPage={(pageId) => store.setActivePageId(store.activeProject!.id, pageId)}
               onSelectBlock={(pageId, blockId) => store.setEditingBlockRef({ pageId, blockId })}
@@ -372,7 +355,6 @@ export function App() {
               onRemoveBlock={store.editorActions.removeBlock}
               onReorderBlock={store.editorActions.reorderBlock}
               onMergeBlockWithPrev={store.editorActions.mergeBlockWithPrev}
-              onRestoreBlock={store.editorActions.restoreBlock}
               onSplitMarkdownBlock={store.editorActions.splitMarkdownBlock}
               onSplitGalleryBlock={store.editorActions.splitGalleryBlock}
               onConvertBlockToEditable={store.editorActions.convertBlockToEditable}
@@ -435,6 +417,14 @@ export function App() {
             onConfirm={(selected, options) => { void store.handleQuickInitConfirm(selected, options); }}
             onClose={() => store.setQuickInitTarget(null)}
           />
+        )}
+
+        {historyProjectId && route.view === "editor" && route.projectId === historyProjectId && (
+          <ProjectVersionHistory key={historyProjectId} projectId={historyProjectId}
+            onClose={() => setHistoryProjectId(null)}
+            onSave={(label) => store.saveVersion(historyProjectId, label)}
+            onRestore={(number) => store.restoreVersion(historyProjectId, number)}
+            onExport={store.exportVersion} />
         )}
 
         {exportTargetProject && exportTargetStats && (

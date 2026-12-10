@@ -316,6 +316,7 @@ export type StudioProject = {
   createdAt: string;
   updatedAt: string;
   sections: ProjectSection[];
+  assets?: ExportAsset[];
   exportSettings?: ExportSettings;
 };
 

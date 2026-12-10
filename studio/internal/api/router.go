@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/devloom1024/refolio/studio/internal/blob"
@@ -23,15 +24,16 @@ import (
 const maxAssetUploadBytes = 50 << 20 // 50 MiB per asset
 
 type Handler struct {
-	cfg          config.Config
-	instanceID   string
-	port         int
-	store        *db.Store
-	blobs        *blob.Store
-	pairs        *PairManager
-	mux          *http.ServeMux
-	onChanged    func(kind string)
-	publishedDir string
+	assetMaintenance sync.RWMutex
+	cfg              config.Config
+	instanceID       string
+	port             int
+	store            *db.Store
+	blobs            *blob.Store
+	pairs            *PairManager
+	mux              *http.ServeMux
+	onChanged        func(kind string)
+	publishedDir     string
 }
 
 func NewHandler(cfg config.Config, store *db.Store, blobs *blob.Store, port int, onPairRequest func(PairRequest)) (*Handler, error) {
@@ -125,11 +127,16 @@ func (h *Handler) registerRoutes() {
 	// Binary blob endpoints
 	h.mux.HandleFunc("PUT /api/assets/{hash}", h.requireAuth(h.handlePutAsset))
 	h.mux.HandleFunc("GET /api/assets/{hash}", h.handleGetAsset)
+	h.mux.HandleFunc("POST /api/assets/prune", h.requireAuth(h.handlePruneAssets))
 
 	// Projects CRUD & state
 	h.mux.HandleFunc("GET /api/projects", h.requireAuth(h.handleListProjects))
 	h.mux.HandleFunc("PUT /api/projects/{id}", h.requireAuth(h.handleUpsertProject))
 	h.mux.HandleFunc("DELETE /api/projects/{id}", h.requireAuth(h.handleDeleteProject))
+	h.mux.HandleFunc("GET /api/projects/{id}/versions", h.requireAuth(h.handleListProjectVersions))
+	h.mux.HandleFunc("GET /api/projects/{id}/versions/{version}", h.requireAuth(h.handleGetProjectVersion))
+	h.mux.HandleFunc("POST /api/projects/{id}/versions", h.requireAuth(h.handleCreateProjectVersion))
+	h.mux.HandleFunc("POST /api/projects/{id}/versions/{version}/restore", h.requireAuth(h.handleRestoreProjectVersion))
 	h.mux.HandleFunc("PUT /api/state/last-active-project", h.requireAuth(h.handleSetLastActiveProject))
 
 	// Pure backend streaming ZIP packager (zero rendering logic)
@@ -159,7 +166,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", origin)
 		w.Header().Set("Vary", "Origin")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Asset-Mime, X-Asset-Kind, X-Asset-Source-Url")
+		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, If-Match, X-Asset-Mime, X-Asset-Kind, X-Asset-Source-Url")
 		w.Header().Set("Access-Control-Max-Age", "600")
 	}
 
@@ -437,7 +444,7 @@ func (h *Handler) handleGetSnapshot(w http.ResponseWriter, _ *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, "DB_ERROR", err.Error())
 		return
 	}
-	projects, err := h.store.ListProjects()
+	projects, revisions, err := h.store.ListProjectDrafts()
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "DB_ERROR", err.Error())
 		return
@@ -454,6 +461,7 @@ func (h *Handler) handleGetSnapshot(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"sources":             sources,
 		"projects":            projects,
+		"draftRevisions":      revisions,
 		"lastActiveProjectId": lastProject,
 	})
 }
@@ -469,6 +477,8 @@ func (h *Handler) handleListSources(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) handleCheckAssets(w http.ResponseWriter, r *http.Request) {
+	h.assetMaintenance.RLock()
+	defer h.assetMaintenance.RUnlock()
 	var body struct {
 		Hashes []string `json:"hashes"`
 	}
@@ -477,6 +487,7 @@ func (h *Handler) handleCheckAssets(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	missing := make([]string, 0)
+	available := make([]string, 0)
 	seen := make(map[string]struct{}, len(body.Hashes))
 	for _, hash := range body.Hashes {
 		hNorm := strings.ToLower(strings.TrimSpace(hash))
@@ -489,12 +500,31 @@ func (h *Handler) handleCheckAssets(w http.ResponseWriter, r *http.Request) {
 		seen[hNorm] = struct{}{}
 		if !h.blobs.Has(hNorm) {
 			missing = append(missing, hNorm)
+		} else {
+			available = append(available, hNorm)
 		}
+	}
+	if err := h.store.KeepAssetsAlive(available); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "DB_ERROR", err.Error())
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"missing": missing})
 }
 
+func (h *Handler) handlePruneAssets(w http.ResponseWriter, _ *http.Request) {
+	h.assetMaintenance.Lock()
+	defer h.assetMaintenance.Unlock()
+	removed, err := h.store.PruneAssetsBefore(time.Now().Add(-24*time.Hour), h.blobs.Delete)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "CLEANUP_FAILED", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"removed": removed})
+}
+
 func (h *Handler) handlePutAsset(w http.ResponseWriter, r *http.Request) {
+	h.assetMaintenance.RLock()
+	defer h.assetMaintenance.RUnlock()
 	hash := strings.ToLower(strings.TrimSpace(r.PathValue("hash")))
 	if !blob.IsValidHash(hash) {
 		writeJSONError(w, http.StatusBadRequest, "INVALID_HASH", "asset hash must be 64-char hex sha256")
@@ -542,6 +572,8 @@ func (h *Handler) handlePutAsset(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) handleGetAsset(w http.ResponseWriter, r *http.Request) {
+	h.assetMaintenance.RLock()
+	defer h.assetMaintenance.RUnlock()
 	// In remote mode, allow Bearer header OR ?token= for <img> tags.
 	if h.cfg.Mode == config.ModeRemote {
 		token := extractBearer(r)
@@ -583,6 +615,8 @@ func (h *Handler) handleGetAsset(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) handleUpsertSources(w http.ResponseWriter, r *http.Request) {
+	h.assetMaintenance.RLock()
+	defer h.assetMaintenance.RUnlock()
 	var body struct {
 		Sources []json.RawMessage `json:"sources"`
 	}
@@ -627,20 +661,27 @@ func (h *Handler) handleListProjects(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (h *Handler) handleUpsertProject(w http.ResponseWriter, r *http.Request) {
+	h.assetMaintenance.RLock()
+	defer h.assetMaintenance.RUnlock()
 	id := r.PathValue("id")
 	raw, err := io.ReadAll(io.LimitReader(r.Body, 32<<20))
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, "READ_BODY_FAILED", err.Error())
 		return
 	}
-	if err := h.store.UpsertProject(id, json.RawMessage(raw)); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "UPSERT_PROJECT_FAILED", err.Error())
+	expected, ok := projectDraftPrecondition(w, r)
+	if !ok {
+		return
+	}
+	revision, err := h.store.SaveProjectDraft(id, json.RawMessage(raw), expected)
+	if err != nil {
+		writeProjectError(w, err)
 		return
 	}
 	if h.onChanged != nil {
 		h.onChanged("projects")
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": id})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": id, "draftRevision": revision})
 }
 
 func (h *Handler) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
@@ -675,6 +716,8 @@ func (h *Handler) handleSetLastActiveProject(w http.ResponseWriter, r *http.Requ
 }
 
 func (h *Handler) handleExportZip(w http.ResponseWriter, r *http.Request) {
+	h.assetMaintenance.RLock()
+	defer h.assetMaintenance.RUnlock()
 	var req exportzip.PackRequest
 	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<20)).Decode(&req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "INVALID_JSON", err.Error())
@@ -683,6 +726,12 @@ func (h *Handler) handleExportZip(w http.ResponseWriter, r *http.Request) {
 	filename := strings.TrimSpace(req.Filename)
 	if filename == "" {
 		filename = "studio-export.zip"
+	}
+	for _, asset := range req.AssetRefs {
+		if !h.blobs.Has(asset.AssetHash) {
+			writeJSONError(w, http.StatusUnprocessableEntity, "MISSING_ASSET", "export asset is unavailable")
+			return
+		}
 	}
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
@@ -734,6 +783,8 @@ func (h *Handler) handleGetSiteStatus(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (h *Handler) handlePublishSite(w http.ResponseWriter, r *http.Request) {
+	h.assetMaintenance.RLock()
+	defer h.assetMaintenance.RUnlock()
 	if h.publishedDir == "" {
 		writeJSONError(w, http.StatusInternalServerError, "PUBLISH_DIR_UNCONFIGURED", "published directory is not configured")
 		return
