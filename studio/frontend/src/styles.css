@@ -1,4 +1,3 @@
-@layer content-preview;
 @import "@refolio/ui/styles.css";
 
 :root {
@@ -91,6 +90,22 @@
   }
 }
 
+@media (hover: hover) {
+  .studio-outline-actions {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .studio-outline-row:is(
+    :hover,
+    [data-dragging],
+    :has(:focus-visible, > .studio-outline-actions [aria-expanded="true"])
+  ) > .studio-outline-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
 /* Forced Colors Mode: structural indicator for current nav items */
 @media (forced-colors: active) {
   [aria-current="page"],
@@ -115,10 +130,25 @@
   }
 }
 
-/* Nested scroll regions: prevent layout shift and scroll chaining */
+/* Balance native scrollbars and keep fixed headers on the same content axis. */
+.studio-scroll-region,
+.studio-scroll-header {
+  scrollbar-gutter: stable both-edges;
+}
+
+.studio-scroll-header {
+  overflow: hidden;
+}
+
 .studio-scroll-region {
-  scrollbar-gutter: stable;
   overscroll-behavior: contain;
+}
+
+@supports (scrollbar-color: auto) {
+  .studio-scroll-region,
+  .studio-scroll-header {
+    scrollbar-width: thin;
+  }
 }
 
 /* Horizontal tab strip scroll fade affordance (progressive enhancement) */
@@ -164,12 +194,10 @@
 
 .studio-canvas-heading {
   grid-area: heading;
-  scrollbar-gutter: stable both-edges;
 }
 
 .studio-canvas-document {
   grid-area: document;
-  scrollbar-gutter: stable both-edges;
 }
 
 @media (width >= 72rem) {
@@ -294,28 +322,6 @@
   color: var(--dil-text);
   font-size: 15px;
   line-height: 1.72;
-}
-.studio-block-preview blockquote {
-  border-left: 2.5px solid var(--dil-border-strong);
-  background: var(--dil-surface);
-  padding: 0.5rem 0.875rem;
-  border-radius: 0 var(--radius-md) var(--radius-md) 0;
-  margin: 0.5rem 0;
-  color: var(--dil-muted);
-}
-.studio-block-preview pre {
-  border: 1px solid var(--dil-border);
-  border-radius: var(--radius-lg);
-  background: var(--dil-surface);
-}
-.studio-block-preview table {
-  border-collapse: collapse;
-  width: 100%;
-  font-size: 13.5px;
-}
-.studio-block-preview th {
-  background: var(--dil-surface);
-  font-weight: 600;
 }
 
 /* Wails v3 macOS HiddenInset draggable titlebar region */

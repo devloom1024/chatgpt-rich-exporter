@@ -26,7 +26,7 @@ export function QuickInitModal({ sources, initialSelectedIds, onConfirm, onClose
           </DialogTitle>
           <DialogDescription>选择会话和拆页方式。</DialogDescription>
         </DialogHeader>
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+        <div className="studio-scroll-region min-h-0 flex-1 overflow-y-auto px-5 py-4">
           <ProjectSourcePicker selection={selection} />
         </div>
         <DialogFooter className="mx-0 mb-0 rounded-b-xl border-t border-border bg-muted/40 px-5 py-3">

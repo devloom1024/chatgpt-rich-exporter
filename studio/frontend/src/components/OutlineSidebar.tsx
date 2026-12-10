@@ -2,13 +2,12 @@ import { useCallback, useEffect, useId, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
-  ArrowUpToLine,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Eye,
-  EyeOff,
+  Download,
   FileText,
+  Folder,
+  FolderOpen,
   GripVertical,
   MoreHorizontal,
   Pencil,
@@ -36,18 +35,18 @@ type OutlineSidebarProps = {
   project: StudioProject;
   activePageId: string | null;
   sourceCount: number;
+  canExport: boolean;
+  onOpenExportModal: () => void;
   onSelectPage: (pageId: string) => void;
   onAddSection: (title: string) => void;
   onRenameSection: (sectionId: string, title: string) => void;
   onToggleSectionCollapsed: (sectionId: string) => void;
   onReorderSection: (fromIndex: number, toIndex: number) => void;
   onDeleteSection: (sectionId: string) => void;
-  onAddPage: (sectionId: string) => void;
+  onAddPage: (sectionId: string, afterPageId?: string) => void;
   onRenamePage: (pageId: string, title: string) => void;
-  onTogglePageIncluded: (pageId: string) => void;
   onDeletePage: (pageId: string) => void;
   onMovePage: (pageId: string, targetSectionId: string, targetIndex?: number) => void;
-  onMergePageIntoPrev: (pageId: string) => void;
   onOpenQuickInit: () => void;
 };
 
@@ -55,6 +54,7 @@ const WIDTH_STORAGE_KEY = "refolio-studio-outline-width";
 const DEFAULT_WIDTH = 256;
 const MIN_WIDTH = 210;
 const MAX_WIDTH = 360;
+const OUTLINE_MENU_CLASS = "w-40 [&_[data-slot=dropdown-menu-item]]:text-xs/5";
 
 function loadStoredWidth(): number {
   try {
@@ -72,6 +72,8 @@ export function OutlineSidebar({
   project,
   activePageId,
   sourceCount,
+  canExport,
+  onOpenExportModal,
   onSelectPage,
   onAddSection,
   onRenameSection,
@@ -80,10 +82,8 @@ export function OutlineSidebar({
   onDeleteSection,
   onAddPage,
   onRenamePage,
-  onTogglePageIncluded,
   onDeletePage,
   onMovePage,
-  onMergePageIntoPrev,
   onOpenQuickInit
 }: OutlineSidebarProps) {
   const outlineId = useId();
@@ -136,8 +136,6 @@ export function OutlineSidebar({
     }
   }, [resizing, sidebarWidth]);
 
-  const totalPages = project.sections.reduce((n, s) => n + s.pages.length, 0);
-
   return (
     <div
       style={{ width: open ? sidebarWidth : 0 }}
@@ -149,14 +147,16 @@ export function OutlineSidebar({
             <Button
               variant="ghost"
               size="icon"
-              className="rounded-full border-(--studio-chrome-border) bg-background text-muted-foreground shadow-xs aria-expanded:bg-background aria-expanded:hover:bg-muted focus-visible:border-ring"
+              className="rounded-full text-muted-foreground hover:bg-transparent aria-expanded:bg-transparent dark:hover:bg-transparent [&_svg:not([class*='size-'])]:size-2.75"
               aria-label={toggleLabel}
               aria-expanded={open}
               aria-controls={outlineId}
               onClick={onToggle}
             />
           }>
-            {open ? <ChevronLeft aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}
+            <span className="pointer-events-none flex size-5.5 items-center justify-center rounded-full border border-(--studio-chrome-border) bg-background shadow-xs group-hover/button:bg-muted">
+              {open ? <ChevronLeft aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}
+            </span>
           </TooltipTrigger>
           <TooltipContent side="bottom">
             <span>{toggleLabel}</span>
@@ -172,14 +172,9 @@ export function OutlineSidebar({
         className={cn("relative h-full flex-col border-r border-(--studio-chrome-border) bg-sidebar/50 text-sidebar-foreground", open && "flex")}
       >
         {/* Clean Outline Header */}
-        <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-(--studio-chrome-border) ps-3 pe-5">
-          <div className="flex min-w-0 items-baseline gap-2">
-            <span className="text-xs font-semibold text-foreground">目录</span>
-            <span className="whitespace-nowrap text-[11px] text-muted-foreground tabular-nums max-sm:hidden">
-              {project.sections.length} 组 {totalPages} 页
-            </span>
-          </div>
-          <div className="flex items-center gap-0.5">
+        <div className="studio-scroll-header flex h-11 shrink-0 items-center justify-between gap-2 border-b border-(--studio-chrome-border) px-4">
+          <span className="shrink-0 text-xs font-semibold text-foreground">目录</span>
+          <div className="flex shrink-0 items-center gap-0.5">
             <Tooltip>
               <TooltipTrigger
                 render={
@@ -213,6 +208,24 @@ export function OutlineSidebar({
               <TooltipContent side="bottom">
                 {sourceCount === 0 ? "请先导入会话到素材库" : "从素材库生成分组与页面"}
               </TooltipContent>
+            </Tooltip>
+
+            <Tooltip>
+              <TooltipTrigger render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  className="cursor-pointer text-muted-foreground"
+                  aria-label="导出项目"
+                  aria-haspopup="dialog"
+                  disabled={!canExport}
+                  onClick={onOpenExportModal}
+                />
+              }>
+                <Download aria-hidden="true" />
+              </TooltipTrigger>
+              <TooltipContent side="bottom">导出项目</TooltipContent>
             </Tooltip>
           </div>
         </div>
@@ -259,8 +272,7 @@ export function OutlineSidebar({
                     isSectionDrop ? "bg-accent/60 ring-1 ring-primary/40" : ""
                   }`}
                 >
-                  {/* Section row: 100% full width title; actions float over right edge on hover/focus */}
-                  <div className="group relative flex items-center gap-1 rounded-md px-1.5 py-1 hover:bg-sidebar-accent">
+                  <div className="studio-outline-row flex min-h-7 items-center gap-1 rounded-md ps-1.5 pe-1 hover:bg-sidebar-accent/55">
                     <button
                       type="button"
                       onClick={() => onToggleSectionCollapsed(section.id)}
@@ -268,7 +280,7 @@ export function OutlineSidebar({
                       className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
                       aria-label={section.collapsed ? `展开分组 ${section.title}` : `折叠分组 ${section.title}`}
                     >
-                      {section.collapsed ? <ChevronRight className="size-3.5" aria-hidden="true" /> : <ChevronDown className="size-3.5" aria-hidden="true" />}
+                      {section.collapsed ? <Folder className="size-3.5" aria-hidden="true" /> : <FolderOpen className="size-3.5" aria-hidden="true" />}
                     </button>
 
                     {editingSectionId === section.id ? (
@@ -285,49 +297,48 @@ export function OutlineSidebar({
                           }
                           if (e.key === "Escape") setEditingSectionId(null);
                         }}
-                        className="h-6 flex-1 px-1.5 text-xs font-semibold"
+                        aria-label="分组名称"
+                        className="h-6 min-w-0 flex-1 px-1.5 text-xs font-semibold"
                       />
                     ) : (
                       <button
                         type="button"
-                        onDoubleClick={() => {
-                          setEditingSectionId(section.id);
-                          setSectionDraft(section.title);
-                        }}
                         onClick={() => onToggleSectionCollapsed(section.id)}
-                        title={section.title}
-                        className="min-w-0 flex-1 cursor-pointer truncate pr-1 text-left text-xs font-semibold text-foreground/90"
+                        aria-expanded={!section.collapsed}
+                        className="min-h-7 min-w-0 flex-1 cursor-pointer truncate rounded-md pe-1 text-start text-xs font-semibold text-foreground/90 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
                       >
                         {section.title}
                       </button>
                     )}
 
-                    {/* Floating right overlay: zero layout width when idle! */}
                     {editingSectionId !== section.id && (
-                      <div className="studio-hover-reveal pointer-events-none absolute inset-y-0 right-1 flex items-center gap-0.5 rounded-r-md bg-gradient-to-l from-sidebar via-sidebar/95 to-transparent pl-4 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100">
-                        <button
+                      <div className="studio-outline-actions flex shrink-0 items-center gap-0.5">
+                        <Button
                           type="button"
+                          variant="ghost"
+                          size="icon-xs"
                           onClick={() => onAddPage(section.id)}
-                          title="新建页面"
                           aria-label={`在 ${section.title} 新建页面`}
-                          className="inline-flex h-5.5 w-5.5 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-background hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                          className="cursor-pointer text-muted-foreground"
                         >
-                          <Plus className="size-3" aria-hidden="true" />
-                        </button>
+                          <Plus aria-hidden="true" />
+                        </Button>
 
                         <DropdownMenu>
                           <DropdownMenuTrigger
                             render={
-                              <button
+                              <Button
                                 type="button"
+                                variant="ghost"
+                                size="icon-xs"
                                 aria-label={`更多分组操作 ${section.title}`}
-                                className="inline-flex h-5.5 w-5.5 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-background hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                                className="cursor-pointer text-muted-foreground"
                               />
                             }
                           >
-                            <MoreHorizontal className="size-3.5" aria-hidden="true" />
+                            <MoreHorizontal aria-hidden="true" />
                           </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end" sideOffset={4} className="w-40 text-xs">
+                          <DropdownMenuContent align="end" sideOffset={4} className={OUTLINE_MENU_CLASS}>
                             <DropdownMenuItem
                               onClick={() => {
                                 setEditingSectionId(section.id);
@@ -367,14 +378,13 @@ export function OutlineSidebar({
                     )}
                   </div>
 
-                  {/* Pages inside section with quiet vertical guide line */}
                   {!section.collapsed && (
-                    <div className="mt-0.5 ml-3.5 space-y-0.5 border-l border-sidebar-border pl-2">
+                    <div className="mt-0.5 flex flex-col gap-0.5">
                       {section.pages.length === 0 ? (
                         <button
                           type="button"
                           onClick={() => onAddPage(section.id)}
-                          className="w-full cursor-pointer rounded-md px-2 py-1.5 text-left text-[11px] text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground"
+                          className="w-full cursor-pointer rounded-md py-1.5 ps-7 pe-2 text-start text-[11px] text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground"
                         >
                           + 添加页面
                         </button>
@@ -387,16 +397,8 @@ export function OutlineSidebar({
                           return (
                             <div
                               key={page.id}
-                              draggable
-                              onDragStart={(e) => {
-                                setDragPageId(page.id);
-                                e.dataTransfer.setData("text/plain", page.id);
-                                e.dataTransfer.effectAllowed = "move";
-                              }}
-                              onDragEnd={() => {
-                                setDragPageId(null);
-                                setDropTarget(null);
-                              }}
+                              data-current={isActive ? "" : undefined}
+                              data-dragging={dragPageId === page.id ? "" : undefined}
                               onDragOver={(e) => {
                                 e.preventDefault();
                                 e.stopPropagation();
@@ -412,25 +414,30 @@ export function OutlineSidebar({
                                 setDragPageId(null);
                                 setDropTarget(null);
                               }}
-                              className={`group relative flex items-center gap-1.5 rounded-md px-2 py-1 text-xs transition-colors ${
-                                isDropBefore ? "border-t-2 border-t-primary" : ""
-                              } ${
-                                isActive
-                                  ? "bg-accent font-medium text-accent-foreground"
-                                  : "text-foreground/80 hover:bg-sidebar-accent hover:text-foreground"
+                              className={`studio-outline-row relative flex min-h-7 items-center gap-0.5 rounded-md pe-1 text-xs text-sidebar-foreground hover:bg-sidebar-accent/55 data-current:bg-sidebar-accent/55 ${
+                                isDropBefore ? "before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:h-0.5 before:bg-primary" : ""
                               } ${!included ? "opacity-45 line-through" : ""}`}
                             >
                               <span
-                                className="shrink-0 text-muted-foreground/55 group-hover:hidden"
+                                draggable={editingPageId !== page.id}
                                 aria-hidden="true"
+                                className="studio-outline-actions flex min-h-7 w-6 shrink-0 cursor-grab select-none items-center justify-center text-muted-foreground active:cursor-grabbing"
+                                onDragStart={(e) => {
+                                  setDragPageId(page.id);
+                                  e.dataTransfer.setData("text/plain", page.id);
+                                  e.dataTransfer.effectAllowed = "move";
+                                  const row = e.currentTarget.parentElement;
+                                  if (row) {
+                                    const { left, top } = row.getBoundingClientRect();
+                                    e.dataTransfer.setDragImage(row, e.clientX - left, e.clientY - top);
+                                  }
+                                }}
+                                onDragEnd={() => {
+                                  setDragPageId(null);
+                                  setDropTarget(null);
+                                }}
                               >
-                                <FileText className={`size-3 ${isActive ? "text-primary" : ""}`} />
-                              </span>
-                              <span
-                                className="hidden shrink-0 cursor-grab select-none text-muted-foreground/70 group-hover:inline-flex active:cursor-grabbing"
-                                aria-hidden="true"
-                              >
-                                <GripVertical className="size-3" />
+                                <GripVertical className="pointer-events-none size-3.5" />
                               </span>
 
                               {editingPageId === page.id ? (
@@ -449,7 +456,7 @@ export function OutlineSidebar({
                                     if (e.key === "Escape") setEditingPageId(null);
                                   }}
                                   aria-label="页面名称"
-                                  className="h-6 flex-1 px-1.5 text-xs"
+                                  className="h-6 min-w-0 flex-1 px-1.5 text-xs"
                                 />
                               ) : (
                                 <button
@@ -461,35 +468,41 @@ export function OutlineSidebar({
                                     setEditingPageId(page.id);
                                     setPageDraft(page.title);
                                   }}
-                                  className="min-w-0 flex-1 cursor-pointer truncate py-0.5 text-left focus-visible:outline-2 focus-visible:outline-ring"
-                                  title={page.title}
+                                  className="flex min-h-7 min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md ps-0.5 pe-1 text-start focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
                                 >
-                                  {page.title || "未命名页面"}
+                                  <FileText className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+                                  <span className="truncate">{page.title || "未命名页面"}</span>
                                 </button>
                               )}
 
                               {editingPageId !== page.id && (
-                                <div
-                                  className={`studio-hover-reveal pointer-events-none absolute inset-y-0 right-1 flex items-center rounded-r-md pl-4 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 ${
-                                    isActive
-                                      ? "bg-gradient-to-l from-accent via-accent/95 to-transparent"
-                                      : "bg-gradient-to-l from-sidebar via-sidebar/95 to-transparent"
-                                  }`}
-                                >
+                                <div className="studio-outline-actions flex shrink-0 items-center gap-0.5">
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon-xs"
+                                    aria-label={`在 ${page.title} 下方新建页面`}
+                                    className="cursor-pointer text-muted-foreground"
+                                    onClick={() => onAddPage(section.id, page.id)}
+                                  >
+                                    <Plus aria-hidden="true" />
+                                  </Button>
                                   <DropdownMenu>
                                     <DropdownMenuTrigger
                                       render={
-                                        <button
+                                        <Button
                                           type="button"
+                                          variant="ghost"
+                                          size="icon-xs"
                                           onClick={(e) => e.stopPropagation()}
                                           aria-label={`更多页面操作 ${page.title}`}
-                                          className="inline-flex h-5.5 w-5.5 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-background hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                                          className="cursor-pointer text-muted-foreground"
                                         />
                                       }
                                     >
-                                      <MoreHorizontal className="size-3.5" aria-hidden="true" />
+                                      <MoreHorizontal aria-hidden="true" />
                                     </DropdownMenuTrigger>
-                                    <DropdownMenuContent align="end" sideOffset={4} className="w-40 text-xs">
+                                    <DropdownMenuContent align="end" sideOffset={4} className={OUTLINE_MENU_CLASS}>
                                       <DropdownMenuItem
                                         onClick={() => {
                                           setEditingPageId(page.id);
@@ -498,16 +511,6 @@ export function OutlineSidebar({
                                       >
                                         <Pencil className="size-3.5" aria-hidden="true" />
                                         <span>重命名页面</span>
-                                      </DropdownMenuItem>
-                                      {pageIdx > 0 && (
-                                        <DropdownMenuItem onClick={() => onMergePageIntoPrev(page.id)}>
-                                          <ArrowUpToLine className="size-3.5" aria-hidden="true" />
-                                          <span>合并到上一页</span>
-                                        </DropdownMenuItem>
-                                      )}
-                                      <DropdownMenuItem onClick={() => onTogglePageIncluded(page.id)}>
-                                        {included ? <EyeOff className="size-3.5" aria-hidden="true" /> : <Eye className="size-3.5" aria-hidden="true" />}
-                                        <span>{included ? "导出时跳过" : "恢复导出"}</span>
                                       </DropdownMenuItem>
                                       <DropdownMenuSeparator />
                                       <DropdownMenuItem

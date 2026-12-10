@@ -203,13 +203,13 @@ export function SourcesView({
             className="studio-source-list flex h-full shrink-0 flex-col border-e border-(--studio-chrome-border) bg-sidebar/50"
           >
             <header className={cn(
-              "wails-drag-bar flex min-h-8 shrink-0 flex-wrap items-center justify-between gap-2 pe-3 pt-6 pb-4",
+              "wails-drag-bar studio-scroll-header flex min-h-8 shrink-0 flex-wrap items-center justify-between gap-2 pe-3 pt-6 pb-4",
               macDesktop ? "ps-9" : "ps-3"
             )}>
               <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">素材库</h1>
               {libraryActions}
             </header>
-            <div className="flex flex-col gap-3 border-b border-(--studio-chrome-border) px-3 pb-3">
+            <div className="studio-scroll-header flex flex-col gap-3 border-b border-(--studio-chrome-border) px-3 pb-3">
               <search className="relative">
                 <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
                 <Input
@@ -239,7 +239,7 @@ export function SourcesView({
               </ToggleGroup>
             </div>
 
-            <div className="studio-scroll-region flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-2">
+            <div className="studio-scroll-region flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-3 py-2">
               {filteredSources.length === 0 ? (
                 <p role="status" className="px-3 py-8 text-center text-sm text-muted-foreground">没有匹配的素材会话</p>
               ) : (

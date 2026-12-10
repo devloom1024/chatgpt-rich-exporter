@@ -343,10 +343,8 @@ export function App() {
               onDeleteSection={store.editorActions.deleteSection}
               onAddPage={store.editorActions.addPage}
               onRenamePage={store.editorActions.renamePage}
-              onTogglePageIncluded={store.editorActions.togglePageIncluded}
               onDeletePage={store.editorActions.deletePage}
               onMovePage={store.editorActions.movePage}
-              onMergePageIntoPrev={store.editorActions.mergePageIntoPrev}
               onAddFirstSection={store.editorActions.addFirstSection}
               onAddBlockToPage={store.editorActions.addBlockToPage}
               onUpdateBlock={store.editorActions.updateBlock}

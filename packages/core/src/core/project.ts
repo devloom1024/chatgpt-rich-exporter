@@ -730,7 +730,8 @@ export function addPageToSection(
   project: StudioProject,
   sectionId: string | undefined,
   title: string,
-  initialBlocks: PageBlock[] = []
+  initialBlocks: PageBlock[] = [],
+  afterPageId?: string
 ): { project: StudioProject; sectionId: string; page: ProjectPage } {
   const { sectionIds, pageIds } = collectUsedProjectIds(project);
   let sections = project.sections;
@@ -762,9 +763,12 @@ export function addPageToSection(
     project: {
       ...project,
       updatedAt: new Date().toISOString(),
-      sections: sections.map((sec) =>
-        sec.id === targetSectionId ? { ...sec, pages: [...sec.pages, page] } : sec
-      )
+      sections: sections.map((sec) => {
+        if (sec.id !== targetSectionId) return sec;
+        const afterIndex = sec.pages.findIndex((existing) => existing.id === afterPageId);
+        const insertIndex = afterIndex === -1 ? sec.pages.length : afterIndex + 1;
+        return { ...sec, pages: [...sec.pages.slice(0, insertIndex), page, ...sec.pages.slice(insertIndex)] };
+      })
     }
   };
 }

@@ -139,7 +139,7 @@ export function BlockInspector({
       className="flex h-full min-w-0 flex-col bg-background"
     >
       {/* Inspector Header */}
-      <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border px-3.5">
+      <div className="studio-scroll-header flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border px-3.5">
         <div className="flex min-w-0 items-center gap-2">
           <SlidersHorizontal className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
           <span className="truncate text-xs font-semibold text-foreground">
@@ -671,7 +671,7 @@ export function BlockInspector({
                     </Button>
                   </div>
 
-                  <div className="max-h-72 space-y-1.5 overflow-y-auto pr-0.5">
+                  <div className="studio-scroll-region max-h-72 space-y-1.5 overflow-y-auto px-0.5">
                     {block.images.map((img, idx) => {
                       const thumbUrl = assetUrlMap[img.src]
                         || assetUrlMap[img.src.replace(/^\.\.?\//, "")]

@@ -85,7 +85,7 @@ export function ProjectSourcePicker({ selection }: { selection: ReturnType<typeo
           </div>
         </div>
 
-        <div className="max-h-44 space-y-1 overflow-y-auto rounded-xl border border-border bg-background/60 p-2">
+        <div className="studio-scroll-region max-h-44 space-y-1 overflow-y-auto rounded-xl border border-border bg-background/60 p-2">
           {displayedSources.map((src, idx) => {
             const checked = selectedIds === null || selectedIds.includes(src.id);
             const checkboxId = `project-source-${idPrefix}-${src.id}`;

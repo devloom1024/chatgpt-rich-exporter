@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -25,7 +25,6 @@ import type {
   PageBlock,
   PageBlockKind,
   ProjectPage,
-  ProjectSection,
   SourceConversation,
   StudioProject
 } from "@core/contracts";
@@ -52,7 +51,6 @@ type PageCanvasProps = {
   actions: ReactNode;
   rightPanel: ReactNode;
   project: StudioProject;
-  activeSection?: ProjectSection;
   activePage?: ProjectPage;
   activeBlockId: string | null;
   sidebarOpen: boolean;
@@ -62,7 +60,7 @@ type PageCanvasProps = {
   onToggleHideHidden: () => void;
   onRenamePage: (pageId: string, title: string) => void;
   onSelectBlock: (pageId: string, blockId: string) => void;
-  onEditBlock: (pageId: string, blockId: string) => void;
+  onEditBlock: (pageId: string, blockId: string, trigger: HTMLElement | null) => void;
   onUpdateBlock: (pageId: string, blockId: string, updater: (block: PageBlock) => PageBlock) => void;
   onToggleBlockIncluded: (pageId: string, blockId: string) => void;
   onRemoveBlock: (pageId: string, blockId: string) => void;
@@ -172,21 +170,23 @@ function CanvasLayout({
   heading,
   rightPanel,
   sidebarOpen,
+  pageId,
   children
 }: {
   heading: ReactNode;
   rightPanel: ReactNode;
   sidebarOpen: boolean;
+  pageId?: string;
   children: ReactNode;
 }) {
   return (
     <section aria-label="单页编辑画布" className="studio-canvas-layout relative grid min-h-0 min-w-0 flex-1 overflow-hidden bg-background">
-      <header className="studio-canvas-heading studio-pane-container min-w-0 overflow-hidden">
+      <header className="studio-canvas-heading studio-pane-container studio-scroll-header min-w-0">
         <div className="studio-canvas-sheet mx-auto pt-6 pb-3">
           <div className={cn("flex flex-col gap-2 pe-3 sm:ps-[3.125rem]", sidebarOpen ? "ps-3" : "ps-6")}>{heading}</div>
         </div>
       </header>
-      <div className="studio-canvas-document studio-pane-container studio-scroll-region min-h-0 min-w-0 overflow-y-auto">
+      <div key={pageId} className="studio-canvas-document studio-pane-container studio-scroll-region min-h-0 min-w-0 overflow-y-auto">
         {children}
       </div>
       {rightPanel}
@@ -194,12 +194,33 @@ function CanvasLayout({
   );
 }
 
+const PageBlockPreview = memo(function PageBlockPreview({
+  block,
+  assetUrlMap
+}: {
+  block: PageBlock;
+  assetUrlMap: Record<string, string>;
+}) {
+  const contentBlocks = hydrateContentBlocksWithAssets(pageBlockToContentBlocks(block), assetUrlMap);
+  return (
+    <div className={cn("studio-block-preview", block.included === false && "opacity-45 grayscale")}>
+      {contentBlocks.length > 0 ? (
+        <ContentDocumentView blocks={contentBlocks} />
+      ) : (
+        <div className="py-1 text-xs text-muted-foreground">空白内容块</div>
+      )}
+      {block.kind === "dil-widget" && block.caption?.trim() && (
+        <p className="mt-2 text-center text-xs text-muted-foreground">{block.caption}</p>
+      )}
+    </div>
+  );
+});
+
 export function PageCanvas({
   actions,
   rightPanel,
   sidebarOpen,
   project,
-  activeSection,
   activePage,
   activeBlockId,
   hideHiddenBlocks,
@@ -220,6 +241,7 @@ export function PageCanvas({
   onOpenQuickInit,
   onTriggerImport
 }: PageCanvasProps) {
+  const blockControlId = useId();
   const [inlineEditBlockId, setInlineEditBlockId] = useState<string | null>(null);
   const sourceList = useMemo(() => Object.values(sources), [sources]);
 
@@ -277,7 +299,7 @@ export function PageCanvas({
     );
   }
 
-  if (!activePage || !activeSection) {
+  if (!activePage) {
     return (
       <CanvasLayout heading={projectHeading} rightPanel={rightPanel} sidebarOpen={sidebarOpen}>
         <p className="px-4 py-8 text-center text-sm text-muted-foreground">在左侧目录选择一个页面开始编辑</p>
@@ -286,13 +308,9 @@ export function PageCanvas({
   }
 
   const hiddenCount = activePage.blocks.filter((b) => b.included === false).length;
-  const visibleBlocks = hideHiddenBlocks
-    ? activePage.blocks.filter((b) => b.included !== false)
-    : activePage.blocks;
 
   const pageHeading = (
-    <>
-      <span className="text-xs font-medium text-muted-foreground">{activeSection.title}</span>
+    <div className="flex flex-col gap-2 border-b border-(--studio-chrome-border) pb-2">
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
         <input
           type="text"
@@ -304,34 +322,21 @@ export function PageCanvas({
         />
         {actions}
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-(--studio-chrome-border) pb-2 text-xs text-muted-foreground">
-        <div className="flex flex-wrap items-center gap-2 tabular-nums">
-          <span>{activePage.blocks.length} 个内容块</span>
-          {hiddenCount > 0 && (
-            <button
-              type="button"
-              onClick={onToggleHideHidden}
-              className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
-            >
-              {hideHiddenBlocks ? <Eye className="size-3" aria-hidden="true" /> : <EyeOff className="size-3" aria-hidden="true" />}
-              <span>{hideHiddenBlocks ? `显示 ${hiddenCount} 个跳过块` : `隐藏 ${hiddenCount} 个跳过块`}</span>
-            </button>
-          )}
-        </div>
+      {hiddenCount > 0 && (
         <button
           type="button"
-          onClick={() => onAddBlockToPage(activePage.id, { kind: "markdown", markdown: "在此输入正文内容…" })}
-          className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+          onClick={onToggleHideHidden}
+          className="inline-flex min-h-6 cursor-pointer items-center self-end gap-1 rounded px-1.5 text-xs text-muted-foreground tabular-nums transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
         >
-          <FilePlus2 className="size-3.5" aria-hidden="true" />
-          <span>添加文本</span>
+          {hideHiddenBlocks ? <Eye className="size-3" aria-hidden="true" /> : <EyeOff className="size-3" aria-hidden="true" />}
+          <span>{hideHiddenBlocks ? `显示 ${hiddenCount} 个跳过块` : `隐藏 ${hiddenCount} 个跳过块`}</span>
         </button>
-      </div>
-    </>
+      )}
+    </div>
   );
 
   return (
-    <CanvasLayout heading={pageHeading} rightPanel={rightPanel} sidebarOpen={sidebarOpen}>
+    <CanvasLayout heading={pageHeading} rightPanel={rightPanel} sidebarOpen={sidebarOpen} pageId={activePage.id}>
       <div className="studio-canvas-sheet mx-auto pt-3 pb-20">
         {/* Block Flow */}
         {activePage.blocks.length === 0 ? (
@@ -356,16 +361,22 @@ export function PageCanvas({
           </div>
         ) : (
           <div className="space-y-1.5">
-            {visibleBlocks.map((block: PageBlock) => {
-              const realIdx = activePage.blocks.findIndex((b) => b.id === block.id);
+            {activePage.blocks.map((block, realIdx) => {
+              const isHidden = block.included === false;
+              if (hideHiddenBlocks && isHidden) return null;
               const prevBlock = realIdx > 0 ? activePage.blocks[realIdx - 1] : undefined;
               const canMergeWithPrev = block.kind === "markdown" && prevBlock?.kind === "markdown";
               const isSelected = activeBlockId === block.id;
               const isInlineEditing = inlineEditBlockId === block.id && block.kind === "markdown";
-              const isHidden = block.included === false;
               const kindLabel = BLOCK_KIND_LABELS[block.kind];
-              const origin = block.origin;
-              const contentBlocks = hydrateContentBlocksWithAssets(pageBlockToContentBlocks(block), assetUrlMap);
+              const menuTriggerId = `${blockControlId}-${block.id}-menu`;
+              const surfaceId = `${blockControlId}-${block.id}-content`;
+
+              const openInspector = (trigger: HTMLElement | null) => {
+                setInlineEditBlockId(null);
+                onEditBlock(activePage.id, block.id, trigger);
+              };
+              const openInspectorFromMenu = () => openInspector(document.getElementById(menuTriggerId));
 
               return (
                 <div
@@ -394,6 +405,7 @@ export function PageCanvas({
 
                       <DropdownMenu>
                         <DropdownMenuTrigger
+                          id={menuTriggerId}
                           render={
                             <button
                               type="button"
@@ -412,8 +424,7 @@ export function PageCanvas({
                                 setInlineEditBlockId(block.id);
                                 onSelectBlock(activePage.id, block.id);
                               } else {
-                                setInlineEditBlockId(null);
-                                onEditBlock(activePage.id, block.id);
+                                openInspectorFromMenu();
                               }
                             }}
                           >
@@ -421,12 +432,7 @@ export function PageCanvas({
                             <span>{block.kind === "markdown" ? "原地编辑" : "在右侧编辑属性"}</span>
                           </DropdownMenuItem>
                           {block.kind === "markdown" && (
-                            <DropdownMenuItem
-                              onClick={() => {
-                                setInlineEditBlockId(null);
-                                onEditBlock(activePage.id, block.id);
-                              }}
-                            >
+                            <DropdownMenuItem onClick={openInspectorFromMenu}>
                               <PanelRightOpen className="size-3.5" aria-hidden="true" />
                               <span>右侧属性与溯源</span>
                             </DropdownMenuItem>
@@ -469,6 +475,7 @@ export function PageCanvas({
 
                   {/* Block Content Surface */}
                   <div
+                    id={surfaceId}
                     tabIndex={isInlineEditing ? undefined : 0}
                     onClick={() => onSelectBlock(activePage.id, block.id)}
                     onKeyDown={(e) => {
@@ -479,8 +486,7 @@ export function PageCanvas({
                           setInlineEditBlockId(block.id);
                           onSelectBlock(activePage.id, block.id);
                         } else {
-                          setInlineEditBlockId(null);
-                          onEditBlock(activePage.id, block.id);
+                          openInspector(e.currentTarget);
                         }
                       }
                     }}
@@ -490,8 +496,7 @@ export function PageCanvas({
                         setInlineEditBlockId(block.id);
                         onSelectBlock(activePage.id, block.id);
                       } else {
-                        setInlineEditBlockId(null);
-                        onEditBlock(activePage.id, block.id);
+                        openInspector(e.currentTarget);
                       }
                     }}
                     className={`relative min-w-0 flex-1 rounded-lg px-3 py-1.5 transition-colors focus-visible:outline-2 focus-visible:outline-ring ${
@@ -504,8 +509,7 @@ export function PageCanvas({
                             : "hover:bg-muted/40"
                     }`}
                   >
-                    {/* Whisper-quiet status chips ONLY when selected / modified / hidden */}
-                    {!isInlineEditing && (isSelected || origin?.isModified || isHidden) && (
+                    {!isInlineEditing && (isSelected || isHidden) && (
                       <div className="mb-1 flex items-center justify-between gap-2 text-[10.5px]">
                         <div className="flex items-center gap-1.5">
                           {isSelected && (
@@ -514,11 +518,6 @@ export function PageCanvas({
                               {block.kind === "code" && block.language ? ` ${block.language}` : ""}
                               {block.kind === "image-gallery" ? ` (${block.images.length})` : ""}
                             </span>
-                          )}
-                          {origin?.isModified && (
-                            <Badge className="border-proofing/25 bg-proofing-soft px-1.5 py-0 text-[10px] text-proofing">
-                              已改写
-                            </Badge>
                           )}
                           {isHidden && (
                             <Badge className="border-destructive/25 bg-destructive/10 px-1.5 py-0 text-[10px] text-destructive">
@@ -531,8 +530,7 @@ export function PageCanvas({
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              setInlineEditBlockId(null);
-                              onEditBlock(activePage.id, block.id);
+                              openInspector(e.currentTarget);
                             }}
                             className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
                           >
@@ -558,22 +556,10 @@ export function PageCanvas({
                           )
                         }
                         onDone={() => setInlineEditBlockId(null)}
-                        onOpenDrawer={() => {
-                          setInlineEditBlockId(null);
-                          onEditBlock(activePage.id, block.id);
-                        }}
+                        onOpenDrawer={() => openInspector(document.getElementById(surfaceId))}
                       />
                     ) : (
-                      <div className={`studio-block-preview ${isHidden ? "opacity-45 grayscale" : ""}`}>
-                        {contentBlocks.length > 0 ? (
-                          <ContentDocumentView blocks={contentBlocks} />
-                        ) : (
-                          <div className="py-1 text-xs text-muted-foreground">空白内容块</div>
-                        )}
-                        {block.kind === "dil-widget" && block.caption?.trim() && (
-                          <p className="mt-2 text-center text-xs text-muted-foreground">{block.caption}</p>
-                        )}
-                      </div>
+                      <PageBlockPreview block={block} assetUrlMap={assetUrlMap} />
                     )}
                   </div>
                 </div>

@@ -46,6 +46,8 @@ const declarations = Object.entries(dilColors).map(([token, [light, dark]]) => (
 
 // Standalone pages have a system fallback. Embedded content follows the host's color-scheme.
 export const DIL_CONTENT_CSS = `${KATEX_INLINE_CSS}
+/* KaTeX draws rules with borders that follow the formula's text color. */
+.katex span { border-color: currentColor; }
 :root {
   ${declarations.map(({ light }) => light).join("\n  ")}
 }
@@ -128,7 +130,7 @@ export const DIL_CONTENT_CSS = `${KATEX_INLINE_CSS}
 .dil-tok-fn { color: var(--dil-tok-fn); }
 .dil-tok-type { color: var(--dil-tok-type); }
 .dil-tok-punct { color: var(--dil-tok-punct); }
-.dil-list { margin: 2px 0; padding-left: 20px; display: flex; flex-direction: column; gap: 3px; }
+.dil-list { margin: 2px 0; padding-left: 20px; list-style-type: revert; display: flex; flex-direction: column; gap: 3px; }
 .dil-list-item { margin: 0; }
 .dil-list-item .dil-text { margin: 0; }
 .dil-table-wrap { overflow-x: auto; max-width: 100%; }

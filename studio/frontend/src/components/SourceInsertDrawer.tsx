@@ -71,7 +71,7 @@ export function SourceInsertDrawer({
       className="flex h-full min-w-0 flex-col bg-background"
     >
       {/* Header */}
-      <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border px-3.5">
+      <div className="studio-scroll-header flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border px-3">
         <div className="flex min-w-0 items-center gap-2">
           <Library className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
           <span className="truncate text-xs font-semibold text-foreground">
@@ -104,7 +104,7 @@ export function SourceInsertDrawer({
       </div>
 
       {/* Search */}
-      <div className="shrink-0 border-b border-sidebar-border p-2.5">
+      <div className="studio-scroll-header shrink-0 border-b border-sidebar-border px-3 py-2.5">
         <search className="relative">
           <Search className="pointer-events-none absolute left-2.5 top-2 size-3.5 text-muted-foreground" aria-hidden="true" />
           <Input

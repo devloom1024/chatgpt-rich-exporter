@@ -23,7 +23,6 @@ import {
   deleteSectionFromProject,
   findPageInProject,
   mergeBlockWithPreviousInPage,
-  mergePageIntoPrevious,
   mergeSourceIntoRecord,
   movePageInProject,
   removeBlockFromPage,
@@ -36,7 +35,6 @@ import {
   splitGalleryBlockToImagesInPage,
   splitMarkdownBlockInPage,
   toggleBlockIncludedInProject,
-  togglePageIncludedInProject,
   toggleSectionCollapsedInProject,
   updatePageBlockInProject,
   type NewPageBlockDraft
@@ -762,20 +760,18 @@ export function useStudioStore(
         if (!pid) return;
         mutateProject(pid, (prev) => deleteSectionFromProject(prev, secId, { preservePages: true }));
       },
-      addPage: (secId: string) => {
-        if (!pid || !activeProject) return;
-        const totalPages = activeProject.sections.reduce((n, s) => n + s.pages.length, 0);
-        const res = addPageToSection(activeProject, secId, `页面 ${totalPages + 1}`);
+      addPage: (secId: string, afterPageId?: string) => {
+        if (!pid) return;
+        const latestProject = projectsRef.current.find((project) => project.id === pid);
+        if (!latestProject) return;
+        const totalPages = latestProject.sections.reduce((n, s) => n + s.pages.length, 0);
+        const res = addPageToSection(latestProject, secId, `页面 ${totalPages + 1}`, [], afterPageId);
         mutateProject(pid, () => res.project);
         setActivePageId(pid, res.page.id);
       },
       renamePage: (pageId: string, title: string) => {
         if (!pid) return;
         mutateProject(pid, (prev) => renamePageInProject(prev, pageId, title));
-      },
-      togglePageIncluded: (pageId: string) => {
-        if (!pid) return;
-        mutateProject(pid, (prev) => togglePageIncludedInProject(prev, pageId));
       },
       deletePage: (pageId: string) => {
         if (!pid) return;
@@ -784,13 +780,6 @@ export function useStudioStore(
       movePage: (pageId: string, targetSecId: string, idx?: number) => {
         if (!pid) return;
         mutateProject(pid, (prev) => movePageInProject(prev, pageId, targetSecId, idx));
-      },
-      mergePageIntoPrev: (pageId: string) => {
-        if (!pid || !activeProject) return;
-        const res = mergePageIntoPrevious(activeProject, pageId);
-        mutateProject(pid, () => res.project);
-        if (res.targetPageId) setActivePageId(pid, res.targetPageId);
-        flashBanner("已将该页内容块合并到上一页");
       },
       addBlockToPage: (pageId: string, draft: NewPageBlockDraft, insertIndex?: number) => {
         if (!pid || !activeProject) return;

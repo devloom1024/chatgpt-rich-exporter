@@ -31,12 +31,10 @@ type EditorViewProps = {
   onToggleSectionCollapsed: (secId: string) => void;
   onReorderSection: (from: number, to: number) => void;
   onDeleteSection: (secId: string) => void;
-  onAddPage: (secId: string) => void;
+  onAddPage: (secId: string, afterPageId?: string) => void;
   onRenamePage: (pageId: string, title: string) => void;
-  onTogglePageIncluded: (pageId: string) => void;
   onDeletePage: (pageId: string) => void;
   onMovePage: (pageId: string, targetSecId: string, idx?: number) => void;
-  onMergePageIntoPrev: (pageId: string) => void;
   onAddFirstSection: () => void;
   onAddBlockToPage: (pageId: string, draft: NewPageBlockDraft, insertIndex?: number) => void;
   onUpdateBlock: (pageId: string, blockId: string, updater: (b: PageBlock) => PageBlock) => void;
@@ -81,10 +79,8 @@ export function EditorView({
   onDeleteSection,
   onAddPage,
   onRenamePage,
-  onTogglePageIncluded,
   onDeletePage,
   onMovePage,
-  onMergePageIntoPrev,
   onAddFirstSection,
   onAddBlockToPage,
   onUpdateBlock,
@@ -105,7 +101,7 @@ export function EditorView({
   const activePair = useMemo(() => findPageInProject(project, activePageId), [project, activePageId]);
   const canExport = useMemo(() => countProjectStats(project).includedPages > 0, [project]);
   const panelId = useId();
-  const inspectorButtonRef = useRef<HTMLButtonElement>(null);
+  const inspectorTriggerRef = useRef<HTMLElement | null>(null);
   const sourcesButtonRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
 
@@ -118,16 +114,18 @@ export function EditorView({
 
   useEffect(() => {
     const panel = panelRef.current;
-    if (panel && getComputedStyle(panel).position === "absolute") {
+    if (panel && (rightPanelMode === "inspector" || getComputedStyle(panel).position === "absolute")) {
       panel.focus({ preventScroll: true });
     }
   }, [rightPanelMode]);
 
   const closeRightPanel = () => {
     if (panelRef.current?.contains(document.activeElement)) {
-      const trigger = rightPanelMode === "inspector" ? inspectorButtonRef : sourcesButtonRef;
-      trigger.current?.focus();
+      const trigger = rightPanelMode === "inspector" ? inspectorTriggerRef.current : sourcesButtonRef.current;
+      trigger?.focus({ preventScroll: true });
+      if (document.activeElement !== trigger) sourcesButtonRef.current?.focus({ preventScroll: true });
     }
+    inspectorTriggerRef.current = null;
     onChangeRightPanelMode("closed");
   };
 
@@ -182,6 +180,8 @@ export function EditorView({
           project={project}
           activePageId={activePageId}
           sourceCount={sourcesList.length}
+          canExport={canExport}
+          onOpenExportModal={onOpenExportModal}
           onSelectPage={onSelectPage}
           onAddSection={onAddSection}
           onRenameSection={onRenameSection}
@@ -190,10 +190,8 @@ export function EditorView({
           onDeleteSection={onDeleteSection}
           onAddPage={onAddPage}
           onRenamePage={onRenamePage}
-          onTogglePageIncluded={onTogglePageIncluded}
           onDeletePage={onDeletePage}
           onMovePage={onMovePage}
-          onMergePageIntoPrev={onMergePageIntoPrev}
           onOpenQuickInit={() => onOpenQuickInit()}
         />
 
@@ -203,17 +201,13 @@ export function EditorView({
               rightPanelMode={rightPanelMode}
               rightPanelId={panelId}
               sourcesButtonRef={sourcesButtonRef}
-              inspectorButtonRef={inspectorButtonRef}
               saveState={saveState}
               lastSavedAt={lastSavedAt}
-              canExport={canExport}
               onChangeRightPanelMode={onChangeRightPanelMode}
-              onOpenExportModal={onOpenExportModal}
             />
           }
           rightPanel={rightPanel}
           project={project}
-          activeSection={activePair?.section}
           activePage={activePair?.page}
           activeBlockId={editingBlockRef?.blockId || null}
           sidebarOpen={outlineOpen}
@@ -223,13 +217,21 @@ export function EditorView({
           onToggleHideHidden={onToggleHideHidden}
           onRenamePage={onRenamePage}
           onSelectBlock={onSelectBlock}
-          onEditBlock={onEditBlock}
+          onEditBlock={(pageId, blockId, trigger) => {
+            inspectorTriggerRef.current = trigger;
+            if (rightPanelMode === "inspector") panelRef.current?.focus({ preventScroll: true });
+            onEditBlock(pageId, blockId);
+          }}
           onUpdateBlock={onUpdateBlock}
           onToggleBlockIncluded={onToggleBlockIncluded}
           onRemoveBlock={onRemoveBlock}
           onReorderBlock={onReorderBlock}
           onMergeBlockWithPrev={onMergeBlockWithPrev}
-          onAddBlockToPage={onAddBlockToPage}
+          onAddBlockToPage={(pageId, draft, insertIndex) => {
+            const focused = document.activeElement;
+            inspectorTriggerRef.current = focused instanceof HTMLElement ? focused : null;
+            onAddBlockToPage(pageId, draft, insertIndex);
+          }}
           onOpenSourcesDrawer={() => onChangeRightPanelMode("insert-sources")}
           onAddFirstSection={onAddFirstSection}
           onOpenQuickInit={() => onOpenQuickInit()}

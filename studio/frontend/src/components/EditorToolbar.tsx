@@ -1,5 +1,5 @@
 import type { Ref } from "react";
-import { AlertCircle, Library, Loader2, SlidersHorizontal } from "lucide-react";
+import { AlertCircle, Library, Loader2 } from "lucide-react";
 import { Button } from "@refolio/ui/components/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@refolio/ui/components/tooltip";
 
@@ -7,27 +7,20 @@ type EditorToolbarProps = {
   rightPanelMode: "closed" | "inspector" | "insert-sources";
   rightPanelId: string;
   sourcesButtonRef: Ref<HTMLButtonElement>;
-  inspectorButtonRef: Ref<HTMLButtonElement>;
   saveState: "idle" | "saving" | "saved" | "error";
   lastSavedAt: Date | null;
-  canExport: boolean;
-  onChangeRightPanelMode: (mode: EditorToolbarProps["rightPanelMode"]) => void;
-  onOpenExportModal: () => void;
+  onChangeRightPanelMode: (mode: "closed" | "insert-sources") => void;
 };
 
 export function EditorToolbar({
   rightPanelMode,
   rightPanelId,
   sourcesButtonRef,
-  inspectorButtonRef,
   saveState,
   lastSavedAt,
-  canExport,
-  onChangeRightPanelMode,
-  onOpenExportModal
+  onChangeRightPanelMode
 }: EditorToolbarProps) {
   const sourcesOpen = rightPanelMode === "insert-sources";
-  const inspectorOpen = rightPanelMode === "inspector";
 
   return (
     <div role="group" aria-label="编辑器操作" className="flex shrink-0 items-center gap-1">
@@ -65,27 +58,6 @@ export function EditorToolbar({
         </TooltipTrigger>
         <TooltipContent side="bottom">{sourcesOpen ? "收起素材面板" : "插入素材"}</TooltipContent>
       </Tooltip>
-
-      <Tooltip>
-        <TooltipTrigger render={
-          <Button
-            variant="ghost"
-            size="icon"
-            ref={inspectorButtonRef}
-            aria-label="块属性"
-            aria-expanded={inspectorOpen}
-            aria-controls={inspectorOpen ? rightPanelId : undefined}
-            onClick={() => onChangeRightPanelMode(inspectorOpen ? "closed" : "inspector")}
-          />
-        }>
-          <SlidersHorizontal aria-hidden="true" />
-        </TooltipTrigger>
-        <TooltipContent side="bottom">{inspectorOpen ? "收起块属性" : "块属性"}</TooltipContent>
-      </Tooltip>
-
-      <Button variant="ghost" disabled={!canExport} onClick={onOpenExportModal}>
-        导出
-      </Button>
     </div>
   );
 }

@@ -91,7 +91,7 @@ export function ExportModal({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4 text-xs">
+        <div className="studio-scroll-region min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4 text-xs">
           {/* Format cards */}
           <div className="space-y-2">
             <div className="font-semibold text-foreground">1. 选择导出格式</div>

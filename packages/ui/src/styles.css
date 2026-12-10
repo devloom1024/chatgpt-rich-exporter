@@ -1,3 +1,5 @@
+/* Content wins over Preflight while component styles and utilities can still override it. */
+@layer theme, base, content-preview, components, utilities;
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "@fontsource-variable/geist";

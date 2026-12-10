@@ -126,7 +126,7 @@ export function hydrateContentBlocksWithAssets(
         })
       };
     }
-    if (block.type === "markdown") {
+    if (block.type === "markdown" && block.value.includes("assets/")) {
       let value = block.value;
       for (const [path, url] of entries) {
         if (!path.startsWith("assets/")) continue;
