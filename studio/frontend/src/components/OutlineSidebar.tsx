@@ -129,7 +129,7 @@ export function OutlineSidebar({
         id={outlineId}
         hidden={!open}
         aria-label="项目目录大纲"
-        className={cn("relative h-full flex-col border-r border-(--studio-chrome-border) bg-sidebar/50 text-sidebar-foreground", open && "flex")}
+        className={cn("relative h-full flex-col border-r border-(--studio-chrome-border) bg-background text-sidebar-foreground", open && "flex")}
       >
         {/* Clean Outline Header */}
         <div className="studio-scroll-header flex h-11 shrink-0 items-center justify-between gap-2 border-b border-(--studio-chrome-border) px-4">

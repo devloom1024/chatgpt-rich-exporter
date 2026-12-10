@@ -226,10 +226,13 @@
 }
 
 .studio-pane-divider {
+  --studio-pane-divider-half-hit-width: 6px;
+  /* Absolute insets start at the padding edge, half a pixel inside the border's center. */
+  --studio-pane-divider-edge-inset: calc(-0.5px - var(--studio-pane-divider-half-hit-width));
   position: absolute;
   z-index: 10;
-  inset-block: var(--studio-pane-divider-offset, 0) 0;
-  inline-size: 0.5rem;
+  inset-block: var(--studio-pane-divider-offset, 0px) 0;
+  inline-size: calc(2 * var(--studio-pane-divider-half-hit-width));
   background-color: transparent;
   cursor: col-resize;
   touch-action: none;
@@ -237,25 +240,31 @@
 }
 
 .studio-pane-divider[data-edge="start"] {
-  inset-inline-start: -0.25rem;
+  inset-inline-start: var(--studio-pane-divider-edge-inset);
 }
 
 .studio-pane-divider[data-edge="end"] {
-  inset-inline-end: -0.25rem;
+  inset-inline-end: var(--studio-pane-divider-edge-inset);
 }
 
-.studio-pane-divider:is(:hover, :focus-visible, [data-dragging])::after {
-  content: "";
-  position: absolute;
-  inset-block: 0;
-  inset-inline: 3px;
-  background-color: var(--primary);
-  pointer-events: none;
+/* Tint the pane border itself so the divider never shifts or changes thickness. */
+:has(> .studio-pane-divider:is(:hover, [data-dragging])) {
+  border-color: color-mix(in srgb, var(--studio-chrome-border), var(--foreground) 8%);
+}
+
+:has(> .studio-pane-divider:focus-visible:not([data-dragging])) {
+  border-color: var(--muted-foreground);
 }
 
 .studio-pane-divider:focus-visible {
-  outline: 2px solid var(--foreground);
-  outline-offset: -2px;
+  outline: none;
+}
+
+@media (forced-colors: active) {
+  .studio-pane-divider:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
 }
 
 /* Container-aware editor canvas & panels */
