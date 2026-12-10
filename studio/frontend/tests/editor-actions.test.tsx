@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { StudioProject } from "@core/contracts";
 import { addPageToSection, createEmptyProject, movePageInProject } from "@core/project";
 import { TooltipProvider } from "@refolio/ui/components/tooltip";
+import { EDITOR_BODY_MIN_WIDTH, getEditorPaneLayout, OUTLINE_PANE } from "../src/lib/pane-width";
 import { EditorView } from "../src/views/EditorView";
 
 const page = { id: "page", title: "测试页面", blocks: [{ id: "block", kind: "markdown" as const, markdown: "测试正文" }] };
@@ -104,6 +105,35 @@ it("returns focus to the block menu trigger after closing the inspector", async 
     expect(container.querySelector('[role="region"][aria-label="块属性"]')).toBeNull();
     expect(document.activeElement).toBe(trigger);
   });
+});
+
+it("restores the legacy outline preference and supports keyboard adjustment and reset", async () => {
+  localStorage.setItem(OUTLINE_PANE.key, "302");
+  try {
+    await withEditor(noop, async (container) => {
+      const handle = container.querySelector<HTMLElement>('[role="separator"][aria-label="调整目录栏宽度"]')!;
+      expect(handle.tabIndex).toBe(0);
+      expect(handle.getAttribute("aria-valuenow")).toBe("302");
+      await pressKey(handle, "ArrowRight");
+      expect(handle.getAttribute("aria-valuenow")).toBe("318");
+      expect(localStorage.getItem(OUTLINE_PANE.key)).toBe("318");
+      await pressKey(handle, "0");
+      expect(handle.getAttribute("aria-valuenow")).toBe("256");
+      expect(localStorage.getItem(OUTLINE_PANE.key)).toBeNull();
+    });
+  } finally {
+    localStorage.removeItem(OUTLINE_PANE.key);
+  }
+});
+
+it("fits both editor side panes around the minimum document width and restores the requested sizes with room", () => {
+  const narrow = getEditorPaneLayout(1080, true, true, 360, 480);
+  const wide = getEditorPaneLayout(1440, true, true, 360, 480);
+  expect(1080 - narrow.outlineWidth - narrow.panelWidth).toBe(EDITOR_BODY_MIN_WIDTH);
+  expect(narrow.outlineMax).toBe(narrow.outlineWidth);
+  expect(narrow.panelMax).toBe(narrow.panelWidth);
+  expect(wide.outlineWidth).toBe(360);
+  expect(wide.panelWidth).toBe(480);
 });
 
 it("opens and dismisses the group menu from the keyboard without hovering", async () => {

@@ -19,6 +19,7 @@ type AppShellNavProps = {
   sourceCount: number;
   pendingPairCount: number;
   needsRemoteToken: boolean;
+  isImporting: boolean;
   onActivateProjectsDomain: () => void;
   onNavigate: (next: StudioRoute) => void;
   onTriggerImport: () => void;
@@ -39,6 +40,7 @@ export function AppShellNav({
   sourceCount,
   pendingPairCount,
   needsRemoteToken,
+  isImporting,
   onActivateProjectsDomain,
   onNavigate,
   onTriggerImport
@@ -156,12 +158,13 @@ export function AppShellNav({
               <button
                 type="button"
                 onClick={onTriggerImport}
-                className="flex w-11 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg py-1.5 text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+                disabled={isImporting}
+                className="flex w-11 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg py-1.5 text-muted-foreground transition-colors enabled:hover:bg-sidebar-accent enabled:hover:text-sidebar-foreground active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring disabled:cursor-default disabled:opacity-60"
               />
             }
           >
             <Upload className="size-[17px] stroke-[1.75]" aria-hidden="true" />
-            <span className="text-[10px] font-medium leading-3 tracking-[0.01em]">导入</span>
+            <span className="text-[10px] font-medium leading-3 tracking-[0.01em]">{isImporting ? "导入中" : "导入"}</span>
           </TooltipTrigger>
           <TooltipContent side="right">
             <span>导入会话或项目包 (.zip / .json)</span>

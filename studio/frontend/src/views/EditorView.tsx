@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { PageBlock, SourceConversation, StudioProject } from "@core/contracts";
 import { countProjectStats, findPageInProject, type NewPageBlockDraft } from "@core/project";
 import { BlockInspector } from "../components/BlockInspector";
@@ -6,6 +6,11 @@ import { EditorToolbar } from "../components/EditorToolbar";
 import { OutlineSidebar } from "../components/OutlineSidebar";
 import { PageCanvas } from "../components/PageCanvas";
 import { SourceInsertDrawer } from "../components/SourceInsertDrawer";
+import { StudioPaneDivider } from "../components/StudioPaneDivider";
+import {
+  clampPaneWidth, EDITOR_DOCK_MIN_WIDTH, EDITOR_PANEL, getEditorPaneLayout,
+  OUTLINE_PANE, usePaneContainerWidth, usePaneWidthPreference
+} from "../lib/pane-width";
 
 type EditorViewProps = {
   project: StudioProject;
@@ -104,6 +109,44 @@ export function EditorView({
   const inspectorTriggerRef = useRef<HTMLElement | null>(null);
   const sourcesButtonRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const { ref: workspaceRef, width: workspaceWidth } = usePaneContainerWidth();
+  const outlinePreference = usePaneWidthPreference(OUTLINE_PANE);
+  const panelPreference = usePaneWidthPreference(EDITOR_PANEL);
+  const panelDocked = rightPanelMode !== "closed" && workspaceWidth >= EDITOR_DOCK_MIN_WIDTH;
+  const layoutKey = `${workspaceWidth}:${outlineOpen}:${panelDocked}`;
+  // Keep the adjacent pane steady until the workspace or visible panes change.
+  const [adjustedWidths, setAdjustedWidths] = useState<{ key: string; outline: number; panel: number } | null>(null);
+  useLayoutEffect(() => {
+    setAdjustedWidths((widths) => widths?.key === layoutKey ? widths : null);
+  }, [layoutKey]);
+  const adjustment = adjustedWidths?.key === layoutKey ? adjustedWidths : null;
+  const layout = getEditorPaneLayout(
+    workspaceWidth,
+    outlineOpen,
+    panelDocked,
+    adjustment?.outline ?? outlinePreference.preferred ?? OUTLINE_PANE.initial,
+    adjustment?.panel ?? panelPreference.preferred ?? EDITOR_PANEL.initial
+  );
+  const outlineWidth = clampPaneWidth(outlinePreference.preview ?? layout.outlineWidth, layout.outlineMin, layout.outlineMax);
+  const panelWidth = clampPaneWidth(panelPreference.preview ?? layout.panelWidth, EDITOR_PANEL.min, layout.panelMax);
+
+  function saveOutlineWidth(width: number | null) {
+    setAdjustedWidths({
+      key: layoutKey,
+      outline: clampPaneWidth(width ?? OUTLINE_PANE.initial, layout.outlineMin, layout.outlineMax),
+      panel: layout.panelWidth
+    });
+    outlinePreference.save(width);
+  }
+
+  function savePanelWidth(width: number | null) {
+    setAdjustedWidths({
+      key: layoutKey,
+      outline: layout.outlineWidth,
+      panel: clampPaneWidth(width ?? EDITOR_PANEL.initial, EDITOR_PANEL.min, layout.panelMax)
+    });
+    panelPreference.save(width);
+  }
 
   const activeEditingBlock = useMemo(() => {
     if (!editingBlockRef) return undefined;
@@ -136,6 +179,7 @@ export function EditorView({
       tabIndex={-1}
       role="region"
       aria-label={rightPanelMode === "inspector" ? "块属性" : "插入素材"}
+      data-docked={panelDocked || undefined}
       className="studio-editor-panel min-h-0 min-w-0 border-s border-(--studio-chrome-border) bg-background outline-none"
       onKeyDown={(event) => {
         if (event.key !== "Escape" || event.defaultPrevented || !event.currentTarget.contains(event.target as Node)) return;
@@ -143,6 +187,18 @@ export function EditorView({
         closeRightPanel();
       }}
     >
+      {panelDocked && layout.panelMax > EDITOR_PANEL.min && (
+        <StudioPaneDivider
+          paneId={panelId}
+          label="调整编辑器右侧面板宽度"
+          edge="start"
+          width={panelWidth}
+          min={EDITOR_PANEL.min}
+          max={layout.panelMax}
+          onPreview={panelPreference.setPreview}
+          onSave={savePanelWidth}
+        />
+      )}
       {rightPanelMode === "inspector" ? (
         <BlockInspector
           sources={sourcesList}
@@ -173,9 +229,20 @@ export function EditorView({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
-      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+      <div
+        ref={workspaceRef}
+        className="relative flex min-h-0 flex-1 overflow-hidden"
+        style={{ "--studio-editor-panel-width": `${panelWidth}px` } as CSSProperties}
+      >
         <OutlineSidebar
           open={outlineOpen}
+          width={outlineWidth}
+          divider={layout.outlineMax > layout.outlineMin ? {
+            min: layout.outlineMin,
+            max: layout.outlineMax,
+            onPreview: outlinePreference.setPreview,
+            onSave: saveOutlineWidth
+          } : undefined}
           onToggle={onToggleOutline}
           project={project}
           activePageId={activePageId}

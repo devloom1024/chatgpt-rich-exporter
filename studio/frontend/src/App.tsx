@@ -9,6 +9,7 @@ import { Input } from "@refolio/ui/components/input";
 import { TooltipProvider } from "@refolio/ui/components/tooltip";
 import { AppShellNav } from "./components/AppShellNav";
 import { ExportModal } from "./components/ExportModal";
+import { IMPORT_PHASE_LABEL } from "./components/ImportStatusCard";
 import { ProjectsTabBar } from "./components/ProjectsTabBar";
 import { QuickInitModal } from "./components/QuickInitModal";
 import { getRouteDocumentTitle, useStudioRoute } from "./router";
@@ -104,7 +105,16 @@ export function App() {
     return findPageInProject(store.activeProject, store.activePageId)?.section.id;
   }, [store.activeProject, store.activePageId]);
 
-  const triggerImport = () => fileInputRef.current?.click();
+  const isImporting = Boolean(store.importProgress);
+  const triggerImport = () => {
+    if (!isImporting) fileInputRef.current?.click();
+  };
+  const backgroundImport = route.view !== "sources" ? store.importProgress : null;
+  const importMessage = backgroundImport && (
+    backgroundImport.phase === "parsing" && backgroundImport.total > 1
+      ? `${IMPORT_PHASE_LABEL.parsing} · 已解析 ${backgroundImport.parsed} / ${backgroundImport.total}`
+      : IMPORT_PHASE_LABEL[backgroundImport.phase]
+  );
 
   return (
     <TooltipProvider delay={350}>
@@ -115,6 +125,10 @@ export function App() {
           const isFiles = Array.from(e.dataTransfer?.types || []).includes("Files");
           if (!isFiles) return;
           e.preventDefault();
+          if (isImporting) {
+            e.dataTransfer.dropEffect = "none";
+            return;
+          }
           if (!dragging) setDragging(true);
         }}
         onDragLeave={(e) => {
@@ -140,6 +154,7 @@ export function App() {
           className="sr-only"
           aria-label="导入会话源包或项目工程"
           multiple
+          disabled={isImporting}
           accept=".zip,.json,application/zip,application/json"
           onChange={(e) => {
             if (e.target.files?.length) void store.handleFiles(e.target.files);
@@ -156,6 +171,7 @@ export function App() {
           sourceCount={store.sourcesList.length}
           pendingPairCount={store.pendingPairs.length}
           needsRemoteToken={store.needsRemoteToken}
+          isImporting={isImporting}
           onActivateProjectsDomain={store.activateProjectsDomain}
           onNavigate={(next) => navigate(next)}
           onTriggerImport={triggerImport}
@@ -287,8 +303,12 @@ export function App() {
               activePageId={store.activePageId}
               selectedSourceId={route.sourceId}
               assetUrlMap={store.assetUrlMap}
+              importProgress={store.importProgress}
+              importReport={store.importReport}
               onSelectSource={(sourceId) => navigate({ view: "sources", sourceId }, { replace: true })}
               onTriggerImport={triggerImport}
+              onRetryImport={store.retryFailedImports}
+              onDismissImportReport={store.dismissImportReport}
               onExportSourcesPack={store.handleExportSourcesPack}
               onCreateProjectFromSource={(src) =>
                 navigate({ view: "create-project", sourceIds: [src.id] })
@@ -429,7 +449,11 @@ export function App() {
         )}
 
         {/* Bottom-right notification toast (stays clear of editor canvas bottom controls) */}
-        {(store.error || store.statusBanner) && (
+        {importMessage && !store.error ? (
+          <div role="status" className="fixed end-4 bottom-4 z-40 rounded-lg border border-border bg-popover/95 px-3.5 py-2 text-xs text-popover-foreground shadow-lg backdrop-blur-md">
+            {importMessage}
+          </div>
+        ) : (store.error || store.statusBanner) && (
           <div
             role={store.error ? "alert" : "status"}
             className={`fixed bottom-4 right-4 z-40 flex max-w-md items-center gap-2.5 rounded-lg border px-3.5 py-2 text-xs shadow-lg backdrop-blur-md ${

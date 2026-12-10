@@ -4,30 +4,49 @@ import type {
   InteractiveData
 } from "@core/contracts";
 import { getProjectLogoAsset } from "@core/project";
-import {
-  parseAnyZipToStudioImport,
-  parseJsonToStudioImport,
-  type StudioImportResult
-} from "@core/project-export";
+import type { StudioImportResult } from "@core/project-export";
+import { parseStudioFile, type ImportWorkerReply } from "./import-parser";
 import { getStudioApiBaseUrl, getStudioAuthToken, getStudioBackendMode, saveProjectLogoFile } from "../storage/studio-db";
 
 export async function importStudioFile(file: File): Promise<StudioImportResult> {
-  const lower = file.name.toLowerCase();
-  let result: StudioImportResult;
-  if (lower.endsWith(".zip")) {
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    result = parseAnyZipToStudioImport(bytes, file.name.replace(/\.zip$/i, ""));
-  } else if (lower.endsWith(".json")) {
-    const raw = JSON.parse(await file.text()) as unknown;
-    result = parseJsonToStudioImport(raw, file.name.replace(/\.json$/i, ""));
-  } else {
-    throw new Error(`不支持的文件类型：${file.name}（请导入 .zip 源包/导出包或 .json 文件）`);
+  if (typeof Worker !== "undefined" && /\.(zip|json)$/i.test(file.name)) {
+    let worker: Worker | undefined;
+    try {
+      worker = new Worker(new URL("./import-worker.ts", import.meta.url), { type: "module" });
+    } catch {
+      // Some desktop WebViews cannot load module workers from the app origin.
+    }
+    if (worker) {
+      const parser = worker;
+      try {
+        const reply = await new Promise<ImportWorkerReply | null>((resolve) => {
+          parser.onmessage = ({ data }: MessageEvent<ImportWorkerReply>) => resolve(data);
+          parser.onerror = (event) => {
+            event.preventDefault();
+            resolve(null);
+          };
+          parser.onmessageerror = () => resolve(null);
+          try {
+            parser.postMessage(file);
+          } catch {
+            resolve(null);
+          }
+        });
+        if (reply && "error" in reply) throw new Error(reply.error);
+        if (reply) return reply.result;
+      } finally {
+        parser.terminate();
+      }
+    }
   }
-  if (result.kind !== "project") return result;
+  return parseStudioFile(file);
+}
+
+export async function prepareImportedProject(result: Extract<StudioImportResult, { kind: "project" }>) {
   const asset = result.logoAsset?.content ? result.logoAsset : getProjectLogoAsset(result.project.logo);
-  if (!(asset?.content instanceof Uint8Array)) return result;
+  if (!(asset?.content instanceof Uint8Array)) return result.project;
   const logo = await saveProjectLogoFile(new File([new Uint8Array(asset.content)], "logo", { type: asset.mime }));
-  return { ...result, project: { ...result.project, logo } };
+  return { ...result.project, logo };
 }
 
 function mimeForPath(path: string): string {

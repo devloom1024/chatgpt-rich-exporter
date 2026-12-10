@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useState } from "react";
+import { useId, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -28,9 +28,12 @@ import { Input } from "@refolio/ui/components/input";
 import { Kbd } from "@refolio/ui/components/kbd";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@refolio/ui/components/tooltip";
 import { cn } from "../lib/utils";
+import { StudioPaneDivider, type StudioPaneDividerProps } from "./StudioPaneDivider";
 
 type OutlineSidebarProps = {
   open: boolean;
+  width: number;
+  divider?: Pick<StudioPaneDividerProps, "min" | "max" | "onPreview" | "onSave">;
   onToggle: () => void;
   project: StudioProject;
   activePageId: string | null;
@@ -50,24 +53,12 @@ type OutlineSidebarProps = {
   onOpenQuickInit: () => void;
 };
 
-const WIDTH_STORAGE_KEY = "refolio-studio-outline-width";
-const DEFAULT_WIDTH = 256;
-const MIN_WIDTH = 210;
-const MAX_WIDTH = 360;
 const OUTLINE_MENU_CLASS = "w-40 [&_[data-slot=dropdown-menu-item]]:text-xs/5";
-
-function loadStoredWidth(): number {
-  try {
-    const raw = Number(localStorage.getItem(WIDTH_STORAGE_KEY));
-    if (Number.isFinite(raw) && raw >= MIN_WIDTH && raw <= MAX_WIDTH) return raw;
-  } catch {
-    // Ignore storage restriction
-  }
-  return DEFAULT_WIDTH;
-}
 
 export function OutlineSidebar({
   open,
+  width,
+  divider,
   onToggle,
   project,
   activePageId,
@@ -88,8 +79,6 @@ export function OutlineSidebar({
 }: OutlineSidebarProps) {
   const outlineId = useId();
   const toggleLabel = open ? "收起目录" : "展开目录";
-  const [sidebarWidth, setSidebarWidth] = useState<number>(loadStoredWidth);
-  const [resizing, setResizing] = useState(false);
   const [editingSectionId, setEditingSectionId] = useState<string | null>(null);
   const [sectionDraft, setSectionDraft] = useState("");
   const [editingPageId, setEditingPageId] = useState<string | null>(null);
@@ -107,38 +96,9 @@ export function OutlineSidebar({
     setEditingPageId(null);
   };
 
-  const startResize = useCallback((event: React.MouseEvent) => {
-    event.preventDefault();
-    const startX = event.clientX;
-    const startW = sidebarWidth;
-    setResizing(true);
-
-    const onMove = (moveEvent: MouseEvent) => {
-      const next = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Math.round(startW + (moveEvent.clientX - startX))));
-      setSidebarWidth(next);
-    };
-    const onUp = () => {
-      setResizing(false);
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-    };
-
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
-  }, [sidebarWidth]);
-
-  useEffect(() => {
-    if (resizing) return;
-    try {
-      localStorage.setItem(WIDTH_STORAGE_KEY, String(sidebarWidth));
-    } catch {
-      // Ignore storage restriction
-    }
-  }, [resizing, sidebarWidth]);
-
   return (
     <div
-      style={{ width: open ? sidebarWidth : 0 }}
+      style={{ width: open ? width : 0 }}
       className="relative z-1 h-full max-w-[40%] shrink-0"
     >
       <div className={cn("absolute top-1.5 z-10", open ? "left-full -translate-x-1/2" : "left-2")}>
@@ -536,17 +496,16 @@ export function OutlineSidebar({
           )}
         </div>
 
-        {/* Resizable right edge handle (double-click to reset) */}
-        <div
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="拖动调整目录栏宽度"
-          onMouseDown={startResize}
-          onDoubleClick={() => setSidebarWidth(DEFAULT_WIDTH)}
-          className={`absolute top-11 -right-1 bottom-0 z-10 w-2 cursor-col-resize transition-colors ${
-            resizing ? "bg-primary/35" : "hover:bg-primary/20"
-          }`}
-        />
+        {open && divider && (
+          <StudioPaneDivider
+            {...divider}
+            paneId={outlineId}
+            label="调整目录栏宽度"
+            edge="end"
+            width={width}
+            className="[--studio-pane-divider-offset:2.75rem]"
+          />
+        )}
       </aside>
     </div>
   );

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
   Archive,
   ArrowLeft,
@@ -21,7 +21,11 @@ import { Input } from "@refolio/ui/components/input";
 import { ToggleGroup, ToggleGroupItem } from "@refolio/ui/components/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@refolio/ui/components/tooltip";
 import { ConfirmDialog } from "../components/ConfirmDialog";
+import { ImportStatusCard } from "../components/ImportStatusCard";
+import { StudioPaneDivider } from "../components/StudioPaneDivider";
+import { clampPaneWidth, SOURCE_PANE, usePaneContainerWidth, usePaneWidthPreference } from "../lib/pane-width";
 import { cn } from "../lib/utils";
+import type { ImportProgress, ImportReport } from "../state/useStudioStore";
 
 type SourcesViewProps = {
   macDesktop: boolean;
@@ -31,8 +35,12 @@ type SourcesViewProps = {
   activePageId: string | null;
   selectedSourceId?: string;
   assetUrlMap: Record<string, string>;
+  importProgress: ImportProgress | null;
+  importReport: ImportReport | null;
   onSelectSource: (sourceId: string) => void;
   onTriggerImport: () => void;
+  onRetryImport: () => void;
+  onDismissImportReport: () => void;
   onExportSourcesPack: () => void;
   onCreateProjectFromSource: (source: SourceConversation) => void;
   onAppendSourceToActiveProject: (source: SourceConversation) => void;
@@ -44,6 +52,7 @@ type SourcesViewProps = {
 
 type SourceFilter = "all" | "unused" | "picked";
 type MessageFilter = "all" | "assistant" | "picked";
+const SOURCE_READER_MIN_WIDTH = 360;
 
 export function SourcesView({
   macDesktop,
@@ -53,8 +62,12 @@ export function SourcesView({
   activePageId,
   selectedSourceId,
   assetUrlMap,
+  importProgress,
+  importReport,
   onSelectSource,
   onTriggerImport,
+  onRetryImport,
+  onDismissImportReport,
   onExportSourcesPack,
   onCreateProjectFromSource,
   onAppendSourceToActiveProject,
@@ -69,6 +82,12 @@ export function SourcesView({
   const [pendingDelete, setPendingDelete] = useState<{ source: SourceConversation; refCount: number } | null>(null);
   const [showListOnNarrow, setShowListOnNarrow] = useState(!selectedSourceId);
   const searchRef = useRef<HTMLInputElement>(null);
+  const sourceListId = useId();
+  const { ref: workspaceRef, width: workspaceWidth } = usePaneContainerWidth();
+  const listPreference = usePaneWidthPreference(SOURCE_PANE);
+  const listMax = clampPaneWidth(workspaceWidth - SOURCE_READER_MIN_WIDTH, SOURCE_PANE.min, SOURCE_PANE.max);
+  const defaultListWidth = clampPaneWidth(workspaceWidth * 0.34, 256, 288);
+  const listWidth = clampPaneWidth(listPreference.preview ?? listPreference.preferred ?? defaultListWidth, SOURCE_PANE.min, listMax);
   const backRef = useRef<HTMLButtonElement>(null);
   const readerRef = useRef<HTMLElement>(null);
   const previousShowListOnNarrow = useRef(showListOnNarrow);
@@ -135,6 +154,22 @@ export function SourcesView({
   );
   const currentMessageFilter = messageFilter === "picked" && !activeSelectedSet ? "all" : messageFilter;
   const activeSourceId = activeSource?.id;
+  const lastReadSourceId = useRef(activeSourceId);
+  const lastSelectedSourceId = useRef(selectedSourceId);
+
+  useEffect(() => {
+    if (importProgress && !selectedSourceId && lastReadSourceId.current) {
+      // Pin the implicit selection before newly imported sources can reorder the list.
+      lastSelectedSourceId.current = lastReadSourceId.current;
+      onSelectSource(lastReadSourceId.current);
+      return;
+    }
+    if (!importProgress) lastReadSourceId.current = activeSourceId;
+    if (selectedSourceId !== lastSelectedSourceId.current) {
+      lastSelectedSourceId.current = selectedSourceId;
+      if (selectedSourceId) setShowListOnNarrow(false);
+    }
+  }, [activeSourceId, importProgress, onSelectSource, selectedSourceId]);
 
   useEffect(() => {
     if (readerRef.current) readerRef.current.scrollTop = 0;
@@ -171,12 +206,23 @@ export function SourcesView({
           <TooltipContent side="bottom">备份全库</TooltipContent>
         </Tooltip>
       )}
-      <Button onClick={onTriggerImport} aria-label="导入会话">导入</Button>
+      <Button onClick={onTriggerImport} disabled={Boolean(importProgress)}>
+        {importProgress ? "导入中…" : "导入"}
+      </Button>
     </div>
   );
 
+  const importStatus = (importProgress || importReport) && (
+    <ImportStatusCard
+      progress={importProgress}
+      report={importReport}
+      onRetry={onRetryImport}
+      onDismiss={onDismissImportReport}
+    />
+  );
+
   return (
-    <div className="studio-sources flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
+    <div ref={workspaceRef} className="studio-sources flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
       {sources.length === 0 ? (
         <div className="studio-scroll-region min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-7">
           <div className="mx-auto flex max-w-(--studio-page-width) flex-col gap-6">
@@ -184,13 +230,13 @@ export function SourcesView({
               <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">素材库</h1>
               {libraryActions}
             </header>
-            <section className="flex flex-col items-center gap-3 rounded-xl border border-(--studio-chrome-border) px-4 py-12 text-center">
+            {importStatus || <section className="flex flex-col items-center gap-3 rounded-xl border border-(--studio-chrome-border) px-4 py-12 text-center">
               <Library className="size-7 text-muted-foreground" strokeWidth={1.5} aria-hidden="true" />
               <h2 className="text-lg font-semibold tracking-tight">还没有素材</h2>
               <p className="text-sm leading-relaxed text-muted-foreground">
                 从 Chrome 扩展推送会话，或将导出的会话包拖入窗口。
               </p>
-            </section>
+            </section>}
           </div>
         </div>
       ) : (
@@ -199,17 +245,20 @@ export function SourcesView({
           data-pane={showListOnNarrow || !activeSource ? "list" : "reader"}
         >
           <aside
+            id={sourceListId}
             aria-label="素材会话列表"
-            className="studio-source-list flex h-full shrink-0 flex-col border-e border-(--studio-chrome-border) bg-sidebar/50"
+            className="studio-source-list relative flex h-full shrink-0 flex-col border-e border-(--studio-chrome-border) bg-sidebar/50"
+            style={workspaceWidth ? { "--studio-source-list-width": `${listWidth}px` } as CSSProperties : undefined}
           >
             <header className={cn(
-              "wails-drag-bar studio-scroll-header flex min-h-8 shrink-0 flex-wrap items-center justify-between gap-2 pe-3 pt-6 pb-4",
-              macDesktop ? "ps-9" : "ps-3"
+              "wails-drag-bar studio-scroll-header flex min-h-8 shrink-0 flex-wrap items-center justify-between gap-2 px-2 pt-6 pb-4",
+              macDesktop && "ps-9"
             )}>
               <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">素材库</h1>
               {libraryActions}
             </header>
-            <div className="studio-scroll-header flex flex-col gap-3 border-b border-(--studio-chrome-border) px-3 pb-3">
+            <div className="studio-scroll-header flex flex-col gap-3 border-b border-(--studio-chrome-border) px-2 pb-3">
+              {importStatus}
               <search className="relative">
                 <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
                 <Input
@@ -239,7 +288,7 @@ export function SourcesView({
               </ToggleGroup>
             </div>
 
-            <div className="studio-scroll-region flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-3 py-2">
+            <div className="studio-scroll-region flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-2">
               {filteredSources.length === 0 ? (
                 <p role="status" className="px-3 py-8 text-center text-sm text-muted-foreground">没有匹配的素材会话</p>
               ) : (
@@ -282,6 +331,19 @@ export function SourcesView({
                 })
               )}
             </div>
+            {listMax > SOURCE_PANE.min && (
+              <StudioPaneDivider
+                paneId={sourceListId}
+                label="调整素材列表宽度"
+                edge="end"
+                width={listWidth}
+                min={SOURCE_PANE.min}
+                max={listMax}
+                onPreview={listPreference.setPreview}
+                onSave={listPreference.save}
+                className="studio-source-pane-divider"
+              />
+            )}
           </aside>
 
           <section
@@ -289,6 +351,7 @@ export function SourcesView({
             aria-label="素材会话详情"
             className="studio-source-reader studio-scroll-region min-h-0 min-w-0 flex-1 overflow-y-auto bg-background px-4 py-6 sm:px-7"
           >
+            {importStatus && <div className="studio-source-reader-import">{importStatus}</div>}
             {activeSource && (
               <div className="mx-auto flex max-w-(--studio-reading-width) flex-col gap-5">
                 <header className="flex flex-col gap-4 border-b border-(--studio-chrome-border) pb-4">

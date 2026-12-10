@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   DEFAULT_SITE_CONFIG,
   type ExportFormat,
@@ -40,9 +40,10 @@ import {
   type NewPageBlockDraft
 } from "@core/project";
 import { extractMessageTitle } from "@core/bundle";
-import { LONG_TASK_BUDGET_MS, yieldToMain } from "@core/yield";
+import type { StudioImportResult } from "@core/project-export";
+import { yieldToMain } from "@core/yield";
 import { exportProjectAsync, exportSourcesPackAsync, triggerStudioDownload } from "../loaders/exporter";
-import { buildAssetUrlMap, importStudioFile } from "../loaders/importer";
+import { buildAssetUrlMap, importStudioFile, prepareImportedProject } from "../loaders/importer";
 import { exportStaticSiteZipAsync, publishStaticSiteAsync, resolveSitePreviewUrl } from "../loaders/site-publisher";
 import {
   approvePairRequest,
@@ -66,7 +67,7 @@ import {
   type PendingPairRequest,
   type SitePublishStatus
 } from "../storage/studio-db";
-import type { StudioRoute } from "../router";
+import { formatStudioHash, type StudioRoute } from "../router";
 import type { ProjectSourceOptions } from "../components/ProjectSourcePicker";
 
 export type QuickInitTarget = { projectId: string; initialSourceIds?: string[] };
@@ -77,6 +78,18 @@ export type StatusBanner = {
   message: string;
   actionLabel?: string;
   onAction?: () => void;
+};
+
+export type ImportProgress =
+  | { phase: "parsing"; fileName: string; parsed: number; total: number }
+  | { phase: "saving" };
+
+type ImportFailure = { file: File; message: string };
+
+export type ImportReport = {
+  succeeded: number;
+  sourceIds: string[];
+  failures: ImportFailure[];
 };
 
 export function firstPageId(project?: StudioProject | null): string | null {
@@ -124,8 +137,29 @@ export function useStudioStore(
   // Feedback, pairing & remote auth
   const [error, setError] = useState("");
   const [statusBanner, setStatusBanner] = useState<StatusBanner | null>(null);
+  const [importProgress, setImportProgress] = useState<ImportProgress | null>(null);
+  const [importReport, setImportReport] = useState<ImportReport | null>(null);
   const [pendingPairs, setPendingPairs] = useState<PendingPairRequest[]>([]);
   const [needsRemoteToken, setNeedsRemoteToken] = useState(false);
+  const importRunning = useRef(false);
+  const currentRoute = useRef(route);
+  const sourcesRef = useRef(sourcesMap);
+  const sourceWrites = useRef<Promise<unknown>>(Promise.resolve());
+
+  useLayoutEffect(() => {
+    currentRoute.current = route;
+  }, [route]);
+
+  const writeSources = useCallback(<T,>(write: () => Promise<T>): Promise<T> => {
+    const result = sourceWrites.current.then(write);
+    sourceWrites.current = result.catch(() => undefined);
+    return result;
+  }, []);
+
+  const replaceSources = useCallback((next: Record<string, SourceConversation>) => {
+    sourcesRef.current = next;
+    setSourcesMap(next);
+  }, []);
 
   // Debounced project persistence tracking
   const projectsRef = useRef<StudioProject[]>([]);
@@ -247,11 +281,12 @@ export function useStudioStore(
   }, [scheduleProjectSave]);
 
   const loadSnapshotFromBackend = useCallback(async (initial = false) => {
+    const sourcesBeforeLoad = sourcesRef.current;
     try {
       const snap = await loadStudioSnapshot();
       setNeedsRemoteToken(false);
       const srcRecord = Object.fromEntries(snap.sources.map((s) => [s.id, s]));
-      setSourcesMap(srcRecord);
+      if (sourcesBeforeLoad === sourcesRef.current) replaceSources(srcRecord);
       setProjects((prev) => {
         // Preserve any locally dirty projects in flight
         if (!initial && dirtyProjectIdsRef.current.size > 0) {
@@ -284,7 +319,7 @@ export function useStudioStore(
     } finally {
       if (initial) setDbReady(true);
     }
-  }, []);
+  }, [replaceSources]);
 
   useEffect(() => {
     void loadSnapshotFromBackend(true);
@@ -509,85 +544,123 @@ export function useStudioStore(
     flashBanner("项目已删除");
   }, [lastActiveProjectId, closeProjectTab, flashBanner]);
 
-  const handleFiles = useCallback(async (fileList: FileList | File[]) => {
+  const saveImportedSources = useCallback((incoming: SourceConversation[]) => writeSources(async () => {
+    if (!incoming.length) return [];
+    let merged = sourcesRef.current;
+    const ids = new Set<string>();
+    for (const source of incoming) {
+      const result = mergeSourceIntoRecord(merged, source);
+      merged = result.sources;
+      ids.add(result.resolvedId);
+    }
+    const saved = await saveSourcesToDb(Array.from(ids, (id) => merged[id]!));
+    replaceSources({ ...sourcesRef.current, ...Object.fromEntries(saved.map((source) => [source.id, source])) });
+    return saved.map((source) => source.id);
+  }), [replaceSources, writeSources]);
+
+  const handleFiles = useCallback(async (fileList: FileList | File[], previous?: ImportReport) => {
     const files = Array.from(fileList);
-    if (!files.length) return;
+    const firstFile = files[0];
+    if (!firstFile || importRunning.current) return;
+    importRunning.current = true;
+    const startingRoute = currentRoute.current;
+    const wasEmpty = Object.keys(sourcesRef.current).length === 0;
     setError("");
+    setStatusBanner(null);
+    setImportReport(null);
+    setImportProgress({ phase: "parsing", fileName: firstFile.name, parsed: 0, total: files.length });
+
+    const failures: ImportFailure[] = [];
+    const parsedFiles: { file: File; result: StudioImportResult }[] = [];
+    const sourceIds = new Set(previous?.sourceIds);
+    let succeeded = previous?.succeeded ?? 0;
+    let lastImportedProject: StudioProject | undefined;
 
     try {
-      let nextSourcesMap = { ...sourcesMap };
-      const addedSources: SourceConversation[] = [];
-      let importedProject: StudioProject | null = null;
-
-      let deadline = performance.now() + LONG_TASK_BUDGET_MS;
+      await yieldToMain();
       for (const file of files) {
-        const result = await importStudioFile(file);
-        for (const src of result.sources) {
-          const merged = mergeSourceIntoRecord(nextSourcesMap, src);
-          nextSourcesMap = merged.sources;
-          const resolved = nextSourcesMap[merged.resolvedId];
-          if (resolved) addedSources.push(resolved);
-        }
-        if (result.kind === "project") {
-          importedProject = result.project;
-        }
-        if (performance.now() >= deadline) {
-          await yieldToMain();
-          deadline = performance.now() + LONG_TASK_BUDGET_MS;
-        }
-      }
-
-      if (addedSources.length > 0) {
-        const saved = await saveSourcesToDb(addedSources).catch(() => addedSources);
-        const updatedMap = { ...nextSourcesMap };
-        for (const s of saved) updatedMap[s.id] = s;
-        setSourcesMap(updatedMap);
-      }
-
-      if (importedProject) {
-        const proj = importedProject;
-        await saveProjectToDb(proj).catch(() => undefined);
-        const nextList = [proj, ...projectsRef.current.filter((p) => p.id !== proj.id)]
-          .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-        projectsRef.current = nextList;
-        setProjects(nextList);
-        setOpenProjectIds((prev) => (prev.includes(proj.id) ? prev : [...prev, proj.id]));
-        setLastProjectsTab(proj.id);
-        setLastActiveProjectIdState(proj.id);
-        setLastActiveProjectId(proj.id);
-        setActivePageIdByProject((prev) => ({ ...prev, [proj.id]: firstPageId(proj) }));
-        navigate({ view: "editor", projectId: proj.id });
-        flashBanner(`已导入项目《${proj.title}》（同时同步 ${addedSources.length} 个会话至素材库）`);
-      } else if (addedSources.length > 0) {
-        const addedIds = addedSources.map((s) => s.id);
-        if (route.view === "editor" && activeProject) {
-          setRightPanelMode("insert-sources");
-          flashBanner(
-            `已将 ${addedSources.length} 个会话存入全局素材库`,
-            "生成到当前项目",
-            () => {
-              setQuickInitTarget({ projectId: activeProject.id, initialSourceIds: addedIds });
-              setStatusBanner(null);
-            }
-          );
-        } else {
-          if (route.view === "sources") {
-            navigate({ view: "sources", sourceId: addedIds[0] }, { replace: true });
+        setImportProgress({ phase: "parsing", fileName: file.name, parsed: parsedFiles.length, total: files.length });
+        try {
+          const result = await importStudioFile(file);
+          if (result.kind === "sources" && result.sources.length === 0) {
+            throw new Error("文件中没有可导入的会话");
           }
-          flashBanner(
-            `已导入 ${addedSources.length} 个会话到全局素材库`,
-            "立即创建项目",
-            () => {
-              navigate({ view: "create-project", sourceIds: addedIds });
-              setStatusBanner(null);
-            }
-          );
+          parsedFiles.push({ file, result });
+        } catch (reason) {
+          const message = reason instanceof SyntaxError
+            ? "JSON 格式不正确"
+            : reason instanceof Error ? reason.message : "无法解析文件";
+          failures.push({ file, message });
         }
       }
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "导入失败，请确认文件为导出的 .zip 或 .json");
+
+      if (parsedFiles.length) {
+        setImportProgress({ phase: "saving" });
+        await yieldToMain();
+      }
+      for (const { file, result } of parsedFiles) {
+        try {
+          const project = result.kind === "project" ? await prepareImportedProject(result) : undefined;
+          for (const id of await saveImportedSources(result.sources)) sourceIds.add(id);
+          if (project) {
+            await saveProjectRevision(project);
+            const nextProjects = [project, ...projectsRef.current.filter((existing) => existing.id !== project.id)]
+              .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+            projectsRef.current = nextProjects;
+            setProjects(nextProjects);
+            setActivePageIdByProject((prev) => ({ ...prev, [project.id]: firstPageId(project) }));
+            lastImportedProject = project;
+          }
+          succeeded += 1;
+        } catch (reason) {
+          const message = reason instanceof StudioUnauthorizedError ? reason.message : "未能保存到 Studio，请重试。";
+          failures.push({ file, message });
+        }
+      }
+
+      const importedIds = [...sourceIds];
+      const latestRoute = currentRoute.current;
+      const viewImportedSources = () => {
+        navigate({ view: "sources", sourceId: importedIds[0] });
+        setStatusBanner(null);
+      };
+
+      if (wasEmpty && latestRoute.view === "sources" && !latestRoute.sourceId && importedIds[0]) {
+        navigate({ view: "sources", sourceId: importedIds[0] }, { replace: true });
+      }
+
+      if (failures.length) {
+        setImportReport({ succeeded, sourceIds: importedIds, failures });
+        if (latestRoute.view !== "sources") {
+          flashBanner(`已导入 ${succeeded} 个文件，${failures.length} 个失败`, "查看导入结果", viewImportedSources);
+        }
+      } else if (lastImportedProject) {
+        const project = lastImportedProject;
+        if (formatStudioHash(latestRoute) === formatStudioHash(startingRoute)) openProjectInEditor(project.id);
+        flashBanner(`已导入项目《${project.title}》`, "打开项目", () => {
+          openProjectInEditor(project.id);
+          setStatusBanner(null);
+        });
+      } else if (latestRoute.view === "editor" && startingRoute.view === "editor"
+        && latestRoute.projectId === startingRoute.projectId && importedIds.length) {
+        const projectId = latestRoute.projectId;
+        setRightPanelMode("insert-sources");
+        flashBanner(`已导入 ${importedIds.length} 个会话`, "生成到当前项目", () => {
+          setQuickInitTarget({ projectId, initialSourceIds: importedIds });
+          setStatusBanner(null);
+        });
+      } else {
+        flashBanner(`已导入 ${importedIds.length} 个会话`, "查看导入结果", viewImportedSources);
+      }
+    } finally {
+      importRunning.current = false;
+      setImportProgress(null);
     }
-  }, [sourcesMap, route.view, activeProject, navigate, flashBanner]);
+  }, [flashBanner, navigate, openProjectInEditor, saveImportedSources, saveProjectRevision]);
+
+  const retryFailedImports = useCallback(() => {
+    if (importReport) return handleFiles(importReport.failures.map(({ file }) => file), importReport);
+  }, [handleFiles, importReport]);
 
   const handleQuickInitConfirm = useCallback(async (
     selectedSources: SourceConversation[],
@@ -619,16 +692,16 @@ export function useStudioStore(
   }, [quickInitTarget, projects, mutateProject, navigate, flashBanner]);
 
   const handleDeleteSource = useCallback(async (sourceId: string) => {
-    await deleteSourceFromDb(sourceId).catch(() => undefined);
-    setSourcesMap((prev) => {
-      const { [sourceId]: _removed, ...rest } = prev;
-      return rest;
+    await writeSources(async () => {
+      await deleteSourceFromDb(sourceId).catch(() => undefined);
+      const { [sourceId]: _removed, ...rest } = sourcesRef.current;
+      replaceSources(rest);
     });
     if (route.view === "sources" && route.sourceId === sourceId) {
       navigate({ view: "sources" }, { replace: true });
     }
     flashBanner("已从全局素材库移除该会话");
-  }, [route, navigate, flashBanner]);
+  }, [route, navigate, flashBanner, replaceSources, writeSources]);
 
   const handleExportProject = useCallback((projectId: string, format: ExportFormat, settings: ExportSettings) => {
     const target = projects.find((p) => p.id === projectId);
@@ -887,6 +960,8 @@ export function useStudioStore(
     needsRemoteToken,
     error,
     statusBanner,
+    importProgress,
+    importReport,
     backendMode: getStudioBackendMode(),
     studioHealth: getStudioHealth(),
     savedRemoteToken: getStudioAuthToken(),
@@ -921,6 +996,8 @@ export function useStudioStore(
     handleRenameProject,
     handleDeleteProject,
     handleFiles,
+    retryFailedImports,
+    dismissImportReport: () => setImportReport(null),
     handleQuickInitConfirm,
     handleDeleteSource,
     handleExportProject,

@@ -1,14 +1,13 @@
 import { useMemo, useState } from "react";
-import { Download, FileText, FolderKanban, LayoutGrid, List, MoreHorizontal, Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { Download, FileText, FolderKanban, MoreHorizontal, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import type { StudioProject } from "@core/contracts";
-import { countProjectStats } from "@core/project";
+import { Badge } from "@refolio/ui/components/badge";
 import { Button } from "@refolio/ui/components/button";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger
 } from "@refolio/ui/components/dropdown-menu";
 import { Input } from "@refolio/ui/components/input";
 import { NativeSelect, NativeSelectOption } from "@refolio/ui/components/native-select";
-import { ToggleGroup, ToggleGroupItem } from "@refolio/ui/components/toggle-group";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { ProjectMark } from "../components/ProjectMark";
 import { cn } from "../lib/utils";
@@ -23,7 +22,6 @@ type ProjectsViewProps = {
 };
 
 type StatusFilter = "all" | "published" | "draft";
-type ViewMode = "grid" | "list";
 
 function formatRelativeDate(iso: string): string {
   const date = new Date(iso);
@@ -38,9 +36,7 @@ function formatRelativeDate(iso: string): string {
 export function ProjectsView({ projects, onOpenProject, onCreateNewProject, onEditProjectDetails, onDeleteProject, onExportProject }: ProjectsViewProps) {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
-  const [viewMode, setViewMode] = useState<ViewMode>("grid");
   const [pendingDelete, setPendingDelete] = useState<StudioProject | null>(null);
-  const isGrid = viewMode === "grid";
 
   const filteredProjects = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -52,21 +48,22 @@ export function ProjectsView({ projects, onOpenProject, onCreateNewProject, onEd
     });
   }, [projects, search, statusFilter]);
 
+  const createProjectButton = (
+    <Button type="button" onClick={onCreateNewProject}>
+      <Plus data-icon="inline-start" aria-hidden="true" />
+      新建项目
+    </Button>
+  );
+
   return (
     <div className="studio-scroll-region min-h-0 flex-1 overflow-y-auto bg-background px-4 py-6 sm:px-7">
-      <div className="mx-auto flex max-w-(--studio-page-width) flex-col gap-5">
-        <header className="flex flex-wrap items-center justify-between gap-3">
+      <div className="@container mx-auto flex max-w-(--studio-page-width) flex-col gap-4">
+        <header className="flex flex-col gap-4">
           <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">全部项目</h1>
-          <Button onClick={onCreateNewProject}>
-            <Plus data-icon="inline-start" aria-hidden="true" />
-            新建项目
-          </Button>
-        </header>
 
-        {projects.length > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex min-w-0 flex-[1_1_20rem] flex-wrap items-center gap-2">
-              <search className="relative min-w-0 max-w-xs flex-[1_1_12rem]">
+          {projects.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <search className="relative min-w-0 basis-full @lg:max-w-xs @lg:flex-[1_1_12rem]">
                 <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
                 <Input
                   type="search"
@@ -89,31 +86,17 @@ export function ProjectsView({ projects, onOpenProject, onCreateNewProject, onEd
                 <NativeSelectOption value="published">已发布</NativeSelectOption>
                 <NativeSelectOption value="draft">草稿</NativeSelectOption>
               </NativeSelect>
+              <div className="ms-auto">{createProjectButton}</div>
             </div>
-            <ToggleGroup
-              spacing={0}
-              variant="outline"
-              value={[viewMode]}
-              aria-label="切换视图布局"
-              onValueChange={([value]) => {
-                if (value === "grid" || value === "list") setViewMode(value);
-              }}
-            >
-              <ToggleGroupItem value="grid" aria-label="网格视图" title="网格视图">
-                <LayoutGrid aria-hidden="true" />
-              </ToggleGroupItem>
-              <ToggleGroupItem value="list" aria-label="列表视图" title="列表视图">
-                <List aria-hidden="true" />
-              </ToggleGroupItem>
-            </ToggleGroup>
-          </div>
-        )}
+          )}
+        </header>
 
         {projects.length === 0 ? (
           <section className="flex flex-col items-center gap-3 rounded-xl border border-(--studio-chrome-border) px-4 py-14 text-center">
             <FolderKanban className="size-7 text-muted-foreground" strokeWidth={1.5} aria-hidden="true" />
             <h2 className="text-lg font-semibold tracking-tight">还没有项目</h2>
             <p className="text-sm text-muted-foreground">新建空白项目，或从素材库生成目录与页面。</p>
+            <div className="mt-1">{createProjectButton}</div>
           </section>
         ) : filteredProjects.length === 0 ? (
           <div className="flex flex-col items-center gap-3 py-12 text-sm text-muted-foreground">
@@ -121,42 +104,36 @@ export function ProjectsView({ projects, onOpenProject, onCreateNewProject, onEd
             <Button variant="outline" size="sm" onClick={() => { setSearch(""); setStatusFilter("all"); }}>清除筛选</Button>
           </div>
         ) : (
-          <div className={isGrid ? "studio-project-grid" : "divide-y divide-(--studio-chrome-border) border-y border-(--studio-chrome-border)"}>
+          <div className="studio-project-grid">
             {filteredProjects.map((project) => {
               const title = project.title || "未命名项目";
-              const { pages } = countProjectStats(project);
               const updated = formatRelativeDate(project.updatedAt);
+              const isPublished = project.publishStatus === "published";
               return (
                 <article
                   key={project.id}
-                  className={cn(
-                    "relative min-w-0 transition-colors focus-within:ring-2 focus-within:ring-ring/50",
-                    isGrid
-                      ? "flex min-h-32 flex-col gap-3 rounded-xl border border-(--studio-chrome-border) bg-card p-4 hover:border-input hover:bg-muted/30"
-                      : "flex flex-wrap items-center gap-x-3 gap-y-1.5 px-2 py-2.5 hover:bg-muted/50"
-                  )}
+                  className="relative flex min-h-26 min-w-0 flex-col gap-2.5 rounded-xl border border-(--studio-chrome-border) bg-card p-4 transition-colors hover:border-input hover:bg-muted/30 motion-reduce:transition-none"
                 >
-                  <div className={cn("flex min-w-0 items-center gap-2.5", isGrid ? "pe-7" : "flex-[1_1_11rem]")}>
-                    <ProjectMark title={title} logo={project.logo} className={isGrid ? "size-9" : "size-7 rounded-md text-xs"} />
-                    <h2 className={cn("min-w-0 font-semibold", isGrid ? "text-base" : "text-sm")}>
+                  <div className="flex min-w-0 items-center gap-2.5 pe-8">
+                    <ProjectMark title={title} logo={project.logo} className="size-9" />
+                    <h2 className="min-w-0 text-base font-semibold">
                       <button
                         type="button"
                         onClick={() => onOpenProject(project.id)}
-                        className="line-clamp-2 cursor-pointer text-left break-anywhere outline-none after:absolute after:inset-0 after:content-['']"
+                        className="line-clamp-2 cursor-pointer break-anywhere text-start outline-none after:absolute after:inset-0 after:rounded-xl after:content-[''] focus-visible:after:outline-2 focus-visible:after:outline-foreground"
                       >
                         {title}
                       </button>
                     </h2>
                   </div>
-                  {isGrid && project.description?.trim() && (
+                  {project.description?.trim() && (
                     <p className="line-clamp-2 text-sm text-muted-foreground">{project.description}</p>
                   )}
-                  <div className={cn(
-                    "flex min-w-0 items-center gap-3 text-xs text-muted-foreground tabular-nums",
-                    isGrid ? "mt-auto justify-between" : "shrink-0"
-                  )}>
-                    <span>{pages} 页{updated && " · " + updated}</span>
-                    <span>{project.publishStatus === "published" ? "已发布" : "草稿"}</span>
+                  <div className="mt-auto flex min-w-0 items-center gap-3">
+                    {updated && <time dateTime={project.updatedAt} className="text-xs text-muted-foreground tabular-nums">{updated}</time>}
+                    <Badge variant="secondary" className={cn("ms-auto", isPublished && "studio-project-status-published")}>
+                      {isPublished ? "已发布" : "草稿"}
+                    </Badge>
                   </div>
                   <DropdownMenu>
                     <DropdownMenuTrigger render={
@@ -164,7 +141,7 @@ export function ProjectsView({ projects, onOpenProject, onCreateNewProject, onEd
                         variant="ghost"
                         size="icon-sm"
                         aria-label={"更多操作 " + title}
-                        className={cn("z-10", isGrid ? "absolute top-3 end-3" : "relative ms-auto")}
+                        className="absolute end-3 top-3 z-10 cursor-pointer text-muted-foreground focus-visible:ring-foreground motion-reduce:transition-none"
                       />
                     }>
                       <MoreHorizontal aria-hidden="true" />
