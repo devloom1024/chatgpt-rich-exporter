@@ -7,10 +7,12 @@ export const SITE_THEME_CSS = `
   color-scheme: light dark;
   --site-bg: light-dark(#ffffff, #15181c);
   --site-bg-subtle: light-dark(#f4f5f6, #0f1114);
+  --site-sidebar-bg: light-dark(#fafbfc, #121519);
   --site-surface: light-dark(#ffffff, #1b1f25);
   --site-surface-hover: light-dark(#eef1f3, #22262e);
   --site-border: light-dark(rgba(22, 25, 29, 0.08), rgba(236, 239, 244, 0.09));
   --site-border-strong: light-dark(rgba(22, 25, 29, 0.16), rgba(236, 239, 244, 0.18));
+  --site-scrollbar-thumb: light-dark(#8b949e, #76808d);
   --site-text: light-dark(#16191d, #eceff4);
   --site-text-secondary: light-dark(#4b5563, #a3adb9);
   --site-text-muted: light-dark(#64707d, #838e9b);
@@ -24,6 +26,7 @@ export const SITE_THEME_CSS = `
   --site-font-sans: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
   --site-font-display: var(--site-font-sans);
   --site-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  --site-heading-weight: 750;
   --site-header-h: 54px;
   --site-reader-nav-h: 0px;
   --site-content-width: 760px;
@@ -47,19 +50,46 @@ export const SITE_THEME_CSS = `
 [data-site-theme="editorial"] {
   --site-bg: light-dark(#faf8f4, #141311);
   --site-bg-subtle: light-dark(#f3efe7, #1a1815);
+  --site-sidebar-bg: var(--site-bg);
   --site-surface: light-dark(#fdfcf9, #1d1b17);
   --site-surface-hover: light-dark(#ece6db, #26231e);
   --site-border: light-dark(rgba(54, 46, 36, 0.10), rgba(242, 236, 224, 0.10));
+  --site-border-strong: light-dark(rgba(54, 46, 36, 0.18), rgba(242, 236, 224, 0.18));
+  --site-scrollbar-thumb: light-dark(#877d70, #8a8173);
   --site-text: light-dark(#1e1b17, #f1ece2);
   --site-text-secondary: light-dark(#564e44, #bab1a3);
   --site-text-muted: light-dark(#786f62, #918779);
   --site-code-bg: light-dark(#f2eee6, #181613);
   --site-font-display: "Songti SC", "Noto Serif SC", Georgia, Cambria, "Times New Roman", serif;
+  --site-heading-weight: 700;
   --site-content-width: 720px;
   --site-prose-size: 16px;
   --site-prose-leading: 1.9;
-  --site-sidebar-w: 232px;
-  --site-toc-w: 208px;
+  --site-sidebar-w: 236px;
+  --site-toc-w: 212px;
+  --site-radius: 6px;
+}
+
+/* Bridge DIL interactive tokens to active site theme & custom theme overrides */
+:root[data-site-theme] {
+  --dil-bg: var(--site-bg);
+  --dil-card-bg: var(--site-surface);
+  --dil-surface: var(--site-bg-subtle);
+  --dil-surface-2: var(--site-bg-subtle);
+  --dil-surface-3: var(--site-surface-hover);
+  --dil-hover: var(--site-surface-hover);
+  --dil-text: var(--site-text);
+  --dil-title: var(--site-text);
+  --dil-muted: var(--site-text-secondary);
+  --dil-subtle: var(--site-text-muted);
+  --dil-border: var(--site-border);
+  --dil-border-strong: var(--site-border-strong);
+  --dil-primary-bg: var(--site-accent);
+  --dil-primary-fg: var(--site-accent-fg);
+  --dil-accent: var(--site-accent);
+  --dil-accent-bg: var(--site-accent-soft);
+  --dil-accent-border: color-mix(in srgb, var(--site-accent) 45%, transparent);
+  --dil-accent-fg: var(--site-accent);
 }
 
 *, *::before, *::after {
@@ -71,8 +101,28 @@ html {
   scroll-padding-top: calc(var(--site-header-h) + var(--site-reader-nav-h) + 16px);
   background: var(--site-bg);
   color: var(--site-text);
+  accent-color: var(--site-accent);
+  scrollbar-width: thin;
+  scrollbar-color: var(--site-scrollbar-thumb) var(--site-bg);
   font-family: var(--site-font-sans);
   -webkit-font-smoothing: antialiased;
+}
+
+@supports not (scrollbar-color: auto) {
+  html {
+    scrollbar-width: auto;
+  }
+  html::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  html::-webkit-scrollbar-track {
+    background: var(--site-bg);
+  }
+  html::-webkit-scrollbar-thumb {
+    background: var(--site-scrollbar-thumb);
+    border-radius: 999px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -88,6 +138,9 @@ html {
 body {
   margin: 0;
   min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
   background: var(--site-bg);
   color: var(--site-text);
   line-height: 1.72;
@@ -318,25 +371,52 @@ a {
 
 /* ---------- Portal / Home ---------- */
 .site-home-main {
+  flex: 1 0 auto;
+  width: 100%;
   max-width: 1104px;
   margin: 0 auto;
-  padding: 36px var(--site-page-gutter) 64px;
+  padding: 40px var(--site-page-gutter) 64px;
 }
 
 .site-course-home {
-  max-width: var(--site-layout-width);
-  display: grid;
-  grid-template-columns: var(--site-sidebar-w) minmax(0, 1fr);
-  align-items: start;
-  padding: 0;
+  max-width: 960px;
+  padding: 32px var(--site-page-gutter) 72px;
 }
 
 .site-course-main {
   min-width: 0;
   width: 100%;
-  max-width: calc(var(--site-content-width) + 2 * var(--site-page-gutter));
-  padding: 32px var(--site-page-gutter) 72px;
+  max-width: var(--site-content-width);
   margin-inline: auto;
+}
+
+.site-course-nav {
+  margin-bottom: 20px;
+}
+
+.site-course-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--site-text-muted);
+  text-decoration: none;
+  transition: color 0.15s ease;
+}
+
+.site-course-back:hover {
+  color: var(--site-accent);
+}
+
+.site-course-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--site-text-muted);
 }
 
 .site-outline-section:target h2 {
@@ -378,7 +458,7 @@ a {
   margin: 0;
   font-family: var(--site-font-display);
   font-size: clamp(28px, 4vw, 40px);
-  font-weight: 800;
+  font-weight: var(--site-heading-weight);
   line-height: 1.18;
   letter-spacing: -0.025em;
 }
@@ -421,8 +501,12 @@ a {
 
 .site-project-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+  gap: 14px;
+}
+
+.site-project-grid:has(> .site-project-card:only-child) > .site-project-card {
+  max-width: 520px;
 }
 
 .site-project-card {
@@ -573,6 +657,8 @@ a {
 
 /* ---------- 3-Column Tutorial Reader ---------- */
 .site-reader-shell {
+  flex: 1 0 auto;
+  width: 100%;
   max-width: var(--site-layout-width);
   margin: 0 auto;
   display: grid;
@@ -588,11 +674,14 @@ a {
 .site-sidebar {
   position: sticky;
   top: calc(var(--site-header-h) + var(--site-reader-nav-h));
+  height: calc(100vh - var(--site-header-h) - var(--site-reader-nav-h));
   height: calc(100dvh - var(--site-header-h) - var(--site-reader-nav-h));
   overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
   border-right: 1px solid var(--site-border);
-  padding: 20px 16px 36px;
-  background: var(--site-bg);
+  padding: 24px 16px 36px;
+  background: var(--site-sidebar-bg);
 }
 
 .site-sidebar-project {
@@ -678,7 +767,7 @@ summary.site-sidebar-group-title {
 
 .site-article-wrap {
   min-width: 0;
-  padding: 32px var(--site-page-gutter) 72px;
+  padding: 28px var(--site-page-gutter) 72px;
 }
 
 .site-article {
@@ -714,7 +803,7 @@ summary.site-sidebar-group-title {
   margin: 0;
   font-family: var(--site-font-display);
   font-size: clamp(24px, 3.2vw, 34px);
-  font-weight: 800;
+  font-weight: var(--site-heading-weight);
   line-height: 1.25;
   letter-spacing: -0.02em;
   overflow-wrap: anywhere;
@@ -872,6 +961,7 @@ h3.site-heading {
   margin: 0;
   padding: 14px 16px;
   overflow-x: auto;
+  overflow-y: hidden;
   font-family: var(--site-font-mono);
   font-size: 13px;
   line-height: 1.62;
@@ -914,6 +1004,7 @@ h3.site-heading {
 
 .site-table-wrap {
   overflow-x: auto;
+  overflow-y: hidden;
   border: 1px solid var(--site-border);
   border-radius: var(--site-radius);
 }
@@ -935,6 +1026,12 @@ h3.site-heading {
 .site-table th {
   background: var(--site-bg-subtle);
   font-weight: 600;
+  word-break: keep-all;
+}
+
+.site-table th:first-child,
+.site-table td:first-child {
+  min-width: 6.5em;
 }
 
 .site-table tbody tr:last-child td {
@@ -943,8 +1040,13 @@ h3.site-heading {
 
 .site-math-block {
   overflow-x: auto;
-  padding: 10px 4px;
+  overflow-y: hidden;
+  padding: 8px 4px;
   text-align: center;
+}
+
+.site-math-block .katex-display {
+  margin: 0;
 }
 
 .site-figure,
@@ -1009,6 +1111,7 @@ h3.site-heading {
 
 .site-svg-inner {
   overflow-x: auto;
+  overflow-y: hidden;
   display: flex;
   justify-content: center;
 }
@@ -1018,36 +1121,24 @@ h3.site-heading {
   height: auto;
 }
 
-/* ---------- DIL Interactive Island ---------- */
-.site-dil-card {
-  border: 1px solid var(--site-border);
-  border-radius: 14px;
-  background: var(--site-surface);
-  overflow: hidden;
+/* ---------- DIL Interactive Island (Borderless Embed) ---------- */
+.site-dil-embed {
+  min-width: 0;
 }
 
-.site-dil-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 9px 14px;
-  border-bottom: 1px solid var(--site-border);
-  background: var(--site-bg-subtle);
-  font-size: 12.5px;
-  font-weight: 600;
-}
-
-.site-dil-badge {
-  font-size: 11px;
-  font-weight: 500;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--site-accent-soft);
-  color: var(--site-accent);
+.site-dil-embed .dil-root {
+  font-family: var(--site-font-sans);
 }
 
 .site-dil-island {
-  padding: 14px 16px;
+  min-width: 0;
+}
+
+.site-dil-fallback {
+  padding: 12px 14px;
+  border: 1px dashed var(--site-border);
+  border-radius: var(--site-radius);
+  background: var(--site-bg-subtle);
 }
 
 /* ---------- Prev/Next & Attribution ---------- */
@@ -1106,9 +1197,17 @@ h3.site-heading {
   position: sticky;
   top: var(--site-header-h);
   height: calc(100vh - var(--site-header-h));
+  height: calc(100dvh - var(--site-header-h));
   overflow-y: auto;
-  padding: 24px 16px;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  padding: 28px 16px 40px;
   font-size: 12.5px;
+}
+
+.site-sidebar::-webkit-scrollbar,
+.site-toc::-webkit-scrollbar {
+  display: none;
 }
 
 .site-toc-title {
@@ -1325,6 +1424,10 @@ dialog.site-dialog::backdrop {
   border-block-start: 1px solid var(--site-border-strong);
 }
 
+[data-site-theme="editorial"] .site-project-grid:has(> .site-project-card:only-child) > .site-project-card {
+  max-width: none;
+}
+
 [data-site-theme="editorial"] .site-project-card {
   flex-direction: row;
   align-items: start;
@@ -1343,6 +1446,7 @@ dialog.site-dialog::backdrop {
 
 [data-site-theme="editorial"] .site-project-card h2 {
   font-size: 22px;
+  font-weight: 700;
 }
 
 [data-site-theme="editorial"] .site-project-meta {
@@ -1360,7 +1464,50 @@ dialog.site-dialog::backdrop {
 }
 
 [data-site-theme="editorial"] .site-prose > .site-block + .site-block {
-  margin-block-start: 26px;
+  margin-block-start: 20px;
+}
+
+/* Bookish academic rules & understated chrome for Editorial */
+[data-site-theme="editorial"] .site-blockquote {
+  border-left: 2px solid var(--site-accent);
+  background: transparent;
+  border-radius: 0;
+  padding: 4px 0 4px 16px;
+}
+
+[data-site-theme="editorial"] .site-table-wrap {
+  border: 0;
+  border-top: 1.5px solid var(--site-border-strong);
+  border-bottom: 1.5px solid var(--site-border-strong);
+  border-radius: 0;
+}
+
+[data-site-theme="editorial"] .site-table th {
+  background: transparent;
+  border-bottom: 1px solid var(--site-border-strong);
+}
+
+[data-site-theme="editorial"] .site-pager-card {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 10px 4px;
+}
+
+[data-site-theme="editorial"] .site-pager-card:hover .site-pager-title {
+  color: var(--site-accent);
+}
+
+[data-site-theme="editorial"] .site-dil-embed .dil-card {
+  border-radius: 12px;
+}
+
+@media (max-width: 640px) {
+  .site-table th,
+  .site-table td {
+    padding: 8px 10px;
+    font-size: 13.5px;
+  }
 }
 
 @media (max-width: 540px) {
@@ -1399,9 +1546,6 @@ dialog.site-dialog::backdrop {
 @media (max-width: 860px) {
   html:has(.site-reader-actions) {
     --site-reader-nav-h: 45px;
-  }
-  .site-course-home {
-    grid-template-columns: minmax(0, 1fr);
   }
   .site-reader-shell,
   .site-reader-shell:is(.has-outline, :has(> .site-toc)) {

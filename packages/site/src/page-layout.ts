@@ -23,8 +23,8 @@ export const SITE_TEMPLATE_STARTERS = {
   {{content}}
 </main>`,
   project: `<main class="site-home-main site-course-home">
-  {{navigation}}
   <div class="site-course-main">
+    {{navigation}}
     {{heading}}
     {{content}}
   </div>

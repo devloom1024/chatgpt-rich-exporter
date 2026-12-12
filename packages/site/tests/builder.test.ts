@@ -192,7 +192,7 @@ describe("packages/site 静态教程站编译器", () => {
     const path = themed.manifest.projects[0]!.firstPagePath!;
     const home = readDoc(themed, "index.html");
     expect(home.querySelector("main.custom-home .custom-index > .site-project-grid + .site-tag-bar")).not.toBeNull();
-    expect(home.querySelector(".site-project-grid a")?.getAttribute("href")).toBe("./physics-guide/index.html");
+    expect(home.querySelector(".site-project-grid a")?.getAttribute("href")).toBe(relativeHref("index.html", path));
     const index = readDoc(themed, "physics-guide/index.html");
     expect(index.querySelector(".custom-project > header .site-project-nav")).not.toBeNull();
     expect(index.querySelector(".site-project-cta")?.getAttribute("href")).toBe(relativeHref("physics-guide/index.html", path));
@@ -214,7 +214,8 @@ describe("packages/site 静态教程站编译器", () => {
     expect(singleHome.querySelector(".site-project-nav")).toBeNull();
     expect(singleHome.querySelector(".custom-project")).toBeNull();
     const singleArticle = readDoc(single, single.manifest.projects[0]!.firstPagePath!);
-    expect(singleArticle.querySelector(".site-breadcrumbs a")?.getAttribute("href")).toBe("../../index.html");
+    expect(singleArticle.querySelector(".site-breadcrumbs")).toBeNull();
+    expect(singleArticle.querySelector(".site-sidebar-home")).toBeNull();
     expect(singleArticle.querySelector(".site-sidebar-project")?.getAttribute("href")).toBe("../index.html");
     expect(singleArticle.querySelector(".site-brand")?.getAttribute("href")).toBe("../../index.html");
   });
@@ -302,19 +303,21 @@ describe("packages/site 静态教程站编译器", () => {
     expect(homeHtml).toContain('data-site-theme="editorial"');
     expect(homeHtml).toContain("初中物理互动教程");
     const homeDoc = new DOMParser().parseFromString(homeHtml!, "text/html");
-    expect(homeDoc.querySelector(".site-project-card")?.getAttribute("href")).toBe("./physics-guide/index.html");
+    const page1Path = "physics-guide/第一章-电流与电路/电流的形成.html";
+    expect(homeDoc.querySelector(".site-project-card")?.getAttribute("href")).toBe(relativeHref("index.html", page1Path));
     const projectDoc = new DOMParser().parseFromString(fileMap.get("physics-guide/index.html")!, "text/html");
-    expect(projectDoc.querySelector(".site-sidebar-project")?.getAttribute("aria-current")).toBe("page");
-    expect(projectDoc.querySelector("#site-nav-drawer .site-project-nav")).not.toBeNull();
+    expect(projectDoc.querySelector(".site-sidebar")).toBeNull();
+    expect(projectDoc.querySelector(".site-course-back")?.getAttribute("href")).toBe("../index.html");
+    expect(projectDoc.querySelector(".site-course-stats")?.textContent).toContain("1 章");
     expect(projectDoc.querySelector(".site-outline-section h2")?.textContent).toBe("第一章 电流与电路");
     expect(projectDoc.body.textContent).not.toContain("未完成草稿页");
 
-    // Theme accent applied in CSS
+    // Theme accent & DIL token bridge applied in CSS
     expect(fileMap.get("assets/site.css")).toContain("--site-accent: #2563eb");
     expect(fileMap.get("assets/site.css")).toContain("--dil-text: light-dark(#0d0d0d, #ededed);");
+    expect(fileMap.get("assets/site.css")).toContain("--dil-card-bg: var(--site-surface);");
 
     // First tutorial page content checks
-    const page1Path = "physics-guide/第一章-电流与电路/电流的形成.html";
     const page1Html = fileMap.get(page1Path)!;
     expect(page1Html).toBeDefined();
     expect(page1Html).not.toContain("这段隐藏内容不应出现在静态网页中");
@@ -330,6 +333,9 @@ describe("packages/site 静态教程站编译器", () => {
     expect(page1Html).toContain("site-callout-tip");
     expect(page1Html).toContain(`../../assets/media/${sampleHash}.png`);
     expect(page1Html).toContain('data-lightbox-src="../../assets/media/');
+    expect(page1Html).toContain('class="site-block site-dil-embed"');
+    expect(page1Html).not.toContain('class="site-dil-head"');
+    expect(page1Html).not.toContain('class="site-dil-badge"');
     expect(page1Html).toContain('data-dil-island-id="b-dil"');
     expect(page1Html).toContain("拖动滑块观察电流表读数变化");
     // SVG sanitized
@@ -344,8 +350,9 @@ describe("packages/site 静态教程站编译器", () => {
     expect(searchIndex).toHaveLength(2);
     expect(searchIndex[0]!.headings).toContainEqual({ id: "核心定义", text: "核心定义", level: 2 });
     const pageDoc = new DOMParser().parseFromString(page1Html, "text/html");
-    const titles = (doc: Document) => Array.from(doc.querySelectorAll(".site-sidebar .site-sidebar-link"), (a) => a.textContent);
-    expect(titles(pageDoc)).toEqual(titles(projectDoc));
+    const outlineTitles = Array.from(projectDoc.querySelectorAll(".site-outline-list a span:first-child"), (span) => span.textContent);
+    const sidebarTitles = Array.from(pageDoc.querySelectorAll(".site-sidebar .site-sidebar-link"), (a) => a.textContent);
+    expect(sidebarTitles).toEqual(outlineTitles);
     expect(pageDoc.querySelector('.site-sidebar-link[aria-current="page"]')?.textContent).toBe("电流的形成");
 
     // Sitemap & RSS
@@ -384,9 +391,32 @@ describe("packages/site 静态教程站编译器", () => {
     expect(entry).toMatch(/欧姆定律实验\.html$/);
     const overview = selected.files.find((file) => file.path === "physics-guide/index.html")!;
     expect(overview.content).toContain(`href="${relativeHref(overview.path, entry)}">开始阅读`);
+    const home = selected.files.find((file) => file.path === "index.html")!;
+    expect(home.content).toContain(`href="${relativeHref("index.html", entry)}"`);
     for (const missing of ["page-draft", "deleted"]) {
       expect(compile(missing).manifest.projects[0]!.firstPagePath).toMatch(/电流的形成\.html$/);
     }
+  });
+
+  it("deduplicates leading page title heading and preserves hyphens in TOC headings", () => {
+    const project = makeSampleProject();
+    const page = project.sections[0]!.pages[0]!;
+    page.title = "第 23 讲：并联电阻与分流";
+    page.blocks = [
+      {
+        id: "b-lead",
+        kind: "markdown",
+        markdown: "# 第 23 讲：并联电阻与分流\n\n## 十一、ESP32-C3 电源分析\n\n正文说明。"
+      }
+    ];
+    const result = buildStaticSite({ config: DEFAULT_SITE_CONFIG, projects: [project], sources: {} });
+    const pagePath = result.manifest.projects[0]!.firstPagePath!;
+    const pageHtml = String(result.files.find((entry) => entry.path === pagePath)?.content);
+    const doc = new DOMParser().parseFromString(pageHtml, "text/html");
+    const proseHeadings = Array.from(doc.querySelectorAll(".site-prose .site-heading"), (h) => h.textContent?.replace(/#$/, "").trim());
+    expect(proseHeadings).toEqual(["十一、ESP32-C3 电源分析"]);
+    const tocTexts = Array.from(doc.querySelectorAll(".site-toc .site-toc-link"), (a) => a.textContent);
+    expect(tocTexts).toEqual(["十一、ESP32-C3 电源分析"]);
   });
 
   it("indexes full published text and links semantic DIL headings to stable fallback anchors", () => {

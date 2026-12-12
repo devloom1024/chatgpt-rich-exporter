@@ -257,9 +257,11 @@ function initReaderDrawers(): void {
 function initTocScrollspy(): void {
   const links = Array.from(document.querySelectorAll<HTMLAnchorElement>(".site-toc-nav a[href^='#']"));
   if (links.length === 0) return;
+  const desktopToc = document.querySelector<HTMLElement>(".site-toc");
   const hashes = [...new Set(links.map((link) => link.hash))];
   const header = document.querySelector(".site-header");
   let frame = 0;
+  let lastActiveId = "";
   const update = () => {
     frame = 0;
     const boundary = (header?.getBoundingClientRect().bottom || 0) + 36;
@@ -273,9 +275,27 @@ function initTocScrollspy(): void {
       activeId = heading.id;
       closest = top;
     }
+    let desktopActiveLink: HTMLAnchorElement | null = null;
     for (const link of links) {
-      const active = link.getAttribute("href") === `#${activeId}`;
+      const active = Boolean(activeId) && link.getAttribute("href") === `#${activeId}`;
       link.setAttribute("aria-current", active ? "location" : "false");
+      if (active && desktopToc?.contains(link)) {
+        desktopActiveLink = link;
+      }
+    }
+    if (desktopToc && desktopActiveLink && activeId !== lastActiveId) {
+      lastActiveId = activeId;
+      const containerRect = desktopToc.getBoundingClientRect();
+      const linkRect = desktopActiveLink.getBoundingClientRect();
+      const margin = 48;
+      if (linkRect.top < containerRect.top + margin || linkRect.bottom > containerRect.bottom - margin) {
+        const targetTop = desktopToc.scrollTop + (linkRect.top - containerRect.top) - containerRect.height * 0.35;
+        const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+        desktopToc.scrollTo({
+          top: Math.max(0, targetTop),
+          behavior: reducedMotion ? "auto" : "smooth"
+        });
+      }
     }
   };
   const schedule = () => {
