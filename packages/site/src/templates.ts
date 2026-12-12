@@ -1,6 +1,7 @@
 import type { SiteConfig } from "@core/contracts";
 import { escapeHtml, escapeXml, joinPublicUrl, relativeHref } from "./slug";
 import type { CompiledSitePage, CompiledSiteProject } from "./types";
+import type { CompiledSiteTemplate } from "./page-layout";
 import { getSelectedSiteTheme, getThemeImagePath } from "./theme";
 
 const FOUC_SCHEME_SCRIPT = `<script>try{var s=localStorage.getItem("refolio-site-color-scheme");if(s==="light"||s==="dark")document.querySelector('meta[name="color-scheme"]').content=s;}catch(e){}</script>`;
@@ -183,34 +184,48 @@ function renderProjectOutlineSections(project: CompiledSiteProject, fromPath: st
   ].join("\n");
 }
 
-function renderCourseHomeBody(config: SiteConfig, project: CompiledSiteProject, fromPath: string): string {
+function renderCourseHomeBody(
+  config: SiteConfig,
+  project: CompiledSiteProject,
+  fromPath: string,
+  template?: CompiledSiteTemplate
+): string {
   const description = project.description || config.description;
-  return [
-    `<main class="site-home-main site-course-home">`,
-    `  <nav class="site-chapter-index" aria-label="课程目录">`,
-    `    <p class="site-chapter-index-title">课程目录</p>`,
-    `    <ul>`,
-    ...project.sections.map((section) => `      <li><a href="#chapter-${escapeHtml(section.slug)}">${escapeHtml(section.title)}</a></li>`),
-    `    </ul>`,
-    `  </nav>`,
-    `  <div class="site-course-main">`,
-    `    <section class="site-hero">`,
+  const navigation = [
+    `<nav class="site-chapter-index" aria-label="课程目录">`,
+    `  <p class="site-chapter-index-title">课程目录</p>`,
+    `  <ul>`,
+    ...project.sections.map((section) => `    <li><a href="#chapter-${escapeHtml(section.slug)}">${escapeHtml(section.title)}</a></li>`),
+    `  </ul>`,
+    `</nav>`
+  ].join("\n");
+  const heading = [
+    `<section class="site-hero">`,
     renderThemeImage(config, fromPath, "cover"),
-    `      <div class="site-project-heading">${renderProjectMark(project, fromPath)}<h1>${escapeHtml(project.title)}</h1></div>`,
-    description ? `      <p class="site-hero-desc">${escapeHtml(description)}</p>` : "",
-    project.tags.length ? `      <div class="site-card-tags">${project.tags.map((tag) => `<span class="site-mini-tag">${escapeHtml(tag)}</span>`).join("")}</div>` : "",
-    project.firstPagePath ? `      <a class="site-project-cta" href="${relativeHref(fromPath, project.firstPagePath)}">开始阅读</a>` : "",
-    `    </section>`,
-    renderProjectOutlineSections(project, fromPath),
+    `  <div class="site-project-heading">${renderProjectMark(project, fromPath)}<h1>${escapeHtml(project.title)}</h1></div>`,
+    description ? `  <p class="site-hero-desc">${escapeHtml(description)}</p>` : "",
+    project.tags.length ? `  <div class="site-card-tags">${project.tags.map((tag) => `<span class="site-mini-tag">${escapeHtml(tag)}</span>`).join("")}</div>` : "",
+    project.firstPagePath ? `  <a class="site-project-cta" href="${relativeHref(fromPath, project.firstPagePath)}">开始阅读</a>` : "",
+    `</section>`
+  ].filter(Boolean).join("\n");
+  const content = renderProjectOutlineSections(project, fromPath);
+
+  return template ? template({ navigation, heading, content }) : [
+    `<main class="site-home-main site-course-home">`,
+    navigation,
+    `  <div class="site-course-main">`,
+    heading,
+    content,
     `  </div>`,
     `</main>`
-  ].filter(Boolean).join("\n");
+  ].join("\n");
 }
 
 export function renderHomeHtml(
   config: SiteConfig,
   projects: CompiledSiteProject[],
-  singleProjectMode: boolean
+  singleProjectMode: boolean,
+  template?: CompiledSiteTemplate
 ): string {
   const fromPath = "index.html";
 
@@ -221,7 +236,7 @@ export function renderHomeHtml(
       description: project.description || config.description,
       fromPath,
       config,
-      body: renderCourseHomeBody(config, project, fromPath)
+      body: renderCourseHomeBody(config, project, fromPath, template)
     });
   }
 
@@ -260,17 +275,19 @@ export function renderHomeHtml(
       }).join("\n")
     : `<div class="site-outline-section"><p>暂无已发布的教程项目。请在 Refolio Studio 中将项目设为「已发布」后重新编译。</p></div>`;
 
-  const body = [
-    `<main class="site-home-main">`,
-    `  <section class="site-hero">`,
+  const heading = [
+    `<section class="site-hero">`,
     renderThemeImage(config, fromPath, "cover"),
-    `    <h1>${escapeHtml(config.title)}</h1>`,
-    config.description ? `    <p class="site-hero-desc">${escapeHtml(config.description)}</p>` : "",
-    `  </section>`,
+    `  <h1>${escapeHtml(config.title)}</h1>`,
+    config.description ? `  <p class="site-hero-desc">${escapeHtml(config.description)}</p>` : "",
+    `</section>`
+  ].filter(Boolean).join("\n");
+  const content = `<section class="site-project-grid" aria-label="教程项目列表">\n${cards}\n</section>`;
+  const body = template ? template({ heading, navigation: tagBar, content }) : [
+    `<main class="site-home-main">`,
+    heading,
     tagBar,
-    `  <section class="site-project-grid" aria-label="教程项目列表">`,
-    cards,
-    `  </section>`,
+    content,
     `</main>`
   ].filter(Boolean).join("\n");
 
@@ -285,7 +302,8 @@ export function renderHomeHtml(
 
 export function renderProjectIndexHtml(
   config: SiteConfig,
-  project: CompiledSiteProject
+  project: CompiledSiteProject,
+  template?: CompiledSiteTemplate
 ): string {
   const fromPath = project.indexPath;
   return renderHtmlDocument({
@@ -293,7 +311,7 @@ export function renderProjectIndexHtml(
     description: project.description || `${project.title} 教程目录`,
     fromPath,
     config,
-    body: renderCourseHomeBody(config, project, fromPath)
+    body: renderCourseHomeBody(config, project, fromPath, template)
   });
 }
 
@@ -303,9 +321,7 @@ function renderSidebarNav(
   allProjects: CompiledSiteProject[],
   singleProjectMode: boolean
 ): string {
-  const projectHref = singleProjectMode
-    ? relativeHref(currentPagePath, "index.html")
-    : relativeHref(currentPagePath, project.indexPath);
+  const projectHref = relativeHref(currentPagePath, project.indexPath);
 
   const switcher = !singleProjectMode && allProjects.length > 1
     ? [
@@ -347,6 +363,7 @@ export function renderPageHtml(params: {
   page: CompiledSitePage;
   prevPage?: CompiledSitePage;
   nextPage?: CompiledSitePage;
+  template?: CompiledSiteTemplate;
 }): string {
   const { config, project, allProjects, singleProjectMode, page, prevPage, nextPage } = params;
   const fromPath = page.path;
@@ -391,40 +408,42 @@ export function renderPageHtml(params: {
       ].join("\n")
     : "";
 
-  const projectCrumbHref = singleProjectMode
-    ? relativeHref(fromPath, "index.html")
-    : relativeHref(fromPath, project.indexPath);
+  const projectCrumbHref = relativeHref(fromPath, project.indexPath);
 
-  const body = [
-    `<div class="site-reader-shell${tocHtml ? " has-outline" : ""}">`,
-    `  <aside class="site-sidebar" aria-label="课程目录">`,
-    sidebarInner,
-    `  </aside>`,
-    `  <main class="site-article-wrap">`,
-    `    <article class="site-article">`,
-    `      <nav class="site-breadcrumbs" aria-label="面包屑">`,
-    !singleProjectMode ? `        <a href="${relativeHref(fromPath, "index.html")}">${escapeHtml(config.title)}</a><span aria-hidden="true">/</span>` : "",
-    `        <a href="${projectCrumbHref}">${escapeHtml(project.title)}</a>`,
-    `        <span aria-hidden="true">/</span>`,
-    `        <span>${escapeHtml(page.sectionTitle)}</span>`,
-    `      </nav>`,
-    `      <header class="site-article-header">`,
-    `        <h1>${escapeHtml(page.title)}</h1>`,
-    page.summary ? `        <p class="site-article-summary">${escapeHtml(page.summary)}</p>` : "",
-    `        <div class="site-article-meta">`,
-    `          <span>预计阅读 ${page.readingMinutes} 分钟</span>`,
-    `        </div>`,
-    `      </header>`,
-    `      <div class="site-prose">`,
-    page.html,
-    `      </div>`,
-    attributionHtml,
-    pagerHtml,
-    `    </article>`,
-    `  </main>`,
-    tocHtml,
-    `</div>`
+  const course = `<aside class="site-sidebar" aria-label="课程目录">\n${sidebarInner}\n</aside>`;
+  const breadcrumbs = [
+    `<nav class="site-breadcrumbs" aria-label="面包屑">`,
+    !singleProjectMode ? `  <a href="${relativeHref(fromPath, "index.html")}">${escapeHtml(config.title)}</a><span aria-hidden="true">/</span>` : "",
+    `  <a href="${projectCrumbHref}">${escapeHtml(project.title)}</a>`,
+    `  <span aria-hidden="true">/</span>`,
+    `  <span>${escapeHtml(page.sectionTitle)}</span>`,
+    `</nav>`
   ].filter(Boolean).join("\n");
+  const heading = [
+    `<header class="site-article-header">`,
+    `  <h1>${escapeHtml(page.title)}</h1>`,
+    page.summary ? `  <p class="site-article-summary">${escapeHtml(page.summary)}</p>` : "",
+    `  <div class="site-article-meta"><span>预计阅读 ${page.readingMinutes} 分钟</span></div>`,
+    `</header>`
+  ].filter(Boolean).join("\n");
+  const content = `<div class="site-prose">\n${page.html}\n</div>`;
+  const body = params.template
+    ? params.template({ course, breadcrumbs, heading, content, attribution: attributionHtml, pager: pagerHtml, outline: tocHtml })
+    : [
+      `<div class="site-reader-shell${tocHtml ? " has-outline" : ""}">`,
+      course,
+      `  <main class="site-article-wrap">`,
+      `    <article class="site-article">`,
+      breadcrumbs,
+      heading,
+      content,
+      attributionHtml,
+      pagerHtml,
+      `    </article>`,
+      `  </main>`,
+      tocHtml,
+      `</div>`
+    ].filter(Boolean).join("\n");
 
   return renderHtmlDocument({
     title: `${page.title} · ${project.title}`,

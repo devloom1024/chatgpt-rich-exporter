@@ -1,5 +1,6 @@
-import type { SiteConfig, SiteThemeImage, SiteThemePack } from "@core/contracts";
+import type { SiteConfig, SitePageTemplates, SiteThemeImage, SiteThemePack } from "@core/contracts";
 import { normalizeAccentColor } from "./slug";
+import { SITE_TEMPLATE_PAGES, SITE_TEMPLATE_FIELDS, compileSiteTemplates } from "./page-layout";
 
 export const MAX_THEME_FILE_BYTES = 1_048_576;
 export const MAX_THEME_IMAGE_BYTES = 300_000;
@@ -90,6 +91,17 @@ export function parseSiteThemePack(value: unknown): SiteThemePack {
   if (css !== undefined && (typeof css !== "string" || css.length > MAX_THEME_CSS_LENGTH)) throw new Error("自定义 CSS 不能超过 50,000 个字符");
   const tokens = input.tokens === undefined ? undefined : requireRecord(input.tokens, "主题样式格式无效");
 
+  const templates: SitePageTemplates = {};
+  if (input.templates !== undefined) {
+    const layouts = requireRecord(input.templates, "页面模板格式无效");
+    for (const page of SITE_TEMPLATE_PAGES) {
+      if (layouts[page] === undefined) continue;
+      if (typeof layouts[page] !== "string") throw new Error(`${SITE_TEMPLATE_FIELDS[page].label}模板应为 HTML 文本`);
+      templates[page] = layouts[page].trim();
+    }
+    compileSiteTemplates(templates);
+  }
+
   return {
     version: 1,
     id,
@@ -104,6 +116,7 @@ export function parseSiteThemePack(value: unknown): SiteThemePack {
       pageGutter: optionalInteger(tokens.pageGutter, 20, 72, "页面间距")
     },
     css,
+    templates: Object.keys(templates).length ? templates : undefined,
     logo: optionalImage(input.logo, "站点 Logo"),
     cover: optionalImage(input.cover, "首页封面")
   };

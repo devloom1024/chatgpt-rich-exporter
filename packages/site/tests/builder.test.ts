@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_SITE_CONFIG, type SourceConversation, type StudioProject } from "@core/contracts";
-import { buildStaticSite, parseSiteThemePack, relativeHref, slugify } from "../src";
+import { buildStaticSite, compileSiteTemplate, parseSiteThemePack, relativeHref, SITE_TEMPLATE_STARTERS, slugify } from "../src";
 
 const sampleHash = "a".repeat(64);
 
@@ -168,6 +168,67 @@ describe("packages/site 静态教程站编译器", () => {
     expect(() => parseSiteThemePack({ ...pack, tokens: { fontFamily: "serif; }" } })).toThrow("字体");
     expect(() => parseSiteThemePack({ ...pack, logo: { mime: "image/png", base64: "PGh0bWw+" } })).toThrow("Logo");
     expect(() => parseSiteThemePack({ ...pack, version: 2 })).toThrow("版本");
+  });
+
+  it("renders each configured page template and keeps links, search and reader components", () => {
+    const project = makeSampleProject();
+    const sibling = makeSampleProject({ id: "another", slug: "second", title: "另一门课", tags: ["第二门"] });
+    const inputs = { projects: [project, sibling], sources: {} };
+    const original = buildStaticSite({ ...inputs, config: DEFAULT_SITE_CONFIG });
+    const custom = parseSiteThemePack({
+      version: 1, id: "custom", name: "自定义布局", preset: "minimal",
+      templates: {
+        home: '<main class="custom-home">{{heading}}<section class="custom-index">{{content}}{{navigation}}</section></main>',
+        project: '<main class="custom-project"><header>{{navigation}}</header>{{heading}}{{content}}</main>',
+        article: SITE_TEMPLATE_STARTERS.article.replace('<article class="site-article">', '<article class="site-article custom-reader">')
+      }
+    });
+    const config = { ...DEFAULT_SITE_CONFIG, themeId: custom.id, customThemes: [custom] };
+    const themed = buildStaticSite({ ...inputs, config });
+    const file = (result: typeof themed, path: string) => String(result.files.find((entry) => entry.path === path)?.content);
+    const readDoc = (result: typeof themed, path: string) => new DOMParser().parseFromString(file(result, path), "text/html");
+    const path = themed.manifest.projects[0]!.firstPagePath!;
+    const home = readDoc(themed, "index.html");
+    expect(home.querySelector("main.custom-home .custom-index > .site-project-grid + .site-tag-bar")).not.toBeNull();
+    expect(home.querySelector(".site-project-grid a")?.getAttribute("href")).toBe("./physics-guide/index.html");
+    const index = readDoc(themed, "physics-guide/index.html");
+    expect(index.querySelector(".custom-project > header .site-chapter-index")).not.toBeNull();
+    expect(index.querySelector(".site-project-cta")?.getAttribute("href")).toBe(relativeHref("physics-guide/index.html", path));
+    const article = readDoc(themed, path);
+    expect(article.querySelectorAll("main")).toHaveLength(1);
+    expect(article.querySelector(".custom-reader .site-prose [data-dil-island-id]")).not.toBeNull();
+    expect(article.querySelector(".custom-reader .site-heading[id]")).not.toBeNull();
+    expect(article.querySelector(".custom-reader .site-pager a")).not.toBeNull();
+    expect(article.querySelector("#site-outline-drawer .site-toc-link")).not.toBeNull();
+    expect(article.querySelector("#site-search-dialog")).not.toBeNull();
+    expect(themed.manifest.projects.map((entry) => entry.firstPagePath)).toEqual(
+      original.manifest.projects.map((entry) => entry.firstPagePath)
+    );
+    expect(file(themed, "search-index.json")).toBe(file(original, "search-index.json"));
+
+    const single = buildStaticSite({ config, projects: [project], sources: {} });
+    const singleHome = readDoc(single, "index.html");
+    expect(singleHome.querySelector(".custom-home .site-chapter-index")).not.toBeNull();
+    expect(singleHome.querySelector(".custom-home .site-outline-sections")).not.toBeNull();
+    expect(singleHome.querySelector(".custom-project")).toBeNull();
+    const singleArticle = readDoc(single, single.manifest.projects[0]!.firstPagePath!);
+    expect(singleArticle.querySelector(".site-breadcrumbs a")?.getAttribute("href")).toBe("../index.html");
+    expect(singleArticle.querySelector(".site-sidebar-project")?.getAttribute("href")).toBe("../index.html");
+    expect(singleArticle.querySelector(".site-brand")?.getAttribute("href")).toBe("../../index.html");
+  });
+
+  it("validates template fragments and escapes authored text and attributes", () => {
+    const home = SITE_TEMPLATE_STARTERS.home;
+    expect(() => compileSiteTemplate("home", home.replace("{{content}}", ""))).toThrow("缺少 {{content}}");
+    expect(() => compileSiteTemplate("home", home.replace("{{content}}", "{{heading}}{{content}}"))).toThrow("只能出现一次");
+    expect(() => compileSiteTemplate("home", home.replace("{{content}}", "<p>{{content}}</p>"))).toThrow("块级容器");
+    expect(() => compileSiteTemplate("home", home.replace("{{content}}", "{{unknown}}"))).toThrow("不支持占位符");
+    expect(() => compileSiteTemplate("home", home.replace("</main>", ""))).toThrow("闭合标签");
+    expect(() => compileSiteTemplate("home", home.replace("</main>", "<script>console.log(1)</script></main>"))).toThrow("不支持 <script>");
+    expect(() => compileSiteTemplate("home", home.replace("{{content}}", '<div onclick="console.log(1)">{{content}}</div>'))).toThrow("不支持 onclick 属性");
+    expect(() => compileSiteTemplate("article", SITE_TEMPLATE_STARTERS.article.replace("  {{course}}", "").replace("{{heading}}", "{{heading}}{{course}}"))).toThrow("<main> 外");
+    const render = compileSiteTemplate("home", home.replace("{{heading}}", '<p aria-label="a &quot; b">&lt;strong&gt;</p>{{heading}}'));
+    expect(render({ heading: "<h1>Title</h1>" })).toContain('<p aria-label="a &quot; b">&lt;strong&gt;</p><h1>Title</h1>');
   });
 
   it("slugify 与 relativeHref 支持中英文路径和可重定位相对链接", () => {

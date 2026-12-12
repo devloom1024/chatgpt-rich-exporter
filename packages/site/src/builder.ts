@@ -9,6 +9,7 @@ import {
 } from "@core/contracts";
 import { collectAssetsForProject, getProjectLogoAsset } from "@core/project";
 import { SITE_RUNTIME_JS } from "./generated-site-runtime";
+import { compileSiteTemplates } from "./page-layout";
 import { renderPageBlocksToHtml } from "./render-blocks";
 import { normalizeAccentColor, normalizeBasePath, relativeHref, uniqueSlug } from "./slug";
 import { buildSiteCss } from "./styles";
@@ -157,6 +158,7 @@ export function buildStaticSite(input: SiteBuildInput): SiteBuildResult {
   const publishedAt = input.publishedAt || new Date().toISOString();
   const selectedTheme = getSelectedSiteTheme(input.config);
   const themePack = selectedTheme ? parseSiteThemePack(selectedTheme) : undefined;
+  const templates = compileSiteTemplates(themePack?.templates);
   const config: SiteConfig = {
     ...DEFAULT_SITE_CONFIG,
     ...input.config,
@@ -277,7 +279,7 @@ export function buildStaticSite(input: SiteBuildInput): SiteBuildResult {
   files.push({
     path: "index.html",
     mime: "text/html;charset=utf-8",
-    content: renderHomeHtml(config, compiledProjects, singleProjectMode)
+    content: renderHomeHtml(config, compiledProjects, singleProjectMode, templates.home)
   });
   files.push({
     path: "404.html",
@@ -290,7 +292,7 @@ export function buildStaticSite(input: SiteBuildInput): SiteBuildResult {
     files.push({
       path: project.indexPath,
       mime: "text/html;charset=utf-8",
-      content: renderProjectIndexHtml(config, project)
+      content: renderProjectIndexHtml(config, project, templates.project)
     });
 
     const flatPages = project.sections.flatMap((sec) => sec.pages);
@@ -303,6 +305,7 @@ export function buildStaticSite(input: SiteBuildInput): SiteBuildResult {
           project,
           allProjects: compiledProjects,
           singleProjectMode,
+          template: templates.article,
           page,
           prevPage: idx > 0 ? flatPages[idx - 1] : undefined,
           nextPage: idx < flatPages.length - 1 ? flatPages[idx + 1] : undefined

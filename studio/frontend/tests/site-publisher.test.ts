@@ -36,6 +36,7 @@ describe("Studio 静态站点发布器", () => {
     const theme: SiteThemePack = {
       version: 1, id: "notes", name: "实验笔记", preset: "editorial",
       css: ".site-hero h1 { color: #3649a0; }",
+      templates: { home: '<main class="site-home-main zip-layout">{{navigation}}{{heading}}{{content}}</main>' },
       cover: {
         mime: "image/png",
         base64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/uoAAAAAASUVORK5CYII="
@@ -59,6 +60,7 @@ describe("Studio 静态站点发布器", () => {
     expect(files["search-index.json"]).toBeDefined();
     const home = strFromU8(files["index.html"]!);
     expect(home).toContain("前端工程化教程");
+    expect(home).toContain('class="site-home-main zip-layout"');
     expect(home).toContain('href="./assets/theme.css"');
     expect(home).toContain('src="./assets/theme-cover.png"');
     expect(files["assets/theme-cover.png"]!.byteLength).toBeGreaterThan(0);

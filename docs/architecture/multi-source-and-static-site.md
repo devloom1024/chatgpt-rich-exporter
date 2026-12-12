@@ -215,3 +215,27 @@ site-dist/
 - `tokens.text` 也支持浅色和深色配色。`fontFamily` 使用设备上已安装的字体，其他字体可通过自定义 CSS 内嵌。
 - `logo` 和 `cover` 由 Studio 从图片生成，格式为 `{ "mime": "image/png", "base64": "…" }`。图片支持 PNG、JPEG、WebP、GIF、AVIF，每张最多 300 KB，主题包最多 1 MB。
 - 自定义 CSS 加载在预设样式之后。主题图片随静态站点一起导出，站点链接、搜索索引和互动组件继续由编译器生成。
+
+### 页面模板
+
+在自定义主题下打开「页面模板」，选择站点首页、项目目录或阅读页，再从示例 HTML 开始修改。右侧草稿预览从站点首页打开，可通过站内链接进入正文，再从正文的课程链接进入项目目录。主题包中的 `templates` 可单独提供 `home`、`project` 和 `article`，省略某个字段会使用该页的内置布局。单项目站点的根目录同样使用 `home`，项目自身的目录 URL 使用 `project`。
+
+```json
+{
+  "version": 1,
+  "id": "catalog-first",
+  "name": "目录优先",
+  "preset": "minimal",
+  "templates": {
+    "home": "<main class=\"site-home-main catalog-first\">{{heading}}<section>{{content}}{{navigation}}</section></main>"
+  },
+  "css": ".catalog-first .site-hero { margin-bottom: 1.5rem; }"
+}
+```
+
+| 页面 | 占位符 |
+| --- | --- |
+| `home`、`project` | `{{heading}}` 为标题、封面与介绍。 `{{navigation}}` 为站点标签或章节索引。 `{{content}}` 为项目列表或课节列表。 |
+| `article` | `{{breadcrumbs}}`、`{{heading}}`、`{{content}}`、`{{attribution}}`、`{{pager}}` 放在 `<main>` 内。 `{{course}}` 和 `{{outline}}` 放在 `<main>` 外。 |
+
+保留一个 `<main>` 并使用每个占位符一次。模板支持常用的布局和文本标签，属性可用 `class` 和 `aria-label`。用主题的自定义 CSS 设置网格和响应式规则。占位符展开为 Refolio 生成的组件，移动端目录、搜索和互动正文随页面一并发布。

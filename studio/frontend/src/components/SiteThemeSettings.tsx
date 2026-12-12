@@ -7,6 +7,7 @@ import { Input } from "@refolio/ui/components/input";
 import { NativeSelect, NativeSelectOption } from "@refolio/ui/components/native-select";
 import { Textarea } from "@refolio/ui/components/textarea";
 import { triggerStudioDownload } from "../loaders/exporter";
+import { SiteTemplateEditor } from "./SiteTemplateEditor";
 
 const PRESETS = { minimal: "现代文档", editorial: "书册专栏" };
 const DEFAULT_ACCENT = "#1e6b5a";
@@ -186,6 +187,14 @@ export function SiteThemeSettings({ config, onChange, disabled }: {
               <NativeSelectOption value="editorial">{PRESETS.editorial}</NativeSelectOption>
             </NativeSelect>
           </label>
+          <SiteTemplateEditor key={theme.id} templates={theme.templates} onChange={(page, source) => {
+            updateTheme((current) => {
+              const templates = { ...current.templates };
+              if (source === undefined) delete templates[page];
+              else templates[page] = source;
+              return { ...current, templates: Object.keys(templates).length ? templates : undefined };
+            });
+          }} />
           <label className="flex flex-col gap-1.5 text-xs">字体
             <Input value={tokens.fontFamily || ""} maxLength={60} placeholder="跟随基础主题" onChange={(event) => {
               changeTokens({ fontFamily: event.target.value });

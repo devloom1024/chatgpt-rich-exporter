@@ -4,31 +4,69 @@ import { loadSitePreviewAsset } from "../storage/studio-db";
 
 export const SITE_PREVIEW_ORIGIN = "https://refolio-preview.invalid";
 
+// Publication metadata gets fresh timestamps even when the reader has not changed.
+const publicationFiles = new Set(["site-manifest.json", "sitemap.xml", "rss.xml"]);
+
+export function hasSameSitePreview(previous: SiteBuildResult, next: SiteBuildResult): boolean {
+  if (previous.files.length !== next.files.length
+      || JSON.stringify(previous.diskAssetRefs) !== JSON.stringify(next.diskAssetRefs)) return false;
+  const nextFiles = new Map(next.files.map((file) => [file.path, file]));
+  return previous.files.every((file) => {
+    const other = nextFiles.get(file.path);
+    if (!other || other.mime !== file.mime) return false;
+    if (publicationFiles.has(file.path) || file.content === other.content) return true;
+    const { content } = other;
+    return typeof file.content !== "string" && typeof content !== "string"
+      && file.content.length === content.length && file.content.every((byte, index) => content[index] === byte);
+  });
+}
+
 function installPreviewNavigation() {
+  const { previewUrl, previewHash, previewId } = document.documentElement.dataset;
+  if (!previewUrl || !previewId) return;
+
+  function jumpToHash(hash: string) {
+    try {
+      const target = document.getElementById(decodeURIComponent(hash.slice(1)));
+      if (location.hash !== hash) location.hash = hash;
+      target?.scrollIntoView({ block: "start", behavior: "instant" });
+    } catch {
+      // A malformed fragment has no target.
+    }
+  }
+
   document.addEventListener("click", (event) => {
-    if (!(event.target instanceof Element)) return;
+    if (!(event.target instanceof Element) || event.defaultPrevented) return;
     const href = event.target.closest("a")?.getAttribute("href");
-    if (!href || event.defaultPrevented) return;
+    if (!href) return;
     event.preventDefault();
 
     if (href.startsWith("#")) {
-      location.hash = href;
+      jumpToHash(href);
       return;
     }
 
     try {
-      const base = document.documentElement.dataset.previewUrl;
+      const base = new URL(previewUrl);
       const url = new URL(href, base);
-      if (url.origin === new URL(base || "").origin) {
-        parent.postMessage({ type: "refolio-site-preview", path: decodeURIComponent(url.pathname.slice(1)), hash: url.hash }, "*");
+      if (url.origin === base.origin) {
+        parent.postMessage({
+          type: "refolio-site-preview",
+          id: previewId,
+          action: "navigate",
+          path: decodeURIComponent(url.pathname.slice(1)),
+          hash: url.hash
+        }, "*");
       }
     } catch {
-      // Links pointing outside the generated site stay inside the draft preview.
+      // Only generated site pages are navigable within the draft.
     }
   });
 
-  const initialHash = document.documentElement.dataset.previewHash;
-  if (initialHash) location.hash = initialHash;
+  document.addEventListener("DOMContentLoaded", () => {
+    if (previewHash) jumpToHash(previewHash);
+    parent.postMessage({ type: "refolio-site-preview", id: previewId, action: "ready" }, "*");
+  }, { once: true });
 }
 
 function escapeClosingTag(text: string, tag: "script" | "style"): string {
@@ -39,6 +77,7 @@ export async function makeSitePreviewDocument(
   result: SiteBuildResult,
   path: string,
   hash: string,
+  previewId: string,
   signal: AbortSignal,
   createObjectUrl: (blob: Blob) => string
 ): Promise<string> {
@@ -84,6 +123,7 @@ export async function makeSitePreviewDocument(
   const doc = new DOMParser().parseFromString(html, "text/html");
   doc.documentElement.dataset.previewUrl = base.href;
   doc.documentElement.dataset.previewHash = hash;
+  doc.documentElement.dataset.previewId = previewId;
   const nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
   const csp = doc.createElement("meta");
   csp.httpEquiv = "Content-Security-Policy";
@@ -91,6 +131,7 @@ export async function makeSitePreviewDocument(
   doc.head.prepend(csp);
   // Draft frames have an opaque origin and use the reader's in-memory color setting.
   for (const script of doc.head.querySelectorAll("script:not([src])")) script.remove();
+  doc.querySelector("[data-search-input]")?.removeAttribute("autofocus");
 
   for (const link of doc.querySelectorAll('link[rel="stylesheet"]')) {
     const content = files.get(getPath(link.getAttribute("href") || "") || "")?.content;
@@ -106,13 +147,14 @@ export async function makeSitePreviewDocument(
     const content = files.get(src)?.content;
     if (typeof content !== "string") continue;
     const inline = doc.createElement("script");
-    inline.nonce = nonce;
+    // A nonce set as a property can disappear when serializing the inert document.
+    inline.setAttribute("nonce", nonce);
     inline.textContent = escapeClosingTag(content, "script");
     script.replaceWith(inline);
   }
 
   const bridge = doc.createElement("script");
-  bridge.nonce = nonce;
+  bridge.setAttribute("nonce", nonce);
   bridge.textContent = `(${installPreviewNavigation.toString()})();`;
   doc.body.append(bridge);
 

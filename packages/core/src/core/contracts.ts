@@ -327,6 +327,9 @@ export type SiteThemeImage = {
   base64: string;
 };
 
+export type SiteTemplatePage = "home" | "project" | "article";
+export type SitePageTemplates = Partial<Record<SiteTemplatePage, string>>;
+
 export type SiteThemePack = {
   version: 1;
   id: string;
@@ -341,6 +344,7 @@ export type SiteThemePack = {
     pageGutter?: number;
   };
   css?: string;
+  templates?: SitePageTemplates;
   logo?: SiteThemeImage;
   cover?: SiteThemeImage;
 };

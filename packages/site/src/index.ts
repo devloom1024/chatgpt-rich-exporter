@@ -5,3 +5,4 @@ export * from "./styles";
 export * from "./templates";
 export * from "./builder";
 export * from "./theme";
+export * from "./page-layout";

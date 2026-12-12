@@ -603,7 +603,7 @@ a {
   align-items: start;
 }
 
-.site-reader-shell.has-outline {
+.site-reader-shell:is(.has-outline, :has(> .site-toc)) {
   grid-template-columns: var(--site-sidebar-w) minmax(0, 1fr) var(--site-toc-w);
 }
 
@@ -1302,7 +1302,7 @@ dialog.site-dialog::backdrop {
   html:has(.site-reader-actions [aria-controls="site-outline-drawer"]) {
     --site-reader-nav-h: 45px;
   }
-  .site-reader-shell.has-outline {
+  .site-reader-shell:is(.has-outline, :has(> .site-toc)) {
     grid-template-columns: var(--site-sidebar-w) minmax(0, 1fr);
   }
   .site-toc {
@@ -1341,7 +1341,7 @@ dialog.site-dialog::backdrop {
     flex-wrap: wrap;
   }
   .site-reader-shell,
-  .site-reader-shell.has-outline {
+  .site-reader-shell:is(.has-outline, :has(> .site-toc)) {
     grid-template-columns: minmax(0, 1fr);
   }
   .site-sidebar,
