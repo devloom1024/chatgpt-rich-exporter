@@ -173,7 +173,6 @@ export function buildStaticSite(input: SiteBuildInput): SiteBuildResult {
   const activeProjects = input.projects.filter((project) =>
     project.sections.some((sec) => sec.pages.some((p) => p.included !== false))
   );
-  const singleProjectMode = activeProjects.length === 1;
   const assetRegistry = registerSiteAssets(activeProjects, input.sources);
 
   const usedProjectSlugs = new Set<string>(["assets"]);
@@ -207,7 +206,7 @@ export function buildStaticSite(input: SiteBuildInput): SiteBuildResult {
           return src;
         };
 
-        const rendered = renderPageBlocksToHtml(page.blocks, resolveAsset);
+        const rendered = renderPageBlocksToHtml(page.blocks, resolveAsset, page.title);
         const compiledPage: CompiledSitePage = {
           id: page.id,
           projectId: project.id,
@@ -238,7 +237,8 @@ export function buildStaticSite(input: SiteBuildInput): SiteBuildResult {
           sectionTitle: sec.title,
           href: pagePath,
           excerpt: rendered.plainText.slice(0, 220),
-          headings: rendered.headings.map((h) => h.text),
+          text: [page.summary, rendered.plainText].filter(Boolean).join(" "),
+          headings: rendered.headings,
           tags: project.tags || []
         });
       }
@@ -267,7 +267,7 @@ export function buildStaticSite(input: SiteBuildInput): SiteBuildResult {
       tags: (project.tags || []).map((t) => t.trim()).filter(Boolean),
       updatedAt: project.updatedAt || publishedAt,
       indexPath: `${projectSlug}/index.html`,
-      firstPagePath: allPages[0]?.path,
+      firstPagePath: (allPages.find((page) => page.id === project.siteEntryPageId) || allPages[0])?.path,
       pageCount: allPages.length,
       sections: compiledSections
     });
@@ -279,7 +279,7 @@ export function buildStaticSite(input: SiteBuildInput): SiteBuildResult {
   files.push({
     path: "index.html",
     mime: "text/html;charset=utf-8",
-    content: renderHomeHtml(config, compiledProjects, singleProjectMode, templates.home)
+    content: renderHomeHtml(config, compiledProjects, templates.home)
   });
   files.push({
     path: "404.html",
@@ -303,8 +303,6 @@ export function buildStaticSite(input: SiteBuildInput): SiteBuildResult {
         content: renderPageHtml({
           config,
           project,
-          allProjects: compiledProjects,
-          singleProjectMode,
           template: templates.article,
           page,
           prevPage: idx > 0 ? flatPages[idx - 1] : undefined,
@@ -323,7 +321,6 @@ export function buildStaticSite(input: SiteBuildInput): SiteBuildResult {
     ...(themePack ? { themeId: themePack.id } : {}),
     basePath: config.basePath,
     publishedAt,
-    singleProjectMode,
     projects: compiledProjects.map((p) => ({
       id: p.id,
       title: p.title,
@@ -406,8 +403,7 @@ export function buildStaticSite(input: SiteBuildInput): SiteBuildResult {
       projectCount: compiledProjects.length,
       pageCount: totalPages,
       assetCount: assetRegistry.inMemoryFiles.size + diskAssetRefs.length,
-      fileCount: files.length + diskAssetRefs.length,
-      singleProjectMode
+      fileCount: files.length + diskAssetRefs.length
     }
   };
 }

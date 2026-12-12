@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_SITE_CONFIG, type SourceConversation, type StudioProject } from "@core/contracts";
 import { buildStaticSite, compileSiteTemplate, parseSiteThemePack, relativeHref, SITE_TEMPLATE_STARTERS, slugify } from "../src";
+import { findSiteSearchMatches } from "../src/search";
+import type { SiteSearchEntry } from "../src/types";
 
 const sampleHash = "a".repeat(64);
 
@@ -192,7 +194,7 @@ describe("packages/site 静态教程站编译器", () => {
     expect(home.querySelector("main.custom-home .custom-index > .site-project-grid + .site-tag-bar")).not.toBeNull();
     expect(home.querySelector(".site-project-grid a")?.getAttribute("href")).toBe("./physics-guide/index.html");
     const index = readDoc(themed, "physics-guide/index.html");
-    expect(index.querySelector(".custom-project > header .site-chapter-index")).not.toBeNull();
+    expect(index.querySelector(".custom-project > header .site-project-nav")).not.toBeNull();
     expect(index.querySelector(".site-project-cta")?.getAttribute("href")).toBe(relativeHref("physics-guide/index.html", path));
     const article = readDoc(themed, path);
     expect(article.querySelectorAll("main")).toHaveLength(1);
@@ -208,11 +210,11 @@ describe("packages/site 静态教程站编译器", () => {
 
     const single = buildStaticSite({ config, projects: [project], sources: {} });
     const singleHome = readDoc(single, "index.html");
-    expect(singleHome.querySelector(".custom-home .site-chapter-index")).not.toBeNull();
-    expect(singleHome.querySelector(".custom-home .site-outline-sections")).not.toBeNull();
+    expect(singleHome.querySelectorAll(".custom-home .site-project-card")).toHaveLength(1);
+    expect(singleHome.querySelector(".site-project-nav")).toBeNull();
     expect(singleHome.querySelector(".custom-project")).toBeNull();
     const singleArticle = readDoc(single, single.manifest.projects[0]!.firstPagePath!);
-    expect(singleArticle.querySelector(".site-breadcrumbs a")?.getAttribute("href")).toBe("../index.html");
+    expect(singleArticle.querySelector(".site-breadcrumbs a")?.getAttribute("href")).toBe("../../index.html");
     expect(singleArticle.querySelector(".site-sidebar-project")?.getAttribute("href")).toBe("../index.html");
     expect(singleArticle.querySelector(".site-brand")?.getAttribute("href")).toBe("../../index.html");
   });
@@ -280,7 +282,6 @@ describe("packages/site 静态教程站编译器", () => {
       publishedAt: "2026-02-01T00:00:00Z"
     });
 
-    expect(result.stats.singleProjectMode).toBe(true);
     expect(result.stats.projectCount).toBe(1);
     expect(result.stats.pageCount).toBe(2); // skipped included:false page
     expect(result.diskAssetRefs).toEqual([
@@ -297,17 +298,16 @@ describe("packages/site 静态教程站编译器", () => {
     expect(fileMap.has("assets/site.css")).toBe(true);
     expect(fileMap.has("assets/site-runtime.js")).toBe(true);
 
-    // Home page directly shows tutorial outline in single-project mode
     const homeHtml = fileMap.get("index.html")!;
     expect(homeHtml).toContain('data-site-theme="editorial"');
     expect(homeHtml).toContain("初中物理互动教程");
-    expect(homeHtml).toContain("开始阅读");
-    expect(homeHtml).toContain('aria-label="课程目录"');
     const homeDoc = new DOMParser().parseFromString(homeHtml!, "text/html");
-    const chapterLink = homeDoc.querySelector(".site-chapter-index a")?.getAttribute("href");
-    expect(homeDoc.getElementById(chapterLink!.slice(1))?.querySelector("h2")?.textContent).toBe("第一章 电流与电路");
-    expect(homeHtml).toContain("电流的形成");
-    expect(homeHtml).not.toContain("未完成草稿页");
+    expect(homeDoc.querySelector(".site-project-card")?.getAttribute("href")).toBe("./physics-guide/index.html");
+    const projectDoc = new DOMParser().parseFromString(fileMap.get("physics-guide/index.html")!, "text/html");
+    expect(projectDoc.querySelector(".site-sidebar-project")?.getAttribute("aria-current")).toBe("page");
+    expect(projectDoc.querySelector("#site-nav-drawer .site-project-nav")).not.toBeNull();
+    expect(projectDoc.querySelector(".site-outline-section h2")?.textContent).toBe("第一章 电流与电路");
+    expect(projectDoc.body.textContent).not.toContain("未完成草稿页");
 
     // Theme accent applied in CSS
     expect(fileMap.get("assets/site.css")).toContain("--site-accent: #2563eb");
@@ -340,16 +340,20 @@ describe("packages/site 静态教程站编译器", () => {
     expect(page1Html).toContain("欧姆定律实验");
 
     // Search index
-    const searchIndex = JSON.parse(fileMap.get("search-index.json")!) as Array<{ title: string; headings: string[] }>;
+    const searchIndex = JSON.parse(fileMap.get("search-index.json")!) as SiteSearchEntry[];
     expect(searchIndex).toHaveLength(2);
-    expect(searchIndex[0]!.headings).toContain("核心定义");
+    expect(searchIndex[0]!.headings).toContainEqual({ id: "核心定义", text: "核心定义", level: 2 });
+    const pageDoc = new DOMParser().parseFromString(page1Html, "text/html");
+    const titles = (doc: Document) => Array.from(doc.querySelectorAll(".site-sidebar .site-sidebar-link"), (a) => a.textContent);
+    expect(titles(pageDoc)).toEqual(titles(projectDoc));
+    expect(pageDoc.querySelector('.site-sidebar-link[aria-current="page"]')?.textContent).toBe("电流的形成");
 
     // Sitemap & RSS
     expect(fileMap.get("sitemap.xml")).toContain("https://docs.example.com/");
     expect(fileMap.get("rss.xml")).toContain("<rss version=\"2.0\">");
   });
 
-  it("多项目模式下首页渲染博客门户卡片网格与标签筛选栏", () => {
+  it("首页渲染项目入口与标签筛选栏", () => {
     const p1 = makeSampleProject({ id: "p1", title: "物理教程", slug: "physics", tags: ["物理", "基础"] });
     const p2 = makeSampleProject({ id: "p2", title: "TypeScript 指南", slug: "ts-guide", tags: ["编程", "基础"] });
 
@@ -359,7 +363,6 @@ describe("packages/site 静态教程站编译器", () => {
       sources: {}
     });
 
-    expect(result.stats.singleProjectMode).toBe(false);
     expect(result.stats.projectCount).toBe(2);
 
     const fileMap = new Map(result.files.map((f) => [f.path, String(f.content)]));
@@ -370,5 +373,45 @@ describe("packages/site 静态教程站编译器", () => {
     expect(homeHtml).toContain("TypeScript 指南");
     expect(fileMap.has("physics/index.html")).toBe(true);
     expect(fileMap.has("ts-guide/index.html")).toBe(true);
+  });
+
+  it("resolves the configured reading entry and falls back when the page is unavailable", () => {
+    const compile = (siteEntryPageId: string) => buildStaticSite({
+      config: DEFAULT_SITE_CONFIG, projects: [makeSampleProject({ siteEntryPageId })], sources: {}
+    });
+    const selected = compile("page-2");
+    const entry = selected.manifest.projects[0]!.firstPagePath!;
+    expect(entry).toMatch(/欧姆定律实验\.html$/);
+    const overview = selected.files.find((file) => file.path === "physics-guide/index.html")!;
+    expect(overview.content).toContain(`href="${relativeHref(overview.path, entry)}">开始阅读`);
+    for (const missing of ["page-draft", "deleted"]) {
+      expect(compile(missing).manifest.projects[0]!.firstPagePath).toMatch(/电流的形成\.html$/);
+    }
+  });
+
+  it("indexes full published text and links semantic DIL headings to stable fallback anchors", () => {
+    const project = makeSampleProject();
+    const page = project.sections[0]!.pages[0]!;
+    page.blocks.push({
+      id: "interactive-outline", kind: "dil-widget", title: page.title,
+      interactive: {
+        kind: "dil",
+        fallbackMarkdown: `## ${page.title}\n\n# V\n\n## 12 mA\n\n${"正文内容。".repeat(90)}\n\n## 七、如何根据目标电压设计电阻？\n\n用分压公式估算阻值。\n\n### 选择标准阻值\n\n检查短路电流与功耗裕量。`
+      }
+    });
+    const result = buildStaticSite({ config: DEFAULT_SITE_CONFIG, projects: [project], sources: {} });
+    const file = (path: string) => String(result.files.find((entry) => entry.path === path)?.content);
+    const index = JSON.parse(file("search-index.json")) as SiteSearchEntry[];
+    const hits = findSiteSearchMatches("目标电压", index);
+    expect(hits[0]?.heading).toBe("七、如何根据目标电压设计电阻？");
+    const hash = decodeURIComponent(hits[0]!.href.split("#")[1]!);
+    const doc = new DOMParser().parseFromString(file(index[0]!.href), "text/html");
+    expect(doc.getElementById(hash)?.matches(".site-dil-fallback [data-site-outline-heading]")).toBe(true);
+    expect(doc.querySelector(`#site-outline-drawer a[href="#${hash}"]`)).not.toBeNull();
+    expect(index[0]!.headings.map((heading) => heading.text)).not.toContain(page.title);
+    expect(index[0]!.headings.some((heading) => ["V", "12 mA"].includes(heading.text))).toBe(false);
+    expect(findSiteSearchMatches("功耗裕量", index)[0]?.excerpt).toContain("功耗裕量");
+    expect(findSiteSearchMatches("隐藏内容", index)).toEqual([]);
+    expect(findSiteSearchMatches("草稿内容", index)).toEqual([]);
   });
 });

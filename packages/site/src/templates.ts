@@ -35,7 +35,7 @@ function renderProjectMark(project: CompiledSiteProject, fromPath: string): stri
 }
 
 type SiteDrawer = { id: string; label: string; content: string };
-const COURSE_DRAWER = { id: "site-nav-drawer", label: "课程目录" };
+const COURSE_DRAWER = { id: "site-nav-drawer", label: "项目目录" };
 const OUTLINE_DRAWER = { id: "site-outline-drawer", label: "本篇大纲" };
 
 function renderThemeImage(config: SiteConfig, fromPath: string, role: "logo" | "cover"): string {
@@ -91,10 +91,10 @@ function renderSharedDialogs(drawers: SiteDrawer[]): string {
     `  <div class="site-search-box">`,
     `    <span id="site-search-title" class="sr-only">搜索站点教程</span>`,
     `    ${ICON_SEARCH}`,
-    `    <input type="search" class="site-search-input" data-search-input placeholder="搜索教程、章节、关键词…" autocomplete="off" autofocus>`,
+    `    <input type="search" class="site-search-input" data-search-input aria-label="全站搜索" aria-controls="site-search-results" placeholder="搜索标题、章节、正文…" autocomplete="off" autofocus>`,
     `    <button type="button" class="site-copy-btn" data-dialog-close aria-label="关闭搜索">Esc</button>`,
     `  </div>`,
-    `  <div class="site-search-results" data-search-results role="listbox" aria-label="搜索结果"></div>`,
+    `  <div id="site-search-results" class="site-search-results" data-search-results role="listbox" aria-label="搜索结果"></div>`,
     `</dialog>`,
     `<dialog id="site-lightbox-dialog" class="site-dialog site-lightbox-dialog" closedby="any" aria-labelledby="site-lightbox-caption">`,
     `  <div class="site-lightbox-inner">`,
@@ -185,23 +185,15 @@ function renderProjectOutlineSections(project: CompiledSiteProject, fromPath: st
 }
 
 function renderCourseHomeBody(
-  config: SiteConfig,
   project: CompiledSiteProject,
   fromPath: string,
+  projectNav: string,
   template?: CompiledSiteTemplate
 ): string {
-  const description = project.description || config.description;
-  const navigation = [
-    `<nav class="site-chapter-index" aria-label="课程目录">`,
-    `  <p class="site-chapter-index-title">课程目录</p>`,
-    `  <ul>`,
-    ...project.sections.map((section) => `    <li><a href="#chapter-${escapeHtml(section.slug)}">${escapeHtml(section.title)}</a></li>`),
-    `  </ul>`,
-    `</nav>`
-  ].join("\n");
+  const description = project.description || "";
+  const navigation = renderProjectSidebar(projectNav);
   const heading = [
     `<section class="site-hero">`,
-    renderThemeImage(config, fromPath, "cover"),
     `  <div class="site-project-heading">${renderProjectMark(project, fromPath)}<h1>${escapeHtml(project.title)}</h1></div>`,
     description ? `  <p class="site-hero-desc">${escapeHtml(description)}</p>` : "",
     project.tags.length ? `  <div class="site-card-tags">${project.tags.map((tag) => `<span class="site-mini-tag">${escapeHtml(tag)}</span>`).join("")}</div>` : "",
@@ -224,21 +216,9 @@ function renderCourseHomeBody(
 export function renderHomeHtml(
   config: SiteConfig,
   projects: CompiledSiteProject[],
-  singleProjectMode: boolean,
   template?: CompiledSiteTemplate
 ): string {
   const fromPath = "index.html";
-
-  if (singleProjectMode && projects.length === 1) {
-    const project = projects[0]!;
-    return renderHtmlDocument({
-      title: `${project.title} · ${config.title}`,
-      description: project.description || config.description,
-      fromPath,
-      config,
-      body: renderCourseHomeBody(config, project, fromPath, template)
-    });
-  }
 
   const allTags = Array.from(new Set(projects.flatMap((p) => p.tags))).sort((a, b) => a.localeCompare(b, "zh-CN"));
   const tagBar = allTags.length > 0
@@ -255,13 +235,12 @@ export function renderHomeHtml(
   const cards = projects.length > 0
     ? projects.map((project) => {
         const href = relativeHref(fromPath, project.indexPath);
-        const tagsAttr = project.tags.join(",");
         const tagsHtml = project.tags.length > 0
           ? `<div class="site-card-tags">${project.tags.map((t) => `<span class="site-mini-tag">${escapeHtml(t)}</span>`).join("")}</div>`
           : "";
         return [
-          `<a class="site-project-card" href="${href}" data-site-project-tags="${escapeHtml(tagsAttr)}">`,
-          `  <div>`,
+          `<a class="site-project-card" href="${href}" data-site-project-tags="${escapeHtml(JSON.stringify(project.tags))}">`,
+          `  <div class="site-project-card-main">`,
           `    <div class="site-project-heading">${renderProjectMark(project, fromPath)}<h2>${escapeHtml(project.title)}</h2></div>`,
           project.description ? `    <p>${escapeHtml(project.description)}</p>` : "",
           tagsHtml,
@@ -306,68 +285,54 @@ export function renderProjectIndexHtml(
   template?: CompiledSiteTemplate
 ): string {
   const fromPath = project.indexPath;
+  const projectNav = renderProjectNav(project, fromPath);
   return renderHtmlDocument({
     title: `${project.title} · ${config.title}`,
     description: project.description || `${project.title} 教程目录`,
     fromPath,
     config,
-    body: renderCourseHomeBody(config, project, fromPath, template)
+    body: renderCourseHomeBody(project, fromPath, projectNav, template),
+    drawers: [{ ...COURSE_DRAWER, content: projectNav }]
   });
 }
 
-function renderSidebarNav(
-  project: CompiledSiteProject,
-  currentPagePath: string,
-  allProjects: CompiledSiteProject[],
-  singleProjectMode: boolean
-): string {
-  const projectHref = relativeHref(currentPagePath, project.indexPath);
-
-  const switcher = !singleProjectMode && allProjects.length > 1
-    ? [
-        `<div class="site-sidebar-group">`,
-        `  <div class="site-sidebar-group-title">全部教程</div>`,
-        `  <ul class="site-sidebar-links">`,
-        ...allProjects.map((p) =>
-          `    <li><a class="site-sidebar-link" href="${relativeHref(currentPagePath, p.indexPath)}"${p.id === project.id ? ' aria-current="true"' : ""}>${escapeHtml(p.title)}</a></li>`
-        ),
-        `  </ul>`,
-        `</div>`
-      ].join("\n")
-    : "";
-
-  const groups = project.sections.map((sec) => [
-    `<details class="site-sidebar-group"${sec.pages.some((p) => p.path === currentPagePath) ? " open" : ""}>`,
-    `  <summary class="site-sidebar-group-title">${escapeHtml(sec.title)}</summary>`,
+function renderProjectNav(project: CompiledSiteProject, fromPath: string): string {
+  const onProjectIndex = fromPath === project.indexPath;
+  const groups = project.sections.map((section, index) => [
+    `<details class="site-sidebar-group"${section.pages.some((page) => page.path === fromPath) || (onProjectIndex && index === 0) ? " open" : ""}>`,
+    `  <summary class="site-sidebar-group-title">${escapeHtml(section.title)}</summary>`,
     `  <ul class="site-sidebar-links">`,
-    ...sec.pages.map((p) => {
-      const isCurrent = p.path === currentPagePath;
-      return `    <li><a class="site-sidebar-link" href="${relativeHref(currentPagePath, p.path)}"${isCurrent ? ' aria-current="page"' : ""}>${escapeHtml(p.title)}</a></li>`;
-    }),
+    ...section.pages.map((page) =>
+      `    <li><a class="site-sidebar-link" href="${relativeHref(fromPath, page.path)}"${page.path === fromPath ? ' aria-current="page"' : ""}>${escapeHtml(page.title)}</a></li>`
+    ),
     `  </ul>`,
     `</details>`
   ].join("\n")).join("\n");
 
   return [
-    `<a class="site-sidebar-project" href="${projectHref}">${escapeHtml(project.title)}</a>`,
+    `<nav class="site-project-nav" aria-label="当前项目">`,
+    `  <a class="site-sidebar-home" href="${relativeHref(fromPath, "index.html")}">全部项目</a>`,
+    `  <a class="site-sidebar-project" href="${relativeHref(fromPath, project.indexPath)}"${onProjectIndex ? ' aria-current="page"' : ""}>${escapeHtml(project.title)}</a>`,
     groups,
-    switcher
-  ].filter(Boolean).join("\n");
+    `</nav>`
+  ].join("\n");
+}
+
+function renderProjectSidebar(projectNav: string): string {
+  return `<aside class="site-sidebar" aria-label="项目目录">\n${projectNav}\n</aside>`;
 }
 
 export function renderPageHtml(params: {
   config: SiteConfig;
   project: CompiledSiteProject;
-  allProjects: CompiledSiteProject[];
-  singleProjectMode: boolean;
   page: CompiledSitePage;
   prevPage?: CompiledSitePage;
   nextPage?: CompiledSitePage;
   template?: CompiledSiteTemplate;
 }): string {
-  const { config, project, allProjects, singleProjectMode, page, prevPage, nextPage } = params;
+  const { config, project, page, prevPage, nextPage } = params;
   const fromPath = page.path;
-  const sidebarInner = renderSidebarNav(project, fromPath, allProjects, singleProjectMode);
+  const sidebarInner = renderProjectNav(project, fromPath);
 
   const tocNav = [
     `<nav class="site-toc-nav" aria-label="本篇大纲">`,
@@ -410,10 +375,10 @@ export function renderPageHtml(params: {
 
   const projectCrumbHref = relativeHref(fromPath, project.indexPath);
 
-  const course = `<aside class="site-sidebar" aria-label="课程目录">\n${sidebarInner}\n</aside>`;
+  const course = renderProjectSidebar(sidebarInner);
   const breadcrumbs = [
     `<nav class="site-breadcrumbs" aria-label="面包屑">`,
-    !singleProjectMode ? `  <a href="${relativeHref(fromPath, "index.html")}">${escapeHtml(config.title)}</a><span aria-hidden="true">/</span>` : "",
+    `  <a href="${relativeHref(fromPath, "index.html")}">全部项目</a><span aria-hidden="true">/</span>`,
     `  <a href="${projectCrumbHref}">${escapeHtml(project.title)}</a>`,
     `  <span aria-hidden="true">/</span>`,
     `  <span>${escapeHtml(page.sectionTitle)}</span>`,

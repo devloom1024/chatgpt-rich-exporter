@@ -312,6 +312,7 @@ export type StudioProject = {
   logo?: ProjectLogo;
   slug?: string;
   publishStatus?: ProjectPublishStatus;
+  siteEntryPageId?: string;
   tags?: string[];
   createdAt: string;
   updatedAt: string;

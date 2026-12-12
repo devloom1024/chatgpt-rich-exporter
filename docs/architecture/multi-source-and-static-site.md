@@ -111,14 +111,14 @@ Go SQLite（`studio/internal/db/db.go`）在 `sources` 表增量迁移增加 `pr
 - **核心设计风格**：对标 Fumadocs / VitePress / Astro Starlight，并延续 Studio 的极简中性灰白 + 极夜暗黑 Token。
   - 提供两套纯 CSS 变量外观预设：`minimal`（默认现代文档风）与 `editorial`（数字花园/纸感专栏风），外加可配置主强调色（`accentColor`）。
   - **多项目门户首页**：顶部导航（Logo / 外链 / `Cmd+K` 搜索 / 亮暗主题切换）+ 轻量 Hero + 标签筛选 + 教程卡片网格（标题、简介、章节/页数、标签、更新时间）。
-  - **单项目自适应**：仅发布 1 个项目时，首页直接呈现该教程概览与完整章节目录，减少冗余跳转。
-  - **教程阅读页（三栏响应式）**：左侧固定目录树（含项目切换 + Section/Page 高亮）、中间正文区（面包屑 + 元信息 + 全块级正文 + 上下篇导航）、右侧页内大纲（自动提取 `H2/H3` + 滚动高亮），移动端自动切换抽屉导航。
+  - **项目目录**：左侧项目导航连接全部项目、项目主页、章节和文章。可以在 Studio 设置「开始阅读」的目标，未设置或目标未参与发布时打开第一篇已发布文章。
+  - **教程阅读页（三栏响应式）**：左侧沿用项目导航并标注当前篇，中间展示正文和上下篇，右侧大纲提取正文及互动组件文字版的语义标题。窄屏通过抽屉访问目录和大纲。
 
 ### 4.2 核心技术特性与功能分层
 - **P0（本阶段落地）**：
   1. **全块级高保真预渲染 HTML**：编译期直接产出完整语义 HTML（Markdown、语法高亮代码块+复制、KaTeX 行内/块级公式、表格、Callout、图片与画廊、SVG），保障 SEO 与首屏秒开。
   2. **DIL Islands 局部水合**：静态 HTML 为每个 `dil-widget` 块输出占位容器与内联 JSON 数据，加载 `site-runtime.js` 后仅局部挂载交互组件，零 CDN 且兼容离线打开。
-  3. **纯静态全站搜索（`Cmd/Ctrl+K`）**：基于编译生成的 `search-index.json` 实现前端毫秒级检索，使用原生 `<dialog>` 弹窗（含 Safari 轻触关闭降级）。
+  3. **纯静态全站搜索（`Cmd/Ctrl+K`）**。按篇名、小节、正文检索已发布内容。小节链接带标题锚点，离线 ZIP 和草稿预览通过 `assets/search-index.js` 加载相同的索引。
   4. **亮/暗色主题切换**：跟随系统并支持手动切换，`<head>` 内联极短无闪烁初始化脚本。
   5. **原生 `<dialog>` 图片灯箱**：点击图片/画廊高清放大浏览。
   6. **静态部署友好**：生成 `404.html`、`sitemap.xml`、`rss.xml`，支持 `basePath` 配置与相对路径导航，所有媒体按 SHA-256 去重输出到 `assets/media/`。
@@ -129,7 +129,7 @@ Go SQLite（`studio/internal/db/db.go`）在 `sources` 表增量迁移增加 `pr
 
 ```text
 site-dist/
-├─ index.html                    # 站点首页（多项目门户 / 单项目目录）
+├─ index.html                    # 站点项目门户
 ├─ 404.html                      # 静态托管 404 页
 ├─ sitemap.xml                   # SEO 站点地图
 ├─ rss.xml                       # RSS 订阅源
@@ -153,6 +153,7 @@ site-dist/
   - `slug?: string`
   - `publishStatus?: "draft" | "published"`
   - `tags?: string[]`
+  - `siteEntryPageId?: string`
 - 新增 `SiteConfig`（持久化在 SQLite `meta` 表 `site_config` 键中）：
   - `title`, `description`, `basePath`, `siteUrl`, `theme` (`"minimal" | "editorial"`), `accentColor`, `footerText`, `navLinks`, `showSourceAttribution`。
 
@@ -207,7 +208,7 @@ site-dist/
     "contentWidth": 760,
     "pageGutter": 42
   },
-  "css": ".site-chapter-index a:hover { text-decoration: underline; }"
+  "css": ".site-project-nav a:hover { text-decoration: underline; }"
 }
 ```
 
@@ -218,7 +219,7 @@ site-dist/
 
 ### 页面模板
 
-在自定义主题下打开「页面模板」，选择站点首页、项目目录或阅读页，再从示例 HTML 开始修改。右侧草稿预览从站点首页打开，可通过站内链接进入正文，再从正文的课程链接进入项目目录。主题包中的 `templates` 可单独提供 `home`、`project` 和 `article`，省略某个字段会使用该页的内置布局。单项目站点的根目录同样使用 `home`，项目自身的目录 URL 使用 `project`。
+在自定义主题下打开「页面模板」，选择站点首页、项目目录或阅读页，再从示例 HTML 开始修改。草稿预览从项目门户打开，通过站内链接浏览项目和正文。主题包可以用 `home`、`project` 和 `article` 定制对应页面，省略字段时采用内置模板。编译器统一生成项目与文章的链接、导航、大纲和搜索结果。主题负责这些内容的布局、字体、间距与配色。现代文档使用紧凑卡片，书册专栏使用纵向项目列表和舒展的正文行距。
 
 ```json
 {

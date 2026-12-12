@@ -6,6 +6,7 @@ import { slugify } from "@site/slug";
 import { Button, buttonVariants } from "@refolio/ui/components/button";
 import { Checkbox } from "@refolio/ui/components/checkbox";
 import { Input } from "@refolio/ui/components/input";
+import { NativeSelect, NativeSelectOption } from "@refolio/ui/components/native-select";
 import { Skeleton } from "@refolio/ui/components/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@refolio/ui/components/tabs";
 import { Textarea } from "@refolio/ui/components/textarea";
@@ -19,7 +20,7 @@ import type { StudioSnapshotStatus } from "../state/useStudioStore";
 import { openExternalUrl, type SitePublishStatus, type StudioBackendMode } from "../storage/studio-db";
 import { resolveSitePreviewUrl } from "../loaders/site-publisher";
 
-type ProjectDraft = { included: boolean; slug: string; tagsText: string };
+type ProjectDraft = { included: boolean; slug: string; tagsText: string; entryPageId: string };
 type SitePanel = "catalog" | "settings" | "preview";
 type SiteAction = "save" | "publish" | "zip";
 
@@ -42,7 +43,8 @@ function getProjectDraft(project: StudioProject, autoSelect: boolean, hasPages: 
   return {
     included: hasPages && (autoSelect || project.publishStatus === "published"),
     slug: project.slug || slugify(project.title, "tutorial"),
-    tagsText: (project.tags || []).join(", ")
+    tagsText: (project.tags || []).join(", "),
+    entryPageId: project.siteEntryPageId || ""
   };
 }
 
@@ -50,9 +52,10 @@ function applyProjectDraft(project: StudioProject, draft: ProjectDraft): StudioP
   const tags = draft.tagsText.split(/[,，]/).map((tag) => tag.trim()).filter(Boolean);
   const slug = draft.slug.trim() ? slugify(draft.slug.trim(), "tutorial") : project.slug || slugify(project.title, "tutorial");
   const publishStatus = draft.included ? "published" : "draft";
-  if (project.slug === slug && project.publishStatus === publishStatus
+  const siteEntryPageId = draft.entryPageId || undefined;
+  if (project.slug === slug && project.publishStatus === publishStatus && project.siteEntryPageId === siteEntryPageId
     && JSON.stringify(project.tags || []) === JSON.stringify(tags)) return project;
-  return { ...project, slug, tags, publishStatus };
+  return { ...project, slug, tags, publishStatus, siteEntryPageId };
 }
 
 export function SiteView({ loadStatus, onRetryLoad, ...props }: SiteViewProps) {
@@ -107,6 +110,9 @@ function SiteEditor({
       const defaults = getProjectDraft(project, autoSelect, pages > 0);
       const draft = { ...defaults, ...edits[project.id] };
       if (pages === 0) draft.included = false;
+      if (draft.entryPageId && !project.sections.some((section) =>
+        section.pages.some((page) => page.id === draft.entryPageId && page.included !== false)
+      )) draft.entryPageId = "";
       return { project, pages, defaults, draft };
     });
   }, [projects, edits, initialConfig.projectSelectionConfigured]);
@@ -228,6 +234,16 @@ function SiteEditor({
                             <label className="flex min-w-0 flex-col gap-1.5 text-xs">
                               分类标签（逗号分隔）
                               <Input value={draft.tagsText} disabled={Boolean(busy)} onChange={(e) => updateDraft(project.id, { tagsText: e.target.value })} />
+                            </label>
+                            <label className="flex min-w-0 flex-col gap-1.5 text-xs">
+                              开始阅读入口
+                              <NativeSelect className="w-full" disabled={!pageCount || Boolean(busy)} value={draft.entryPageId}
+                                onChange={(event) => updateDraft(project.id, { entryPageId: event.target.value })}>
+                                <NativeSelectOption value="">第一篇已选文章</NativeSelectOption>
+                                {project.sections.flatMap((section) => section.pages.filter((page) => page.included !== false).map((page) =>
+                                  <NativeSelectOption key={page.id} value={page.id}>{page.title}</NativeSelectOption>
+                                ))}
+                              </NativeSelect>
                             </label>
                             <Button variant="ghost" size="sm" className="self-start" onClick={() => onOpenProject(project.id)}>
                               <FileEdit data-icon="inline-start" aria-hidden="true" />编辑项目

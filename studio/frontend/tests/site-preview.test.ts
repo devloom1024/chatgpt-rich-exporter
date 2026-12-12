@@ -9,9 +9,9 @@ function buildResult(files: SiteBuildResult["files"]): SiteBuildResult {
     diskAssetRefs: [],
     manifest: {
       version: 1, title: "测试站点", description: "", theme: "minimal", basePath: "/",
-      publishedAt: "", singleProjectMode: false, projects: []
+      publishedAt: "", projects: []
     },
-    stats: { projectCount: 0, pageCount: 0, assetCount: 0, fileCount: files.length, singleProjectMode: false }
+    stats: { projectCount: 0, pageCount: 0, assetCount: 0, fileCount: files.length }
   };
 }
 

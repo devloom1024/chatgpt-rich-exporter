@@ -7,7 +7,7 @@ import type {
 } from "@core/contracts";
 import { renderLatexToHtml } from "@core/math";
 import { sanitizeMarkup } from "@core/sanitize";
-import { escapeHtml, escapeInlineJson, slugify } from "./slug";
+import { escapeHtml, escapeInlineJson, normalizeHeadingText, uniqueSlug } from "./slug";
 import type { SiteTocHeading } from "./types";
 
 export type AssetResolver = (src: string, assetHash?: string) => string;
@@ -146,7 +146,7 @@ function renderMarkdownToHtml(
   resolveAsset: AssetResolver,
   headings: SiteTocHeading[],
   usedHeadingIds: Set<string>,
-  collectHeadings = true
+  collectHeading: (level: number, text: string) => boolean = (level) => level === 2 || level === 3
 ): string {
   const lines = markdown.replace(/\r\n/g, "\n").split("\n");
   const out: string[] = [];
@@ -178,7 +178,7 @@ function renderMarkdownToHtml(
     const body = quoteLines.join("\n").trim();
     quoteLines = [];
     if (!body) return;
-    out.push(`<blockquote class="site-blockquote">${renderMarkdownToHtml(body, resolveAsset, headings, usedHeadingIds, false)}</blockquote>`);
+    out.push(`<blockquote class="site-blockquote">${renderMarkdownToHtml(body, resolveAsset, headings, usedHeadingIds, () => false)}</blockquote>`);
   };
 
   const flushAll = () => {
@@ -260,19 +260,12 @@ function renderMarkdownToHtml(
       const rawLevel = headingMatch[1]!.length;
       const level = Math.min(6, Math.max(2, rawLevel)); // Page title is H1; shift content H1 -> H2
       const rawText = headingMatch[2]!.replace(/\s+#+\s*$/, "").trim();
-      const baseId = slugify(rawText, "section");
-      let id = baseId;
-      let suffix = 2;
-      while (usedHeadingIds.has(id)) {
-        id = `${baseId}-${suffix++}`;
-      }
-      usedHeadingIds.add(id);
-
-      if (collectHeadings && (level === 2 || level === 3)) {
-        headings.push({ id, level, text: rawText });
-      }
+      const id = uniqueSlug(rawText, usedHeadingIds, "section");
+      const text = stripMarkdownForText(rawText);
+      const inOutline = (level === 2 || level === 3) && text && collectHeading(rawLevel, text);
+      if (inOutline) headings.push({ id, level, text });
       out.push(
-        `<h${level} id="${escapeHtml(id)}" tabindex="-1" class="site-heading">`
+        `<h${level} id="${escapeHtml(id)}" tabindex="-1" class="site-heading"${inOutline ? ' data-site-outline-heading' : ''}>`
         + `${renderInlineMarkdown(rawText, resolveAsset)}`
         + `<a class="site-heading-anchor" href="#${escapeHtml(id)}" data-copy-anchor="#${escapeHtml(id)}" aria-label="复制标题链接">#</a>`
         + `</h${level}>`
@@ -389,7 +382,6 @@ function renderGalleryHtml(images: GalleryImageItem[], layout: string, caption: 
 
 function stripMarkdownForText(raw: string): string {
   return raw
-    .replace(/```[\s\S]*?```/g, " ")
     .replace(/`([^`]+)`/g, "$1")
     .replace(/!\[([^\]]*)\]\([^)]+\)/g, "$1")
     .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
@@ -409,7 +401,8 @@ export function estimateReadingStats(plainText: string): { wordCount: number; re
 
 export function renderPageBlocksToHtml(
   blocks: PageBlock[],
-  resolveAsset: AssetResolver
+  resolveAsset: AssetResolver,
+  pageTitle = ""
 ): RenderedPageContent {
   const headings: SiteTocHeading[] = [];
   const usedHeadingIds = new Set<string>();
@@ -423,11 +416,7 @@ export function renderPageBlocksToHtml(
     switch (block.kind) {
       case "markdown": {
         if (block.title?.trim()) {
-          const baseId = slugify(block.title, "section");
-          let id = baseId;
-          let n = 2;
-          while (usedHeadingIds.has(id)) id = `${baseId}-${n++}`;
-          usedHeadingIds.add(id);
+          const id = uniqueSlug(block.title, usedHeadingIds, "section");
           headings.push({ id, level: 2, text: block.title.trim() });
           htmlParts.push(
             `<h2 id="${escapeHtml(id)}" tabindex="-1" class="site-heading">`
@@ -437,7 +426,7 @@ export function renderPageBlocksToHtml(
           );
           textParts.push(block.title.trim());
         }
-        const rendered = renderMarkdownToHtml(block.markdown, resolveAsset, headings, usedHeadingIds, true);
+        const rendered = renderMarkdownToHtml(block.markdown, resolveAsset, headings, usedHeadingIds, (level) => level <= 3);
         if (rendered) htmlParts.push(`<div class="site-block site-block-md">${rendered}</div>`);
         textParts.push(stripMarkdownForText(block.markdown));
         break;
@@ -445,7 +434,7 @@ export function renderPageBlocksToHtml(
 
       case "code": {
         htmlParts.push(`<div class="site-block site-block-code">${renderCodeFigure(block.code, block.language, block.filename)}</div>`);
-        textParts.push(block.filename || block.language || "");
+        textParts.push(block.filename || block.language || "", block.code);
         break;
       }
 
@@ -464,7 +453,7 @@ export function renderPageBlocksToHtml(
       case "callout": {
         const variant = block.variant || "note";
         const heading = block.title?.trim() || calloutLabel(variant);
-        const bodyHtml = renderMarkdownToHtml(block.markdown, resolveAsset, headings, usedHeadingIds, false);
+        const bodyHtml = renderMarkdownToHtml(block.markdown, resolveAsset, headings, usedHeadingIds, () => false);
         htmlParts.push([
           `<aside class="site-block site-callout site-callout-${escapeHtml(variant)}">`,
           `  <div class="site-callout-title">${escapeHtml(heading)}</div>`,
@@ -519,9 +508,13 @@ export function renderPageBlocksToHtml(
       case "dil-widget": {
         hasInteractive = true;
         const prepared = rewriteInteractiveAssets(block.interactive, resolveAsset);
+        const titles = [pageTitle, block.title || ""].map(normalizeHeadingText);
         const fallbackHtml = prepared.fallbackMarkdown
-          ? renderMarkdownToHtml(prepared.fallbackMarkdown, resolveAsset, headings, usedHeadingIds, false)
-          : `<p class="site-dil-placeholder">正在加载互动组件：${escapeHtml(block.title || "Interactive Widget")}…</p>`;
+          ? renderMarkdownToHtml(prepared.fallbackMarkdown, resolveAsset, headings, usedHeadingIds, (level, text) => {
+              const label = normalizeHeadingText(text);
+              return level >= 2 && !titles.includes(label) && !/^[\d\s.,/+−-]*(?:v|ma|a|ω|kω|mw|w)?$/iu.test(label);
+            })
+          : `<p class="site-dil-placeholder">此互动组件暂无正文预览。</p>`;
         const islandPayload = {
           title: block.title,
           interactive: prepared

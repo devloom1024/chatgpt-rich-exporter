@@ -2,17 +2,9 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import type { InteractiveData } from "@core/contracts";
 import { DilRenderer } from "@refolio/core/dil";
-
-type SearchEntry = {
-  id: string;
-  title: string;
-  projectTitle: string;
-  sectionTitle: string;
-  href: string;
-  excerpt: string;
-  headings: string[];
-  tags: string[];
-};
+import { normalizeHeadingText } from "../slug";
+import { findSiteSearchMatches } from "../search";
+import type { SiteSearchEntry } from "../types";
 
 const COLOR_SCHEME_STORAGE_KEY = "refolio-site-color-scheme";
 
@@ -132,17 +124,80 @@ function initCopyButtons(): void {
   });
 }
 
+function headingForHash(hash = location.hash): HTMLElement | null {
+  try {
+    return document.getElementById(decodeURIComponent(hash.slice(1)));
+  } catch {
+    return null;
+  }
+}
+
+function scrollToHeading(heading: HTMLElement): void {
+  const fallback = heading.closest<HTMLDetailsElement>(".site-dil-text");
+  if (fallback) fallback.open = true;
+  heading.scrollIntoView({ block: "start", behavior: "instant" });
+}
+
+function connectDilOutline(fallback: HTMLElement, stage: HTMLElement): void {
+  const candidates = new Map<string, HTMLElement[]>();
+  for (const heading of stage.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6")) {
+    const key = normalizeHeadingText(heading.textContent || "");
+    const group = candidates.get(key) || [];
+    group.push(heading);
+    candidates.set(key, group);
+  }
+
+  const targets = fallback.querySelectorAll<HTMLElement>("[data-site-outline-heading]");
+  let showFallback = false;
+  for (const target of targets) {
+    const label = Array.from(target.childNodes)
+      .filter((node) => !(node instanceof Element && node.matches("[data-copy-anchor]")))
+      .map((node) => node.textContent || "").join("");
+    const match = candidates.get(normalizeHeadingText(label))?.shift();
+    if (!match) {
+      showFallback = true;
+      continue;
+    }
+    match.id = target.id;
+    target.removeAttribute("id");
+    match.tabIndex = -1;
+  }
+  fallback.hidden = !showFallback;
+  if (showFallback) {
+    const details = document.createElement("details");
+    details.className = "site-dil-text";
+    const summary = document.createElement("summary");
+    summary.textContent = "查看文字版";
+    fallback.before(details);
+    details.append(summary, fallback);
+  }
+}
+
 function initDilIslands(): void {
   const islands = document.querySelectorAll<HTMLElement>("[data-dil-island-id]");
   for (const island of islands) {
     const payloadEl = island.querySelector<HTMLScriptElement>("script.site-dil-payload");
-    if (!payloadEl?.textContent) continue;
+    const fallback = island.querySelector<HTMLElement>(".site-dil-fallback");
+    if (!payloadEl?.textContent || !fallback) continue;
     try {
       const data = JSON.parse(payloadEl.textContent) as { interactive?: InteractiveData };
       if (!data.interactive || data.interactive.kind !== "dil") continue;
       const mountNode = document.createElement("div");
       mountNode.className = "site-dil-mounted";
-      island.replaceChildren(mountNode);
+      mountNode.hidden = true;
+      fallback.before(mountNode);
+      const observer = new MutationObserver(() => {
+        const stage = mountNode.querySelector<HTMLElement>(".dil-stage");
+        if (!stage?.hasChildNodes()) return;
+        observer.disconnect();
+        const restoreHash = island.contains(headingForHash());
+        connectDilOutline(fallback, stage);
+        mountNode.hidden = false;
+        const heading = restoreHash ? headingForHash() : null;
+        if (heading) scrollToHeading(heading);
+        document.dispatchEvent(new Event("site:outline-ready"));
+      });
+      observer.observe(mountNode, { childList: true, subtree: true });
       createRoot(mountNode).render(<DilRenderer interactive={data.interactive} />);
     } catch {
       // Keep pre-rendered static fallback intact on error.
@@ -188,59 +243,54 @@ function initReaderDrawers(): void {
       dialog.close();
       const href = link.getAttribute("href");
       if (!href?.startsWith("#")) return;
-      const heading = document.getElementById(decodeURIComponent(href.slice(1)));
+      const heading = headingForHash(href);
       if (!heading) return;
       event.preventDefault();
       if (location.hash !== link.hash) location.hash = link.hash;
       // Scroll after focus returns from the native dialog to its trigger.
       heading.focus({ preventScroll: true });
-      heading.scrollIntoView({ block: "start", behavior: "instant" });
+      scrollToHeading(heading);
     });
   }
 }
 
 function initTocScrollspy(): void {
-  const tocNav = document.querySelector<HTMLElement>(".site-toc-nav");
-  if (!tocNav) return;
   const links = Array.from(document.querySelectorAll<HTMLAnchorElement>(".site-toc-nav a[href^='#']"));
   if (links.length === 0) return;
-
-  const targets = Array.from(tocNav.querySelectorAll<HTMLAnchorElement>("a[href^='#']"))
-    .map((link) => {
-      const id = decodeURIComponent((link.getAttribute("href") || "").slice(1));
-      const el = document.getElementById(id);
-      return el ? { id, el } : null;
-    })
-    .filter((item): item is { id: string; el: HTMLElement } => Boolean(item));
-
-  if (!targets.length || typeof IntersectionObserver === "undefined") return;
-
-  const setActive = (activeId: string) => {
+  const hashes = [...new Set(links.map((link) => link.hash))];
+  const header = document.querySelector(".site-header");
+  let frame = 0;
+  const update = () => {
+    frame = 0;
+    const boundary = (header?.getBoundingClientRect().bottom || 0) + 36;
+    let activeId = "";
+    let closest = -Infinity;
+    for (const hash of hashes) {
+      const heading = headingForHash(hash);
+      if (!heading?.getClientRects().length) continue;
+      const top = heading.getBoundingClientRect().top;
+      if (top > boundary || top < closest) continue;
+      activeId = heading.id;
+      closest = top;
+    }
     for (const link of links) {
       const active = link.getAttribute("href") === `#${activeId}`;
       link.setAttribute("aria-current", active ? "location" : "false");
     }
   };
-
-  const syncHash = () => {
-    const id = targets.find((target) => encodeURIComponent(target.id) === location.hash.slice(1))?.id;
-    if (id) setActive(id);
+  const schedule = () => {
+    if (!frame) frame = requestAnimationFrame(update);
   };
-  syncHash();
-  window.addEventListener("hashchange", syncHash);
-
-  const observer = new IntersectionObserver(
-    (entries) => {
-      for (const entry of entries) {
-        if (entry.isIntersecting && entry.target.id) {
-          setActive(entry.target.id);
-        }
-      }
-    },
-    { rootMargin: "-15% 0px -70% 0px", threshold: 0 }
-  );
-
-  for (const item of targets) observer.observe(item.el);
+  window.addEventListener("scroll", schedule, { passive: true });
+  window.addEventListener("resize", schedule);
+  window.addEventListener("hashchange", () => {
+    const heading = headingForHash();
+    if (heading?.closest(".site-dil-text:not([open])")) scrollToHeading(heading);
+    schedule();
+  });
+  document.addEventListener("site:outline-ready", schedule);
+  document.addEventListener("toggle", schedule, true);
+  schedule();
 }
 
 function initTagFilters(): void {
@@ -259,7 +309,7 @@ function initTagFilters(): void {
           card.hidden = false;
           continue;
         }
-        const tags = (card.getAttribute("data-site-project-tags") || "").split(",").filter(Boolean);
+        const tags = JSON.parse(card.getAttribute("data-site-project-tags") || "[]") as string[];
         card.hidden = !tags.includes(selected);
       }
     });
@@ -276,107 +326,87 @@ function initSearchDialog(): void {
   const closeBtn = dialog.querySelector<HTMLButtonElement>("[data-dialog-close]");
   const rootPrefix = document.documentElement.getAttribute("data-root-prefix") || "./";
 
-  let cachedIndex: SearchEntry[] | null = null;
+  let cachedIndex: Promise<SiteSearchEntry[]> | undefined;
   let activeIdx = 0;
   let renderedLinks: HTMLAnchorElement[] = [];
 
-  const loadIndex = async (): Promise<SearchEntry[]> => {
-    if (cachedIndex) return cachedIndex;
-    const preloaded = (window as unknown as { __REFOLIO_SEARCH_INDEX__?: SearchEntry[] }).__REFOLIO_SEARCH_INDEX__;
-    if (Array.isArray(preloaded)) {
-      cachedIndex = preloaded;
-      return cachedIndex;
-    }
+  const readIndex = async (): Promise<SiteSearchEntry[]> => {
+    const preloaded = (window as Window & { __REFOLIO_SEARCH_INDEX__?: SiteSearchEntry[] }).__REFOLIO_SEARCH_INDEX__;
+    if (Array.isArray(preloaded)) return preloaded;
     const inlineEl = document.getElementById("site-search-inline-index");
     if (inlineEl?.textContent) {
       try {
-        cachedIndex = JSON.parse(inlineEl.textContent) as SearchEntry[];
-        return cachedIndex;
+        return JSON.parse(inlineEl.textContent) as SiteSearchEntry[];
       } catch {
         // Fall through to fetch
       }
     }
     try {
       const res = await fetch(`${rootPrefix}search-index.json`);
-      if (res.ok) {
-        cachedIndex = (await res.json()) as SearchEntry[];
-        return cachedIndex;
-      }
+      if (res.ok) return (await res.json()) as SiteSearchEntry[];
     } catch {
       // Ignore fetch errors
     }
-    cachedIndex = [];
-    return cachedIndex;
+    return [];
+  };
+  const loadIndex = () => cachedIndex ??= readIndex();
+
+  const selectMatch = (index: number) => {
+    activeIdx = index;
+    for (const [i, link] of renderedLinks.entries()) link.setAttribute("aria-selected", String(i === index));
+    const active = renderedLinks[index];
+    if (active) input?.setAttribute("aria-activedescendant", active.id);
+    else input?.removeAttribute("aria-activedescendant");
   };
 
-  const renderMatches = (query: string, entries: SearchEntry[]) => {
+  const renderMatches = (query: string, entries: SiteSearchEntry[]) => {
     if (!resultsEl) return;
-    const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    const matches = terms.length === 0
-      ? entries.slice(0, 12)
-      : entries
-          .map((entry) => {
-            const titleHay = `${entry.title} ${entry.projectTitle} ${entry.sectionTitle} ${entry.headings.join(" ")}`.toLowerCase();
-            const bodyHay = `${entry.excerpt} ${entry.tags.join(" ")}`.toLowerCase();
-            let score = 0;
-            for (const term of terms) {
-              if (titleHay.includes(term)) score += 3;
-              else if (bodyHay.includes(term)) score += 1;
-              else return null;
-            }
-            return { entry, score };
-          })
-          .filter((item): item is { entry: SearchEntry; score: number } => Boolean(item))
-          .sort((a, b) => b.score - a.score)
-          .slice(0, 20)
-          .map((item) => item.entry);
-
+    const matches = findSiteSearchMatches(query, entries);
     resultsEl.replaceChildren();
     renderedLinks = [];
-    activeIdx = 0;
+    selectMatch(0);
 
     if (matches.length === 0) {
       const empty = document.createElement("div");
       empty.className = "site-search-empty";
+      empty.setAttribute("role", "status");
       empty.textContent = query.trim() ? `未找到与「${query.trim()}」相关的内容` : "暂无可搜索页面";
       resultsEl.appendChild(empty);
       return;
     }
 
-    matches.forEach((entry, idx) => {
+    matches.forEach(({ entry, href, heading, excerpt }, idx) => {
       const a = document.createElement("a");
       a.className = "site-search-item";
-      a.href = `${rootPrefix}${entry.href}`;
+      a.id = `site-search-result-${idx}`;
+      a.setAttribute("href", `${rootPrefix}${href}`);
       a.setAttribute("role", "option");
-      a.setAttribute("aria-selected", idx === 0 ? "true" : "false");
 
       const title = document.createElement("div");
       title.className = "site-search-item-title";
-      title.textContent = entry.title;
+      title.textContent = heading || entry.title;
 
       const meta = document.createElement("div");
       meta.className = "site-search-item-meta";
-      meta.textContent = `${entry.projectTitle} · ${entry.sectionTitle}`;
+      meta.textContent = [entry.projectTitle, entry.sectionTitle, heading ? entry.title : ""].filter(Boolean).join(" · ");
 
       a.appendChild(title);
       a.appendChild(meta);
 
-      if (entry.excerpt) {
-        const excerpt = document.createElement("div");
-        excerpt.className = "site-search-item-excerpt";
-        excerpt.textContent = entry.excerpt;
-        a.appendChild(excerpt);
+      if (excerpt) {
+        const snippet = document.createElement("div");
+        snippet.className = "site-search-item-excerpt";
+        snippet.textContent = excerpt;
+        a.appendChild(snippet);
       }
 
-      a.addEventListener("mouseenter", () => {
-        activeIdx = idx;
-        renderedLinks.forEach((el, i) => el.setAttribute("aria-selected", i === activeIdx ? "true" : "false"));
-      });
+      a.addEventListener("mouseenter", () => selectMatch(idx));
       a.addEventListener("click", () => dialog.close());
 
       resultsEl.appendChild(a);
       renderedLinks.push(a);
     });
+    selectMatch(0);
   };
 
   const openSearch = async () => {
@@ -407,13 +437,11 @@ function initSearchDialog(): void {
     if (event.isComposing || event.keyCode === 229) return;
     if (event.key === "ArrowDown" && renderedLinks.length > 0) {
       event.preventDefault();
-      activeIdx = (activeIdx + 1) % renderedLinks.length;
-      renderedLinks.forEach((el, i) => el.setAttribute("aria-selected", i === activeIdx ? "true" : "false"));
+      selectMatch((activeIdx + 1) % renderedLinks.length);
       renderedLinks[activeIdx]?.scrollIntoView({ block: "nearest" });
     } else if (event.key === "ArrowUp" && renderedLinks.length > 0) {
       event.preventDefault();
-      activeIdx = (activeIdx - 1 + renderedLinks.length) % renderedLinks.length;
-      renderedLinks.forEach((el, i) => el.setAttribute("aria-selected", i === activeIdx ? "true" : "false"));
+      selectMatch((activeIdx - 1 + renderedLinks.length) % renderedLinks.length);
       renderedLinks[activeIdx]?.scrollIntoView({ block: "nearest" });
     } else if (event.key === "Enter" && renderedLinks[activeIdx]) {
       event.preventDefault();
