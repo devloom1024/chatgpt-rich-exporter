@@ -94,7 +94,8 @@ export function useStudioRoute() {
 
   useEffect(() => {
     const onHashChange = () => {
-      setRoute(readCurrentRoute());
+      const next = readCurrentRoute();
+      setRoute((previous) => formatStudioHash(previous) === formatStudioHash(next) ? previous : next);
     };
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
@@ -102,7 +103,7 @@ export function useStudioRoute() {
 
   const navigate = useCallback((next: StudioRoute, options?: { replace?: boolean }) => {
     const targetHash = formatStudioHash(next);
-    setRoute(next);
+    setRoute((previous) => formatStudioHash(previous) === targetHash ? previous : next);
     if (typeof window === "undefined") return;
     if (window.location.hash === targetHash) return;
     if (options?.replace) {

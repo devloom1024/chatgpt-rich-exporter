@@ -23,7 +23,7 @@ type ProjectDetailsViewProps = {
 };
 
 const creationModes = [
-  { value: "blank", title: "空白项目", description: "从空白目录开始编排", icon: FilePlus2 },
+  { value: "blank", title: "空白项目", description: null, icon: FilePlus2 },
   { value: "sources", title: "从素材生成", description: "将会话拆成目录和页面", icon: Sparkles }
 ] as const;
 
@@ -131,14 +131,14 @@ export function ProjectDetailsView({ macDesktop, sources, sourceIds, project, on
                     <Icon className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
                     <span className="flex min-w-0 flex-1 flex-col gap-1">
                       <span className="text-sm font-medium">{name}</span>
-                      <span className="text-xs text-muted-foreground">{hint}</span>
+                      {hint && <span className="text-xs text-muted-foreground">{hint}</span>}
                     </span>
                     <RadioGroupItem id={"create-project-" + value} value={value} aria-label={name} />
                   </label>
                 ))}
               </RadioGroup>
               {fromSources && (sources.length ? <ProjectSourcePicker selection={selection} /> : (
-                <p role="status" className="text-sm text-muted-foreground">素材库为空。导入会话后可以在这里选择。</p>
+                <p role="status" className="text-sm text-muted-foreground">导入会话后，即可从素材创建项目。</p>
               ))}
             </fieldset>
           )}

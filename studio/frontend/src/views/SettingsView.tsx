@@ -404,8 +404,8 @@ export function SettingsView({
                 <ConfirmDialog
                   open={confirmCleanup}
                   title="清理未使用的附件？"
-                  message="仅清理超过 24 小时且未被素材、项目草稿和历史版本使用的文件。"
-                  confirmLabel="清理附件"
+                  message="将删除超过 24 小时、且没有被素材或项目使用的附件。"
+                  confirmLabel="清理"
                   destructive
                   onCancel={() => setConfirmCleanup(false)}
                   onConfirm={() => {

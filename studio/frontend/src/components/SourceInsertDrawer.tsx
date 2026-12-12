@@ -105,7 +105,7 @@ export function SourceInsertDrawer({
           <div className="rounded-2xl border border-dashed border-border px-4 py-10 text-center text-xs text-muted-foreground">
             {sources.length === 0
               ? "素材库为空。拖入导出的 -source.zip 或 .json 即可在此挑选消息插入。"
-              : "没有匹配的素材会话"}
+              : "找不到匹配的会话"}
           </div>
         ) : (
           filteredSources.map((src) => {

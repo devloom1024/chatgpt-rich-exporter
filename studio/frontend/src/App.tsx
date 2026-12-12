@@ -13,7 +13,7 @@ import { IMPORT_PHASE_LABEL } from "./components/ImportStatusCard";
 import { ProjectVersionHistory } from "./components/ProjectVersionHistory";
 import { ProjectsTabBar } from "./components/ProjectsTabBar";
 import { QuickInitModal } from "./components/QuickInitModal";
-import { getRouteDocumentTitle, useStudioRoute } from "./router";
+import { getRouteDocumentTitle, useStudioRoute, type StudioRoute } from "./router";
 import { isMacDesktop, useStudioStore } from "./state/useStudioStore";
 import { isDesktopRuntime, openExternalUrl } from "./storage/studio-db";
 import { EditorView } from "./views/EditorView";
@@ -30,7 +30,13 @@ export function App() {
   const [historyProjectId, setHistoryProjectId] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [quickTokenInput, setQuickTokenInput] = useState("");
+  const [lastSourcesRoute, setLastSourcesRoute] = useState<Extract<StudioRoute, { view: "sources" }> | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const sourcesRoute = route.view === "sources" ? route : lastSourcesRoute;
+  useEffect(() => {
+    if (route.view === "sources") setLastSourcesRoute(route);
+  }, [route]);
 
   const detailsProject = route.view === "project-details"
     ? store.projects.find((project) => project.id === route.projectId)
@@ -180,7 +186,7 @@ export function App() {
         />
 
         {/* Right Primary Column: Active Domain Content */}
-        <main className="studio-workspace flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
+        <main className="studio-workspace relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
           {/* Projects Domain Top Multi-Project Tab Bar (All Projects + Open Project Tabs) */}
           {(route.view === "projects" || route.view === "editor") && (
             <ProjectsTabBar
@@ -261,6 +267,8 @@ export function App() {
           {route.view === "projects" && (
             <ProjectsView
               projects={store.projects}
+              loadStatus={store.snapshotStatus}
+              onRetryLoad={store.reloadSnapshot}
               onOpenProject={store.openProjectInEditor}
               onCreateNewProject={() => navigate({ view: "create-project" })}
               onEditProjectDetails={(projectId) => navigate({ view: "project-details", projectId })}
@@ -296,13 +304,16 @@ export function App() {
             />
           )}
 
-          {route.view === "sources" && (
+          {sourcesRoute && (
             <SourcesView
               macDesktop={macDesktop}
+              visible={route.view === "sources"}
               sources={store.sourcesList}
-              selectedSourceId={route.sourceId}
+              selectedSourceId={sourcesRoute.sourceId}
+              snapshotStatus={store.snapshotStatus}
               importProgress={store.importProgress}
               importReport={store.importReport}
+              onReloadSnapshot={store.reloadSnapshot}
               onSelectSource={(sourceId) => navigate({ view: "sources", sourceId }, { replace: true })}
               onTriggerImport={triggerImport}
               onRetryImport={store.retryFailedImports}
@@ -378,6 +389,8 @@ export function App() {
           {route.view === "site" && (
             <SiteView
               macDesktop={macDesktop}
+              loadStatus={store.snapshotStatus === "ready" ? store.siteLoadStatus : store.snapshotStatus}
+              onRetryLoad={store.snapshotStatus === "ready" ? store.reloadSite : store.reloadSnapshot}
               projects={store.projects}
               initialConfig={store.siteConfig}
               publishStatus={store.sitePublishStatus}

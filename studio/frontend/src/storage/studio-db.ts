@@ -612,7 +612,7 @@ export async function loadSiteConfig(): Promise<SiteConfig> {
     return { ...memorySiteConfig };
   }
   const res = await apiFetch("/api/site/config", { method: "GET" });
-  if (!res.ok) return { ...DEFAULT_SITE_CONFIG };
+  if (!res.ok) throw new Error(`读取站点配置失败 (${res.status})`);
   const data = (await res.json()) as { config?: Partial<SiteConfig> | null };
   if (!data.config) return { ...DEFAULT_SITE_CONFIG };
   return { ...DEFAULT_SITE_CONFIG, ...data.config };
@@ -639,15 +639,7 @@ export async function getSitePublishStatus(): Promise<SitePublishStatus> {
     return { ...memorySiteStatus };
   }
   const res = await apiFetch("/api/site/status", { method: "GET" });
-  if (!res.ok) {
-    return {
-      published: false,
-      projectCount: 0,
-      pageCount: 0,
-      fileCount: 0,
-      previewPath: mode === "remote" ? "/" : "/site/"
-    };
-  }
+  if (!res.ok) throw new Error(`读取站点发布状态失败 (${res.status})`);
   return (await res.json()) as SitePublishStatus;
 }
 

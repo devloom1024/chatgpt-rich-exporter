@@ -32,8 +32,8 @@ import {
   pageBlockToContentBlocks,
   type NewPageBlockDraft
 } from "@core/project";
-import { ContentDocumentView } from "@refolio/core/content";
 import { hydrateContentBlocksWithAssets } from "../loaders/importer";
+import { PreviewSlot, StudioDocumentPreview } from "./StudioDocumentPreview";
 import { Badge } from "@refolio/ui/components/badge";
 import { Button } from "@refolio/ui/components/button";
 import {
@@ -205,7 +205,7 @@ const PageBlockPreview = memo(function PageBlockPreview({
   return (
     <div className={cn("studio-block-preview", block.included === false && "opacity-45 grayscale")}>
       {contentBlocks.length > 0 ? (
-        <ContentDocumentView blocks={contentBlocks} />
+        <StudioDocumentPreview blocks={contentBlocks} />
       ) : (
         <div className="py-1 text-xs text-muted-foreground">空白内容块</div>
       )}
@@ -559,7 +559,13 @@ export function PageCanvas({
                         onOpenDrawer={() => openInspector(document.getElementById(surfaceId))}
                       />
                     ) : (
-                      <PageBlockPreview block={block} assetUrlMap={assetUrlMap} />
+                      block.kind === "dil-widget" || (block.kind === "markdown" && block.markdown.length > 2500) ? (
+                        <PreviewSlot eager={isSelected} estimatedHeight={block.kind === "dil-widget" ? 640 : 320}>
+                          <PageBlockPreview block={block} assetUrlMap={assetUrlMap} />
+                        </PreviewSlot>
+                      ) : (
+                        <PageBlockPreview block={block} assetUrlMap={assetUrlMap} />
+                      )
                     )}
                   </div>
                 </div>

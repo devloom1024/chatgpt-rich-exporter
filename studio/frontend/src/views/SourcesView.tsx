@@ -1,36 +1,40 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { memo, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
   Archive,
   ArrowLeft,
   ExternalLink,
   Library,
-  MoreHorizontal,
   Search,
-  Trash2
+  Trash2,
+  Upload
 } from "lucide-react";
-import type { SourceConversation } from "@core/contracts";
+import type { Message, MessageRole, SourceConversation } from "@core/contracts";
 import { extractMessageTitle } from "@core/bundle";
-import { ContentDocumentView } from "@refolio/core/content";
 import { messageToContentBlocks } from "@refolio/core/conversation-preview";
 import { buildAssetUrlMap, hydrateContentBlocksWithAssets } from "../loaders/importer";
 import { Button } from "@refolio/ui/components/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@refolio/ui/components/dropdown-menu";
 import { Input } from "@refolio/ui/components/input";
+import { Skeleton } from "@refolio/ui/components/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@refolio/ui/components/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@refolio/ui/components/tooltip";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { ImportStatusCard } from "../components/ImportStatusCard";
+import { SourceMessageOutline } from "../components/SourceMessageOutline";
+import { PreviewSlot, StudioDocumentPreview } from "../components/StudioDocumentPreview";
 import { StudioPaneDivider } from "../components/StudioPaneDivider";
 import { clampPaneWidth, SOURCE_PANE, usePaneContainerWidth, usePaneWidthPreference } from "../lib/pane-width";
 import { cn } from "../lib/utils";
-import type { ImportProgress, ImportReport } from "../state/useStudioStore";
+import type { ImportProgress, ImportReport, StudioSnapshotStatus } from "../state/useStudioStore";
 
 type SourcesViewProps = {
   macDesktop: boolean;
+  visible: boolean;
   sources: SourceConversation[];
   selectedSourceId?: string;
+  snapshotStatus: StudioSnapshotStatus;
   importProgress: ImportProgress | null;
   importReport: ImportReport | null;
+  onReloadSnapshot: () => Promise<void>;
   onSelectSource: (sourceId: string) => void;
   onTriggerImport: () => void;
   onRetryImport: () => void;
@@ -40,15 +44,88 @@ type SourcesViewProps = {
   onDeleteSource: (sourceId: string) => void;
 };
 
-type MessageFilter = "all" | "assistant";
+type MessageFilter = "all" | "assistant" | "user";
 const SOURCE_READER_MIN_WIDTH = 360;
+const EMPTY_MESSAGE_LABELS: Record<MessageFilter, string> = {
+  all: "没有消息",
+  assistant: "没有助手回复",
+  user: "没有用户消息",
+};
+const MESSAGE_ROLE_LABELS: Record<MessageRole, string> = {
+  user: "用户消息",
+  assistant: "助手回复",
+  system: "系统消息",
+  unknown: "其他消息",
+};
+
+const SourceMessageBody = memo(function SourceMessageBody({
+  message,
+  assetUrlMap,
+}: {
+  message: Message;
+  assetUrlMap: Record<string, string>;
+}) {
+  const contentBlocks = hydrateContentBlocksWithAssets(messageToContentBlocks(message), assetUrlMap);
+  return (
+    <div className="studio-block-preview">
+      <StudioDocumentPreview blocks={contentBlocks} />
+    </div>
+  );
+});
+
+const SourceMessageArticle = memo(function SourceMessageArticle({
+  message,
+  assetUrlMap,
+  hidden,
+}: {
+  message: Message;
+  assetUrlMap: Record<string, string>;
+  hidden: boolean;
+}) {
+  const isUser = message.role === "user";
+  const isInteractive = !isUser && Boolean(message.interactive?.code);
+  const deferBody = isInteractive || (!isUser && (
+    message.blocks.length > 4 || message.blocks.some((block) => block.type === "markdown" && block.value.length > 2500)
+  ));
+  const body = <SourceMessageBody message={message} assetUrlMap={assetUrlMap} />;
+  return (
+    <article
+      hidden={hidden}
+      data-source-user-message={isUser && !hidden ? message.id : undefined}
+      tabIndex={isUser ? -1 : undefined}
+      aria-label={MESSAGE_ROLE_LABELS[message.role]}
+      className={cn(
+        "min-w-0 break-anywhere",
+        isUser && "w-fit max-w-4/5 self-end rounded-2xl bg-muted/60 px-4 py-3 focus-visible:outline-2 focus-visible:outline-ring sm:px-5"
+      )}
+    >
+      {deferBody ? <PreviewSlot estimatedHeight={isInteractive ? 640 : 320}>{body}</PreviewSlot> : body}
+    </article>
+  );
+});
+
+function SourceMessageSkeleton() {
+  return (
+    <div aria-hidden="true" className="flex flex-col gap-7">
+      <Skeleton className="h-10 w-2/5 min-w-24 self-end rounded-2xl motion-reduce:animate-none" />
+      <div className="flex flex-col gap-2.5">
+        <Skeleton className="h-4 w-full motion-reduce:animate-none" />
+        <Skeleton className="h-4 w-11/12 motion-reduce:animate-none" />
+        <Skeleton className="h-4 w-2/3 motion-reduce:animate-none" />
+      </div>
+    </div>
+  );
+}
 
 export function SourcesView({
   macDesktop,
+  visible,
   sources,
   selectedSourceId,
+  snapshotStatus,
   importProgress,
   importReport,
+  onReloadSnapshot,
   onSelectSource,
   onTriggerImport,
   onRetryImport,
@@ -91,12 +168,19 @@ export function SourcesView({
     return filteredSources[0] || sources[0] || null;
   }, [selectedSourceId, filteredSources, sources]);
 
-  const assetUrlMap = useMemo(() => buildAssetUrlMap(activeSource?.document.assets ?? []), [activeSource]);
+  const loadingLibrary = snapshotStatus === "loading" && sources.length === 0;
+  const deferredSource = useDeferredValue(activeSource, null);
+  const readerSource = deferredSource?.id === activeSource?.id ? deferredSource : null;
+  const loadingReader = Boolean(activeSource && !readerSource);
+  const readerAssets = readerSource?.document.assets;
+  const assetUrlMap = useMemo(() => buildAssetUrlMap(readerAssets ?? []), [readerAssets]);
   const activeSourceId = activeSource?.id;
   const lastReadSourceId = useRef(activeSourceId);
+  const lastReaderSourceId = useRef(activeSourceId);
   const lastSelectedSourceId = useRef(selectedSourceId);
 
   useEffect(() => {
+    if (!visible) return;
     if (importProgress && !selectedSourceId && lastReadSourceId.current) {
       // Pin the implicit selection before newly imported sources can reorder the list.
       lastSelectedSourceId.current = lastReadSourceId.current;
@@ -108,46 +192,39 @@ export function SourcesView({
       lastSelectedSourceId.current = selectedSourceId;
       if (selectedSourceId) setShowListOnNarrow(false);
     }
-  }, [activeSourceId, importProgress, onSelectSource, selectedSourceId]);
+  }, [activeSourceId, importProgress, onSelectSource, selectedSourceId, visible]);
 
   useEffect(() => {
+    if (!visible || lastReaderSourceId.current === activeSourceId) return;
+    lastReaderSourceId.current = activeSourceId;
     if (readerRef.current) readerRef.current.scrollTop = 0;
-  }, [activeSourceId]);
+  }, [activeSourceId, visible]);
 
   useLayoutEffect(() => {
-    if (previousShowListOnNarrow.current === showListOnNarrow) return;
+    if (!visible || previousShowListOnNarrow.current === showListOnNarrow) return;
     previousShowListOnNarrow.current = showListOnNarrow;
     const target = showListOnNarrow ? searchRef.current : backRef.current;
     if (target?.offsetWidth) target.focus({ preventScroll: true });
-  }, [showListOnNarrow]);
+  }, [showListOnNarrow, visible]);
+
+  useLayoutEffect(() => {
+    if (visible) return;
+    setPendingDelete(null);
+    readerRef.current?.querySelectorAll<HTMLDialogElement>("dialog[open]").forEach((dialog) => dialog.close());
+  }, [visible]);
 
   const displayedMessages = useMemo(() => {
-    if (!activeSource) return [];
-    const messages = activeSource.document.messages;
-    return messageFilter === "assistant" ? messages.filter((msg) => msg.role === "assistant") : messages;
-  }, [activeSource, messageFilter]);
+    if (!readerSource) return [];
+    const messages = readerSource.document.messages;
+    return messageFilter === "all" ? messages : messages.filter((msg) => msg.role === messageFilter);
+  }, [readerSource, messageFilter]);
 
   function selectSource(sourceId: string) {
     onSelectSource(sourceId);
     setShowListOnNarrow(false);
   }
 
-  const libraryActions = (
-    <div className="flex shrink-0 items-center gap-1">
-      {sources.length > 0 && (
-        <Tooltip>
-          <TooltipTrigger render={<Button variant="ghost" size="icon" onClick={onExportSourcesPack} aria-label="备份全库" />}>
-            <Archive aria-hidden="true" />
-          </TooltipTrigger>
-          <TooltipContent side="bottom">备份全库</TooltipContent>
-        </Tooltip>
-      )}
-      <Button onClick={onTriggerImport} disabled={Boolean(importProgress)}>
-        {importProgress ? "导入中…" : "导入"}
-      </Button>
-    </div>
-  );
-
+  const importLabel = importProgress ? "导入中…" : "导入";
   const importStatus = (importProgress || importReport) && (
     <ImportStatusCard
       progress={importProgress}
@@ -158,27 +235,42 @@ export function SourcesView({
   );
 
   return (
-    <div ref={workspaceRef} className="studio-sources flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
-      {sources.length === 0 ? (
+    <div
+      ref={workspaceRef}
+      inert={!visible}
+      className={cn(
+        "studio-sources flex min-h-0 flex-1 flex-col overflow-hidden bg-background",
+        !visible && "invisible pointer-events-none absolute inset-0 [content-visibility:hidden]"
+      )}
+    >
+      {(loadingLibrary || loadingReader) && (
+        <span className="sr-only" role="status">{loadingLibrary ? "正在加载素材库" : "正在加载会话正文"}</span>
+      )}
+      {sources.length === 0 && !loadingLibrary ? (
         <div className="studio-scroll-region min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-7">
           <div className="mx-auto flex max-w-(--studio-page-width) flex-col gap-6">
             <header className={cn("wails-drag-bar flex flex-wrap items-center justify-between gap-3", macDesktop && "ps-5")}>
               <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">素材库</h1>
-              {libraryActions}
             </header>
-            {importStatus || <section className="flex flex-col items-center gap-3 rounded-xl border border-(--studio-chrome-border) px-4 py-12 text-center">
+            {importStatus || (snapshotStatus === "error" ? (
+              <section className="flex flex-col items-center gap-3 rounded-xl border border-(--studio-chrome-border) px-4 py-12 text-center">
+                <h2 role="alert" className="text-lg font-semibold tracking-tight">素材库加载失败</h2>
+                <Button variant="outline" onClick={() => { void onReloadSnapshot(); }}>重试</Button>
+              </section>
+            ) : <section className="flex flex-col items-center gap-3 rounded-xl border border-(--studio-chrome-border) px-4 py-12 text-center">
               <Library className="size-7 text-muted-foreground" strokeWidth={1.5} aria-hidden="true" />
               <h2 className="text-lg font-semibold tracking-tight">还没有素材</h2>
               <p className="text-sm leading-relaxed text-muted-foreground">
                 从 Chrome 扩展推送会话，或将导出的会话包拖入窗口。
               </p>
-            </section>}
+              <Button onClick={onTriggerImport}>导入素材</Button>
+            </section>)}
           </div>
         </div>
       ) : (
         <div
           className="studio-source-body flex min-h-0 flex-1 overflow-hidden"
-          data-pane={showListOnNarrow || !activeSource ? "list" : "reader"}
+          data-pane={showListOnNarrow || (!activeSource && !loadingLibrary) ? "list" : "reader"}
         >
           <aside
             id={sourceListId}
@@ -191,7 +283,28 @@ export function SourcesView({
               macDesktop && "ps-9"
             )}>
               <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">素材库</h1>
-              {libraryActions}
+              <div className="flex shrink-0 items-center gap-1">
+                <Tooltip>
+                  <TooltipTrigger render={<Button variant="ghost" size="icon" onClick={onExportSourcesPack} disabled={loadingLibrary} aria-label="备份全库" />}>
+                    <Archive aria-hidden="true" />
+                  </TooltipTrigger>
+                  <TooltipContent side="bottom">备份全库</TooltipContent>
+                </Tooltip>
+                <Tooltip>
+                  <TooltipTrigger render={
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      onClick={onTriggerImport}
+                      disabled={Boolean(importProgress)}
+                      aria-label={importLabel}
+                    />
+                  }>
+                    <Upload aria-hidden="true" />
+                  </TooltipTrigger>
+                  <TooltipContent side="bottom">{importLabel}</TooltipContent>
+                </Tooltip>
+              </div>
             </header>
             <div className="studio-scroll-header flex flex-col gap-3 border-b border-(--studio-chrome-border) px-2 pb-3">
               {importStatus}
@@ -204,14 +317,27 @@ export function SourcesView({
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="搜索会话或消息"
                   aria-label="搜索素材会话"
+                  disabled={loadingLibrary}
                   className="w-full bg-background pl-9"
                 />
               </search>
             </div>
 
-            <div className="studio-scroll-region flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-2">
-              {filteredSources.length === 0 ? (
-                <p role="status" className="px-3 py-8 text-center text-sm text-muted-foreground">没有匹配的素材会话</p>
+            <div
+              aria-busy={loadingLibrary || undefined}
+              className="studio-scroll-region flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-2"
+            >
+              {loadingLibrary ? (
+                <div aria-hidden="true" className="flex flex-col gap-1">
+                  {[70, 54, 78].map((width) => (
+                    <div key={width} className="flex flex-col gap-2 px-2.5 py-2.5">
+                      <Skeleton className="h-4 motion-reduce:animate-none" style={{ width: `${width}%` }} />
+                      <Skeleton className="h-3 w-1/4 motion-reduce:animate-none" />
+                    </div>
+                  ))}
+                </div>
+              ) : filteredSources.length === 0 ? (
+                <p role="status" className="px-3 py-8 text-center text-sm text-muted-foreground">找不到匹配的会话</p>
               ) : (
                 filteredSources.map((src) => {
                   const isActive = activeSource?.id === src.id;
@@ -254,12 +380,33 @@ export function SourcesView({
             )}
           </aside>
 
+          {visible && readerSource && (
+            <SourceMessageOutline
+              key={readerSource.id}
+              messages={readerSource.document.messages}
+              displayedMessages={displayedMessages}
+              readerRef={readerRef}
+              onRevealMessages={() => setMessageFilter("all")}
+            />
+          )}
+
           <section
             ref={readerRef}
             aria-label="素材会话详情"
+            aria-busy={loadingLibrary || loadingReader || undefined}
             className="studio-source-reader studio-scroll-region min-h-0 min-w-0 flex-1 overflow-y-auto bg-background px-4 py-6 sm:px-7"
           >
             {importStatus && <div className="studio-source-reader-import">{importStatus}</div>}
+            {loadingLibrary && (
+              <div aria-hidden="true" className="mx-auto flex max-w-(--studio-reading-width) flex-col gap-5">
+                <div className="flex flex-col gap-3 border-b border-(--studio-chrome-border) pb-4">
+                  <Skeleton className="h-7 w-2/5 motion-reduce:animate-none" />
+                  <Skeleton className="h-3 w-1/4 motion-reduce:animate-none" />
+                  <Skeleton className="h-7 w-36 motion-reduce:animate-none" />
+                </div>
+                <SourceMessageSkeleton />
+              </div>
+            )}
             {activeSource && (
               <div className="mx-auto flex max-w-(--studio-reading-width) flex-col gap-5">
                 <header className="flex flex-col gap-4 border-b border-(--studio-chrome-border) pb-4">
@@ -301,22 +448,22 @@ export function SourcesView({
                         )}
                       </div>
                     </div>
-                    <div className="flex shrink-0 items-center gap-1">
+                    <div className="ms-auto flex shrink-0 items-center gap-1">
                       <Button variant="outline" onClick={() => onCreateProjectFromSource(activeSource)}>创建项目</Button>
-                      <DropdownMenu>
-                        <DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label="更多素材操作" />}>
-                          <MoreHorizontal aria-hidden="true" />
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">
-                          <DropdownMenuItem
-                            variant="destructive"
+                      <Tooltip>
+                        <TooltipTrigger render={
+                          <Button
+                            variant="ghost"
+                            size="icon"
                             onClick={() => setPendingDelete(activeSource)}
-                          >
-                            <Trash2 aria-hidden="true" />
-                            删除此原始素材
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
+                            aria-label="删除素材"
+                            aria-haspopup="dialog"
+                          />
+                        }>
+                          <Trash2 aria-hidden="true" />
+                        </TooltipTrigger>
+                        <TooltipContent side="bottom">删除素材</TooltipContent>
+                      </Tooltip>
                     </div>
                   </div>
 
@@ -327,55 +474,32 @@ export function SourcesView({
                     aria-label="筛选消息视图"
                     value={[messageFilter]}
                     onValueChange={([value]) => {
-                      if (value === "all" || value === "assistant") setMessageFilter(value);
+                      if (value === "all" || value === "assistant" || value === "user") {
+                        setMessageFilter(value);
+                      }
                     }}
                   >
-                    <ToggleGroupItem value="all">全部消息</ToggleGroupItem>
-                    <ToggleGroupItem value="assistant">仅助手回复</ToggleGroupItem>
+                    <ToggleGroupItem value="all">全部</ToggleGroupItem>
+                    <ToggleGroupItem value="assistant">仅助手</ToggleGroupItem>
+                    <ToggleGroupItem value="user">仅用户</ToggleGroupItem>
                   </ToggleGroup>
                 </header>
 
-                <div className="flex min-w-0 flex-col gap-5">
-                  {displayedMessages.length === 0 ? (
+                <div key={readerSource?.id} className="flex min-w-0 flex-col gap-6 sm:gap-8">
+                  {loadingReader && <SourceMessageSkeleton />}
+                  {!loadingReader && displayedMessages.length === 0 && (
                     <div role="status" className="px-4 py-12 text-center text-sm text-muted-foreground">
-                      当前筛选条件下没有消息
+                      {EMPTY_MESSAGE_LABELS[messageFilter]}
                     </div>
-                  ) : (
-                    displayedMessages.map((msg) => {
-                      const origIndex = activeSource.document.messages.findIndex((m) => m.id === msg.id);
-                      const isUser = msg.role === "user";
-                      const contentBlocks = hydrateContentBlocksWithAssets(messageToContentBlocks(msg), assetUrlMap);
-
-                      return (
-                        <article
-                          key={msg.id}
-                          className={isUser
-                            ? "group min-w-0 rounded-xl bg-muted/60 px-4 py-3.5 sm:px-5"
-                            : "group min-w-0 border-b border-(--studio-chrome-border) px-1 pb-5 last:border-b-0"
-                          }
-                        >
-                          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex items-center gap-2 text-xs">
-                              <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                                #{origIndex + 1}
-                              </span>
-                              <span
-                                className={`font-semibold ${
-                                  isUser ? "text-muted-foreground" : "text-foreground"
-                                }`}
-                              >
-                                {isUser ? "你" : (msg.label || "ChatGPT")}
-                              </span>
-                            </div>
-                          </div>
-
-                          <div className="studio-block-preview">
-                            <ContentDocumentView blocks={contentBlocks} />
-                          </div>
-                        </article>
-                      );
-                    })
                   )}
+                  {readerSource?.document.messages.map((message) => (
+                    <SourceMessageArticle
+                      key={message.id}
+                      message={message}
+                      assetUrlMap={assetUrlMap}
+                      hidden={messageFilter !== "all" && message.role !== messageFilter}
+                    />
+                  ))}
                 </div>
               </div>
             )}
@@ -384,12 +508,12 @@ export function SourcesView({
       )}
 
       <ConfirmDialog
-        open={pendingDelete !== null}
-        title="确认删除原始素材？"
+        open={visible && pendingDelete !== null}
+        title="删除素材？"
         message={pendingDelete
-          ? `确定删除《${pendingDelete.document.title || pendingDelete.id}》吗？已生成的项目文档和历史版本会保留。`
+          ? `《${pendingDelete.document.title || pendingDelete.id}》将从素材库删除。此操作无法撤销。`
           : ""}
-        confirmLabel="确认删除"
+        confirmLabel="删除"
         cancelLabel="取消"
         destructive
         onCancel={() => setPendingDelete(null)}

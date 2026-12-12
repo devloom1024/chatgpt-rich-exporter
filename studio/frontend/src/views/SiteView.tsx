@@ -14,10 +14,12 @@ import { Badge } from "@refolio/ui/components/badge";
 import { Button } from "@refolio/ui/components/button";
 import { Checkbox } from "@refolio/ui/components/checkbox";
 import { Input } from "@refolio/ui/components/input";
+import { Skeleton } from "@refolio/ui/components/skeleton";
 import { Textarea } from "@refolio/ui/components/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@refolio/ui/components/tooltip";
 import { ProjectMark } from "../components/ProjectMark";
 import { cn } from "../lib/utils";
+import type { StudioSnapshotStatus } from "../state/useStudioStore";
 import type { SitePublishStatus, StudioBackendMode } from "../storage/studio-db";
 import { resolveSitePreviewUrl } from "../loaders/site-publisher";
 
@@ -30,6 +32,8 @@ type ProjectPublishDraft = {
 
 type SiteViewProps = {
   macDesktop: boolean;
+  loadStatus: StudioSnapshotStatus;
+  onRetryLoad: () => Promise<void>;
   projects: StudioProject[];
   initialConfig: SiteConfig;
   publishStatus: SitePublishStatus | null;
@@ -63,7 +67,58 @@ function buildInitialDrafts(projects: StudioProject[]): Record<string, ProjectPu
   return map;
 }
 
-export function SiteView({
+export function SiteView({ loadStatus, onRetryLoad, ...props }: SiteViewProps) {
+  if (loadStatus === "ready") return <SiteEditor {...props} />;
+
+  return (
+    <div className="studio-site flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
+      <div className={cn("studio-scroll-region min-h-0 flex-1 overflow-y-auto px-4 pt-6 pb-8 sm:px-7", props.macDesktop && "pt-9")}>
+        <div className="mx-auto flex max-w-(--studio-page-width) flex-col gap-6">
+          <h1 className="wails-drag-bar text-xl font-semibold tracking-tight sm:text-2xl">站点与发布</h1>
+          {loadStatus === "loading" ? (
+            <>
+              <span role="status" className="sr-only">正在加载站点</span>
+              <div aria-busy="true" className="studio-site-columns">
+                <div aria-hidden="true" className="flex flex-col gap-6">
+                  <div className="flex flex-col gap-3">
+                    <Skeleton className="h-5 w-24 motion-reduce:animate-none" />
+                    {[64, 48, 76].map((width) => (
+                      <div key={width} className="flex items-center gap-3 border-b border-(--studio-chrome-border) py-2">
+                        <Skeleton className="size-4 motion-reduce:animate-none" />
+                        <Skeleton className="h-4 motion-reduce:animate-none" style={{ width: `${width}%` }} />
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex flex-col gap-3">
+                    <Skeleton className="h-5 w-20 motion-reduce:animate-none" />
+                    <Skeleton className="h-8 w-full motion-reduce:animate-none" />
+                    <Skeleton className="h-16 w-full motion-reduce:animate-none" />
+                  </div>
+                </div>
+                <div aria-hidden="true" className="flex flex-col gap-3">
+                  <Skeleton className="h-5 w-20 motion-reduce:animate-none" />
+                  <div className="flex min-h-80 flex-col gap-3 rounded-xl border border-(--studio-chrome-border) p-4">
+                    <Skeleton className="h-4 w-1/2 motion-reduce:animate-none" />
+                    <Skeleton className="h-6 w-3/4 motion-reduce:animate-none" />
+                    <Skeleton className="h-3 w-2/3 motion-reduce:animate-none" />
+                    <Skeleton className="mt-3 h-20 w-full motion-reduce:animate-none" />
+                  </div>
+                </div>
+              </div>
+            </>
+          ) : (
+            <section className="flex flex-col items-center gap-3 rounded-xl border border-(--studio-chrome-border) px-4 py-12 text-center">
+              <h2 role="alert" className="text-lg font-semibold tracking-tight">站点加载失败</h2>
+              <Button variant="outline" onClick={() => { void onRetryLoad(); }}>重试</Button>
+            </section>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SiteEditor({
   macDesktop,
   projects,
   initialConfig,
@@ -73,7 +128,7 @@ export function SiteView({
   onPublish,
   onDownloadZip,
   onOpenProject
-}: SiteViewProps) {
+}: Omit<SiteViewProps, "loadStatus" | "onRetryLoad">) {
   const [config, setConfig] = useState<SiteConfig>({ ...initialConfig });
   const [drafts, setDrafts] = useState<Record<string, ProjectPublishDraft>>(() => buildInitialDrafts(projects));
   const [busyAction, setBusyAction] = useState<"save" | "publish" | "zip" | null>(null);

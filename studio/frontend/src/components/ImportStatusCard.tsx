@@ -1,7 +1,7 @@
 import { X } from "lucide-react";
 import { Button } from "@refolio/ui/components/button";
 import { Progress } from "@refolio/ui/components/progress";
-import type { ImportProgress, ImportReport } from "../state/useStudioStore";
+import { formatImportFailureSummary, type ImportProgress, type ImportReport } from "../state/useStudioStore";
 
 export const IMPORT_PHASE_LABEL = {
   parsing: "正在解析文件",
@@ -40,7 +40,7 @@ export function ImportStatusCard({ progress, report, onRetry, onDismiss }: Impor
     <div className="flex flex-col gap-2 rounded-lg border border-destructive/30 bg-card px-3 py-2.5 text-xs">
       <div className="flex items-start justify-between gap-2">
         <p role="status" className="font-medium leading-6">
-          已导入 {report.succeeded} 个文件，{report.failures.length} 个失败
+          {formatImportFailureSummary(report.succeeded, report.failures.length)}
         </p>
         <Button type="button" size="icon-xs" variant="ghost" onClick={onDismiss} aria-label="关闭导入结果">
           <X aria-hidden="true" />

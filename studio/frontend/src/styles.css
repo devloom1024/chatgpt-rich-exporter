@@ -321,6 +321,7 @@
   }
 
   .studio-source-body[data-pane="list"] > .studio-source-reader,
+  .studio-source-body[data-pane="list"] > .studio-source-message-outline,
   .studio-source-body[data-pane="reader"] > .studio-source-list {
     display: none;
   }
@@ -400,6 +401,15 @@
   color: var(--dil-text);
   font-size: 15px;
   line-height: 1.72;
+}
+
+.studio-preview-slot:not([data-preview-pending]) {
+  content-visibility: auto;
+}
+
+.studio-preview-slot[data-preview-pending] {
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--muted) 55%, transparent);
 }
 
 /* Wails v3 macOS HiddenInset draggable titlebar region */

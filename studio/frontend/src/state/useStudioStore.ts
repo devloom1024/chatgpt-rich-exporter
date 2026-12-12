@@ -14,7 +14,6 @@ import {
   addPageToSection,
   addSectionToProject,
   appendSectionsToProject,
-  collectAssetsForProject,
   collectUsedProjectIds,
   convertBlockToEditable,
   createEmptyProject,
@@ -41,7 +40,8 @@ import { extractMessageTitle } from "@core/bundle";
 import type { StudioImportResult } from "@core/project-export";
 import { yieldToMain } from "@core/yield";
 import { exportProjectAsync, exportSourcesPackAsync, triggerStudioDownload } from "../loaders/exporter";
-import { buildAssetUrlMap, importStudioFile, prepareImportedProject } from "../loaders/importer";
+import { importStudioFile, prepareImportedProject } from "../loaders/importer";
+import { useProjectAssetUrls } from "./useProjectAssetUrls";
 import { exportStaticSiteZipAsync, publishStaticSiteAsync, resolveSitePreviewUrl } from "../loaders/site-publisher";
 import {
   approvePairRequest,
@@ -92,6 +92,14 @@ export type ImportReport = {
   failures: ImportFailure[];
 };
 
+export type StudioSnapshotStatus = "loading" | "ready" | "error";
+
+export function formatImportFailureSummary(succeeded: number, failedCount: number): string {
+  return succeeded === 0
+    ? `${failedCount} 个文件导入失败`
+    : `已导入 ${succeeded} 个文件，${failedCount} 个失败`;
+}
+
 export function firstPageId(project?: StudioProject | null): string | null {
   if (!project) return null;
   for (const sec of project.sections) {
@@ -114,7 +122,9 @@ export function useStudioStore(
   const [lastActiveProjectId, setLastActiveProjectIdState] = useState<string | null>(null);
   const [openProjectIds, setOpenProjectIds] = useState<string[]>([]);
   const [lastProjectsTab, setLastProjectsTab] = useState<"all" | string>("all");
-  const [dbReady, setDbReady] = useState(false);
+  const [snapshotStatus, setSnapshotStatus] = useState<StudioSnapshotStatus>("loading");
+  const dbReady = snapshotStatus === "ready";
+  const initialSnapshotRequested = useRef(false);
 
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [lastSavedAt, setLastSavedAt] = useState<Date | null>(null);
@@ -133,6 +143,8 @@ export function useStudioStore(
   // Site state
   const [siteConfig, setSiteConfig] = useState<SiteConfig>({ ...DEFAULT_SITE_CONFIG });
   const [sitePublishStatus, setSitePublishStatus] = useState<SitePublishStatus | null>(null);
+  const [siteLoadStatus, setSiteLoadStatus] = useState<StudioSnapshotStatus>("loading");
+  const siteLoadRequest = useRef(0);
 
   // Feedback, pairing & remote auth
   const [error, setError] = useState("");
@@ -206,10 +218,7 @@ export function useStudioStore(
     return firstPageId(activeProject);
   }, [activeProject, activePageIdByProject]);
 
-  const allAssets = useMemo(() => {
-    return activeProject ? collectAssetsForProject(activeProject, sourcesMap) : [];
-  }, [activeProject, sourcesMap]);
-  const assetUrlMap = useMemo(() => buildAssetUrlMap(allAssets), [allAssets]);
+  const assetUrlMap = useProjectAssetUrls(activeProject, sourcesMap);
 
   const bannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -297,7 +306,23 @@ export function useStudioStore(
     scheduleProjectSave(nextProj);
   }, [scheduleProjectSave]);
 
+  const reloadSite = useCallback(async () => {
+    const request = ++siteLoadRequest.current;
+    setSiteLoadStatus((previous) => previous === "ready" ? previous : "loading");
+    try {
+      const [config, publishStatus] = await Promise.all([loadSiteConfig(), getSitePublishStatus()]);
+      if (request !== siteLoadRequest.current) return;
+      setSiteConfig(config);
+      setSitePublishStatus(publishStatus);
+      setSiteLoadStatus("ready");
+    } catch {
+      if (request !== siteLoadRequest.current) return;
+      setSiteLoadStatus((previous) => previous === "ready" ? previous : "error");
+    }
+  }, []);
+
   const loadSnapshotFromBackend = useCallback(async (initial = false) => {
+    if (initial) setSnapshotStatus((previous) => previous === "error" ? "loading" : previous);
     const sourcesBeforeLoad = sourcesRef.current;
     try {
       const snap = await loadStudioSnapshot();
@@ -325,8 +350,7 @@ export function useStudioStore(
         return [...byId.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
       });
       if (initial) {
-        void loadSiteConfig().then(setSiteConfig).catch(() => undefined);
-        void getSitePublishStatus().then(setSitePublishStatus).catch(() => undefined);
+        void reloadSite();
         const preferred = (snap.lastActiveProjectId && snap.projects.some((p) => p.id === snap.lastActiveProjectId))
           ? snap.lastActiveProjectId
           : (snap.projects[0]?.id || null);
@@ -339,16 +363,18 @@ export function useStudioStore(
           }
         }
       }
+      setSnapshotStatus("ready");
     } catch (err) {
       if (err instanceof StudioUnauthorizedError && getStudioBackendMode() === "remote") {
         setNeedsRemoteToken(true);
       }
-    } finally {
-      if (initial) setDbReady(true);
+      setSnapshotStatus((previous) => previous === "ready" ? previous : "error");
     }
-  }, [replaceSources]);
+  }, [reloadSite, replaceSources]);
 
   useEffect(() => {
+    if (initialSnapshotRequested.current) return;
+    initialSnapshotRequested.current = true;
     void loadSnapshotFromBackend(true);
   }, [loadSnapshotFromBackend]);
 
@@ -390,13 +416,13 @@ export function useStudioStore(
   // Refresh snapshot on window focus (e.g. after Chrome extension pushes a new source)
   useEffect(() => {
     const onFocus = () => {
-      if (getStudioBackendMode() !== "memory" && !needsRemoteToken) {
+      if (dbReady && getStudioBackendMode() !== "memory" && !needsRemoteToken) {
         void loadSnapshotFromBackend(false);
       }
     };
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [loadSnapshotFromBackend, needsRemoteToken]);
+  }, [dbReady, loadSnapshotFromBackend, needsRemoteToken]);
 
   // Poll pending Chrome extension pair requests in local / desktop mode
   useEffect(() => {
@@ -663,7 +689,7 @@ export function useStudioStore(
       if (failures.length) {
         setImportReport({ succeeded, sourceIds: importedIds, failures });
         if (latestRoute.view !== "sources") {
-          flashBanner(`已导入 ${succeeded} 个文件，${failures.length} 个失败`, "查看导入结果", viewImportedSources);
+          flashBanner(formatImportFailureSummary(succeeded, failures.length), "查看导入结果", viewImportedSources);
         }
       } else if (lastImportedProject) {
         const project = lastImportedProject;
@@ -736,7 +762,7 @@ export function useStudioStore(
     if (route.view === "sources" && route.sourceId === sourceId) {
       navigate({ view: "sources" }, { replace: true });
     }
-    flashBanner("已从全局素材库移除该会话");
+    flashBanner("素材已删除");
   }, [route, navigate, flashBanner, replaceSources, writeSources]);
 
   const handleExportProject = useCallback((projectId: string, format: ExportFormat, settings: ExportSettings) => {
@@ -1028,10 +1054,12 @@ export function useStudioStore(
     activePageId,
     assetUrlMap,
     dbReady,
+    snapshotStatus,
     saveState,
     lastSavedAt,
     siteConfig,
     sitePublishStatus,
+    siteLoadStatus,
     pendingPairs,
     needsRemoteToken,
     error,
@@ -1087,7 +1115,8 @@ export function useStudioStore(
     persistSiteAndProjects,
     handlePublishStaticSite,
     handleDownloadStaticSiteZip,
-    reloadSnapshot: () => loadSnapshotFromBackend(false),
+    reloadSnapshot: () => loadSnapshotFromBackend(!dbReady),
+    reloadSite,
     editorActions
   };
 }

@@ -8,12 +8,16 @@ import {
 } from "@refolio/ui/components/dropdown-menu";
 import { Input } from "@refolio/ui/components/input";
 import { NativeSelect, NativeSelectOption } from "@refolio/ui/components/native-select";
+import { Skeleton } from "@refolio/ui/components/skeleton";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { ProjectMark } from "../components/ProjectMark";
 import { cn } from "../lib/utils";
+import type { StudioSnapshotStatus } from "../state/useStudioStore";
 
 type ProjectsViewProps = {
   projects: StudioProject[];
+  loadStatus: StudioSnapshotStatus;
+  onRetryLoad: () => Promise<void>;
   onOpenProject: (projectId: string) => void;
   onCreateNewProject: () => void;
   onEditProjectDetails: (projectId: string) => void;
@@ -33,10 +37,14 @@ function formatRelativeDate(iso: string): string {
   return date.toLocaleDateString();
 }
 
-export function ProjectsView({ projects, onOpenProject, onCreateNewProject, onEditProjectDetails, onDeleteProject, onExportProject }: ProjectsViewProps) {
+export function ProjectsView({
+  projects, loadStatus, onRetryLoad, onOpenProject, onCreateNewProject, onEditProjectDetails, onDeleteProject, onExportProject
+}: ProjectsViewProps) {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [pendingDelete, setPendingDelete] = useState<StudioProject | null>(null);
+  const loading = projects.length === 0 && loadStatus === "loading";
+  const loadFailed = projects.length === 0 && loadStatus === "error";
 
   const filteredProjects = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -91,7 +99,37 @@ export function ProjectsView({ projects, onOpenProject, onCreateNewProject, onEd
           )}
         </header>
 
-        {projects.length === 0 ? (
+        {loading ? (
+          <>
+            <span role="status" className="sr-only">正在加载项目</span>
+            <div aria-busy="true" className="flex flex-col gap-4">
+              <div aria-hidden="true" className="flex flex-wrap items-center gap-2">
+                <Skeleton className="h-8 min-w-0 basis-full motion-reduce:animate-none @lg:max-w-xs @lg:flex-[1_1_12rem]" />
+                <Skeleton className="h-8 w-26 motion-reduce:animate-none" />
+                <Skeleton className="ms-auto h-8 w-24 motion-reduce:animate-none" />
+              </div>
+              <div aria-hidden="true" className="studio-project-grid">
+                {[65, 80, 54].map((width) => (
+                  <div key={width} className="flex min-h-26 flex-col gap-2.5 rounded-xl border border-(--studio-chrome-border) bg-card p-4">
+                    <div className="flex items-center gap-2.5">
+                      <Skeleton className="size-9 shrink-0 motion-reduce:animate-none" />
+                      <Skeleton className="h-4 motion-reduce:animate-none" style={{ width: `${width}%` }} />
+                    </div>
+                    <div className="mt-auto flex items-center justify-between gap-3">
+                      <Skeleton className="h-3 w-1/4 motion-reduce:animate-none" />
+                      <Skeleton className="h-5 w-12 rounded-full motion-reduce:animate-none" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </>
+        ) : loadFailed ? (
+          <section className="flex flex-col items-center gap-3 rounded-xl border border-(--studio-chrome-border) px-4 py-12 text-center">
+            <h2 role="alert" className="text-lg font-semibold tracking-tight">项目库加载失败</h2>
+            <Button variant="outline" onClick={() => { void onRetryLoad(); }}>重试</Button>
+          </section>
+        ) : projects.length === 0 ? (
           <section className="flex flex-col items-center gap-3 rounded-xl border border-(--studio-chrome-border) px-4 py-14 text-center">
             <FolderKanban className="size-7 text-muted-foreground" strokeWidth={1.5} aria-hidden="true" />
             <h2 className="text-lg font-semibold tracking-tight">还没有项目</h2>
@@ -171,9 +209,9 @@ export function ProjectsView({ projects, onOpenProject, onCreateNewProject, onEd
 
       <ConfirmDialog
         open={pendingDelete !== null}
-        title="确认删除项目？"
-        message={pendingDelete ? "确定删除项目《" + (pendingDelete.title || "未命名项目") + "》吗？此操作无法撤销，素材库中的原始会话会保留。" : ""}
-        confirmLabel="确认删除"
+        title="删除项目？"
+        message={pendingDelete ? `《${pendingDelete.title || "未命名项目"}》及其历史版本将一并删除。此操作无法撤销。` : ""}
+        confirmLabel="删除"
         destructive
         onCancel={() => setPendingDelete(null)}
         onConfirm={() => {

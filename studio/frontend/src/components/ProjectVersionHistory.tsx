@@ -139,8 +139,8 @@ export function ProjectVersionHistory({ projectId, onClose, onSave, onRestore, o
           </div>
         )}
       </DialogContent>
-      {selected && <ConfirmDialog open={confirm} title={`恢复 v${selected.versionNo}？`}
-        message="当前修改会被保留，恢复结果将保存为一个新版本。"
+      {selected && <ConfirmDialog open={confirm} title={`恢复到 v${selected.versionNo}？`}
+        message="恢复前的修改会存入版本历史，恢复结果会保存为新版本。"
         confirmLabel="恢复" onCancel={() => setConfirm(false)} onConfirm={() => {
           setConfirm(false);
           void run(async () => {
