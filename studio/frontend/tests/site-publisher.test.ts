@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { unzipSync, strFromU8 } from "fflate";
-import { DEFAULT_SITE_CONFIG, type StudioProject } from "@core/contracts";
+import { DEFAULT_SITE_CONFIG, type SiteThemePack, type StudioProject } from "@core/contracts";
 import { exportStaticSiteZipAsync, publishStaticSiteAsync } from "../src/loaders/site-publisher";
 
 const demoProject: StudioProject = {
@@ -32,9 +32,17 @@ const demoProject: StudioProject = {
 };
 
 describe("Studio 静态站点发布器", () => {
-  it("支持在前端编译并打包可直接部署的 site-dist.zip", async () => {
+  it("支持将选定主题和品牌图片打包进可直接部署的 site-dist.zip", async () => {
+    const theme: SiteThemePack = {
+      version: 1, id: "notes", name: "实验笔记", preset: "editorial",
+      css: ".site-hero h1 { color: #3649a0; }",
+      cover: {
+        mime: "image/png",
+        base64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/uoAAAAAASUVORK5CYII="
+      }
+    };
     const { result, output } = await exportStaticSiteZipAsync(
-      { ...DEFAULT_SITE_CONFIG, title: "Refolio Docs" },
+      { ...DEFAULT_SITE_CONFIG, title: "Refolio Docs", themeId: theme.id, customThemes: [theme] },
       [demoProject],
       {}
     );
@@ -49,7 +57,12 @@ describe("Studio 静态站点发布器", () => {
     expect(files["assets/site.css"]).toBeDefined();
     expect(files["assets/site-runtime.js"]).toBeDefined();
     expect(files["search-index.json"]).toBeDefined();
-    expect(strFromU8(files["index.html"]!)).toContain("前端工程化教程");
+    const home = strFromU8(files["index.html"]!);
+    expect(home).toContain("前端工程化教程");
+    expect(home).toContain('href="./assets/theme.css"');
+    expect(home).toContain('src="./assets/theme-cover.png"');
+    expect(files["assets/theme-cover.png"]!.byteLength).toBeGreaterThan(0);
+    expect(strFromU8(files["assets/theme.css"]!)).toContain(theme.css);
   });
 
   it("支持发布状态回写（memory 兜底模式）", async () => {

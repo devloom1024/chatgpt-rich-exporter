@@ -10,8 +10,9 @@ import {
 import { collectAssetsForProject, getProjectLogoAsset } from "@core/project";
 import { SITE_RUNTIME_JS } from "./generated-site-runtime";
 import { renderPageBlocksToHtml } from "./render-blocks";
-import { normalizeBasePath, relativeHref, uniqueSlug } from "./slug";
+import { normalizeAccentColor, normalizeBasePath, relativeHref, uniqueSlug } from "./slug";
 import { buildSiteCss } from "./styles";
+import { buildSiteThemeCss, getSelectedSiteTheme, getThemeImageBytes, getThemeImagePath, parseSiteThemePack } from "./theme";
 import {
   render404Html,
   renderHomeHtml,
@@ -154,13 +155,17 @@ function collectPageAttribution(
 
 export function buildStaticSite(input: SiteBuildInput): SiteBuildResult {
   const publishedAt = input.publishedAt || new Date().toISOString();
+  const selectedTheme = getSelectedSiteTheme(input.config);
+  const themePack = selectedTheme ? parseSiteThemePack(selectedTheme) : undefined;
   const config: SiteConfig = {
     ...DEFAULT_SITE_CONFIG,
     ...input.config,
     title: input.config.title?.trim() || DEFAULT_SITE_CONFIG.title,
     description: input.config.description ?? DEFAULT_SITE_CONFIG.description,
     basePath: normalizeBasePath(input.config.basePath),
-    theme: input.config.theme === "editorial" ? "editorial" : "minimal"
+    accentColor: normalizeAccentColor(input.config.accentColor),
+    customThemes: themePack ? [themePack] : undefined,
+    theme: themePack?.preset || (input.config.theme === "editorial" ? "editorial" : "minimal")
   };
 
   const activeProjects = input.projects.filter((project) =>
@@ -312,6 +317,7 @@ export function buildStaticSite(input: SiteBuildInput): SiteBuildResult {
     title: config.title,
     description: config.description,
     theme: config.theme,
+    ...(themePack ? { themeId: themePack.id } : {}),
     basePath: config.basePath,
     publishedAt,
     singleProjectMode,
@@ -361,7 +367,7 @@ export function buildStaticSite(input: SiteBuildInput): SiteBuildResult {
     {
       path: "assets/site.css",
       mime: "text/css;charset=utf-8",
-      content: buildSiteCss({ theme: config.theme, accentColor: config.accentColor })
+      content: buildSiteCss({ accentColor: themePack ? undefined : config.accentColor })
     },
     {
       path: "assets/site-runtime.js",
@@ -369,6 +375,17 @@ export function buildStaticSite(input: SiteBuildInput): SiteBuildResult {
       content: SITE_RUNTIME_JS
     }
   );
+
+  if (themePack) files.push({
+    path: "assets/theme.css",
+    mime: "text/css;charset=utf-8",
+    content: buildSiteThemeCss(undefined, themePack)
+  });
+  for (const role of ["logo", "cover"] as const) {
+    const image = themePack?.[role];
+    if (!image) continue;
+    files.push({ path: getThemeImagePath(role, image), mime: image.mime, content: getThemeImageBytes(image) });
+  }
 
   // 5. In-memory deduplicated media files
   for (const mediaFile of assetRegistry.inMemoryFiles.values()) {

@@ -322,6 +322,29 @@ export type StudioProject = {
 
 export type SiteThemePreset = "minimal" | "editorial";
 
+export type SiteThemeImage = {
+  mime: "image/png" | "image/jpeg" | "image/webp" | "image/gif" | "image/avif";
+  base64: string;
+};
+
+export type SiteThemePack = {
+  version: 1;
+  id: string;
+  name: string;
+  preset: SiteThemePreset;
+  tokens?: {
+    accentColor?: string;
+    background?: { light: string; dark: string };
+    text?: { light: string; dark: string };
+    fontFamily?: string;
+    contentWidth?: number;
+    pageGutter?: number;
+  };
+  css?: string;
+  logo?: SiteThemeImage;
+  cover?: SiteThemeImage;
+};
+
 export type SiteNavLink = {
   label: string;
   href: string;
@@ -333,6 +356,9 @@ export type SiteConfig = {
   basePath: string;
   siteUrl?: string;
   theme: SiteThemePreset;
+  themeId?: string;
+  customThemes?: SiteThemePack[];
+  projectSelectionConfigured?: boolean;
   accentColor?: string;
   footerText?: string;
   navLinks?: SiteNavLink[];

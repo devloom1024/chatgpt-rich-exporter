@@ -392,6 +392,7 @@ export function App() {
               loadStatus={store.snapshotStatus === "ready" ? store.siteLoadStatus : store.snapshotStatus}
               onRetryLoad={store.snapshotStatus === "ready" ? store.reloadSite : store.reloadSnapshot}
               projects={store.projects}
+              sources={store.sourcesMap}
               initialConfig={store.siteConfig}
               publishStatus={store.sitePublishStatus}
               backendMode={store.backendMode}

@@ -865,8 +865,8 @@ export function useStudioStore(
   }, [loadSnapshotFromBackend, flashBanner]);
 
   const persistSiteAndProjects = useCallback(async (nextConfig: SiteConfig, updatedProjects: StudioProject[]) => {
+    await saveSiteConfig(nextConfig);
     setSiteConfig(nextConfig);
-    await saveSiteConfig(nextConfig).catch(() => undefined);
 
     const existingById = new Map(projects.map((p) => [p.id, p]));
     for (const p of updatedProjects) {

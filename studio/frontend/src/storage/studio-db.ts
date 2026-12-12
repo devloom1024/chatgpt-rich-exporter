@@ -606,6 +606,12 @@ export async function packZipOnBackend(req: BackendZipRequest): Promise<Blob> {
   return res.blob();
 }
 
+export async function loadSitePreviewAsset(hash: string, signal: AbortSignal): Promise<Blob> {
+  const response = await apiFetch(`/api/assets/${encodeURIComponent(hash)}`, { signal });
+  if (!response.ok) throw new Error(`读取预览资源失败 (${response.status})`);
+  return response.blob();
+}
+
 export async function loadSiteConfig(): Promise<SiteConfig> {
   const mode = await detectAndBootstrapBackend();
   if (mode === "memory") {

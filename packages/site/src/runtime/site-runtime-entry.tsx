@@ -48,7 +48,8 @@ function initColorSchemeToggle(): void {
   if (!btn) return;
 
   btn.addEventListener("click", () => {
-    const currentRendered = getStoredScheme() ?? getSystemScheme();
+    const displayed = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]')?.content;
+    const currentRendered = displayed === "light" || displayed === "dark" ? displayed : getSystemScheme();
     const target: "light" | "dark" = currentRendered === "dark" ? "light" : "dark";
     const nextStored = target === getSystemScheme() ? null : target;
     try {
@@ -173,56 +174,60 @@ function initLightbox(): void {
   });
 }
 
-function initMobileDrawer(): void {
-  const dialog = document.getElementById("site-nav-drawer") as HTMLDialogElement | null;
-  const openBtn = document.querySelector<HTMLButtonElement>("[data-site-menu-open]");
-  if (!dialog || !openBtn) return;
-  installLightDismissFallback(dialog);
+function initReaderDrawers(): void {
+  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-site-drawer-open]")) {
+    const dialog = document.getElementById(button.getAttribute("aria-controls") || "");
+    if (!(dialog instanceof HTMLDialogElement)) continue;
+    installLightDismissFallback(dialog);
 
-  openBtn.addEventListener("click", () => dialog.showModal());
-  dialog.querySelector<HTMLButtonElement>("[data-dialog-close]")?.addEventListener("click", () => dialog.close());
-  dialog.addEventListener("click", (event) => {
-    if ((event.target as HTMLElement | null)?.closest("a")) {
+    button.addEventListener("click", () => dialog.showModal());
+    dialog.querySelector("[data-dialog-close]")?.addEventListener("click", () => dialog.close());
+    dialog.addEventListener("click", (event) => {
+      const link = (event.target as HTMLElement | null)?.closest<HTMLAnchorElement>("a");
+      if (!link) return;
       dialog.close();
-    }
-  });
+      const href = link.getAttribute("href");
+      if (!href?.startsWith("#")) return;
+      const heading = document.getElementById(decodeURIComponent(href.slice(1)));
+      if (!heading) return;
+      event.preventDefault();
+      if (location.hash !== link.hash) location.hash = link.hash;
+      // Scroll after focus returns from the native dialog to its trigger.
+      heading.focus({ preventScroll: true });
+      heading.scrollIntoView({ block: "start", behavior: "instant" });
+    });
+  }
 }
 
 function initTocScrollspy(): void {
   const tocNav = document.querySelector<HTMLElement>(".site-toc-nav");
   if (!tocNav) return;
-  const links = Array.from(tocNav.querySelectorAll<HTMLAnchorElement>("a[href^='#']"));
+  const links = Array.from(document.querySelectorAll<HTMLAnchorElement>(".site-toc-nav a[href^='#']"));
   if (links.length === 0) return;
 
-  if (typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("scroll-target-group: auto")) {
-    const syncAria = () => {
-      const current = tocNav.querySelector<HTMLAnchorElement>("a:target-current");
-      for (const link of links) {
-        link.setAttribute("aria-current", link === current ? "true" : "false");
-      }
-    };
-    syncAria();
-    document.addEventListener("scrollend", syncAria);
-    return;
-  }
-
-  const targets = links
+  const targets = Array.from(tocNav.querySelectorAll<HTMLAnchorElement>("a[href^='#']"))
     .map((link) => {
       const id = decodeURIComponent((link.getAttribute("href") || "").slice(1));
       const el = document.getElementById(id);
-      return el ? { id, el, link } : null;
+      return el ? { id, el } : null;
     })
-    .filter((item): item is { id: string; el: HTMLElement; link: HTMLAnchorElement } => Boolean(item));
+    .filter((item): item is { id: string; el: HTMLElement } => Boolean(item));
 
   if (!targets.length || typeof IntersectionObserver === "undefined") return;
 
   const setActive = (activeId: string) => {
-    for (const item of targets) {
-      const active = item.id === activeId;
-      item.link.classList.toggle("target-current", active);
-      item.link.setAttribute("aria-current", active ? "true" : "false");
+    for (const link of links) {
+      const active = link.getAttribute("href") === `#${activeId}`;
+      link.setAttribute("aria-current", active ? "location" : "false");
     }
   };
+
+  const syncHash = () => {
+    const id = targets.find((target) => encodeURIComponent(target.id) === location.hash.slice(1))?.id;
+    if (id) setActive(id);
+  };
+  syncHash();
+  window.addEventListener("hashchange", syncHash);
 
   const observer = new IntersectionObserver(
     (entries) => {
@@ -422,7 +427,7 @@ function bootstrap(): void {
   initDilIslands();
   initCopyButtons();
   initLightbox();
-  initMobileDrawer();
+  initReaderDrawers();
   initTocScrollspy();
   initTagFilters();
   initSearchDialog();

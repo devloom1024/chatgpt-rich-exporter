@@ -187,3 +187,31 @@ site-dist/
 2. **阶段一提交**：采集适配器解耦、多源数据模型泛化（`packages/core`、`plugin`、`studio/internal/db`）。
 3. **阶段二提交**：新增 `packages/site` 静态站编译器、读者端预渲染模板、DIL Islands 运行时与单元测试。
 4. **阶段三提交**：Studio 管理端站点发布控制台 + Go 后端原子发布 API 与双端路由托管 + 浏览器端到端验收。
+
+## 站点主题包
+
+在 Studio 的「站点与发布 → 站点设置 → 主题」新建或导入主题。选中自定义主题后，可导出 `.refolio-theme.json` 文件供其他站点复用。保存配置会记录选中的主题和已导入的主题，发布和导出 ZIP 会使用当前草稿的配置。
+
+主题包是一个版本化的 JSON 文件。下面的主题继承「现代文档」，修改浅色和深色背景、强调色、正文宽度和页边距。
+
+```json
+{
+  "version": 1,
+  "id": "field-notes",
+  "name": "实验笔记",
+  "preset": "minimal",
+  "tokens": {
+    "accentColor": "#3649a0",
+    "background": { "light": "#fbfcff", "dark": "#181a23" },
+    "fontFamily": "Georgia",
+    "contentWidth": 760,
+    "pageGutter": 42
+  },
+  "css": ".site-chapter-index a:hover { text-decoration: underline; }"
+}
+```
+
+- `preset` 可选 `minimal` 或 `editorial`。`tokens` 和 `css` 可省略。
+- `tokens.text` 也支持浅色和深色配色。`fontFamily` 使用设备上已安装的字体，其他字体可通过自定义 CSS 内嵌。
+- `logo` 和 `cover` 由 Studio 从图片生成，格式为 `{ "mime": "image/png", "base64": "…" }`。图片支持 PNG、JPEG、WebP、GIF、AVIF，每张最多 300 KB，主题包最多 1 MB。
+- 自定义 CSS 加载在预设样式之后。主题图片随静态站点一起导出，站点链接、搜索索引和互动组件继续由编译器生成。

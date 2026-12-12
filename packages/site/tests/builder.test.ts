@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_SITE_CONFIG, type SourceConversation, type StudioProject } from "@core/contracts";
-import { buildStaticSite, relativeHref, slugify } from "../src";
+import { buildStaticSite, parseSiteThemePack, relativeHref, slugify } from "../src";
 
 const sampleHash = "a".repeat(64);
 
@@ -130,6 +130,46 @@ describe("packages/site 静态教程站编译器", () => {
     expect(home).toContain('site-project-initial" aria-hidden="true">旧</span>');
   });
 
+  it("applies a portable theme to all page types without changing reader URLs or the search index", () => {
+    const project = makeSampleProject();
+    const original = buildStaticSite({ config: DEFAULT_SITE_CONFIG, projects: [project], sources: {} });
+    const image = {
+      mime: "image/png",
+      base64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/uoAAAAAASUVORK5CYII="
+    };
+    const theme = parseSiteThemePack({
+      version: 1, id: "field-notes", name: "实验笔记", preset: "editorial",
+      tokens: { accentColor: "#6436c5", background: { light: "#fafaff", dark: "#11111a" }, contentWidth: 880 },
+      css: ".site-hero h1 { letter-spacing: 0; }", logo: image, cover: image
+    });
+    const result = buildStaticSite({
+      config: { ...DEFAULT_SITE_CONFIG, basePath: "/docs/", themeId: theme.id, customThemes: [theme] },
+      projects: [project], sources: {}
+    });
+    const file = (path: string) => result.files.find((entry) => entry.path === path)?.content;
+    const readingPath = result.manifest.projects[0]!.firstPagePath!;
+    expect(result.manifest.theme).toBe("editorial");
+    expect(result.manifest.themeId).toBe(theme.id);
+    expect(result.manifest.projects[0]!.firstPagePath).toBe(original.manifest.projects[0]!.firstPagePath);
+    expect(file("search-index.json")).toBe(original.files.find((entry) => entry.path === "search-index.json")?.content);
+    expect(file("assets/theme.css")).toContain("--site-content-width: 880px");
+    expect(file("assets/theme.css")).toContain("light-dark(#fafaff, #11111a)");
+    expect(file("assets/theme.css")).toContain(theme.css);
+    expect(file("assets/theme-logo.png")).toBeInstanceOf(Uint8Array);
+    expect(file("assets/theme-cover.png")).toBeInstanceOf(Uint8Array);
+    expect(file("index.html")).toContain('src="./assets/theme-cover.png"');
+    expect(file(readingPath)).toContain('href="../../assets/theme.css"');
+    expect(file(readingPath)).toContain('src="../../assets/theme-logo.png"');
+    expect(file(readingPath)).not.toContain("theme-cover.png");
+  });
+
+  it("rejects malformed theme values before rendering theme CSS and assets", () => {
+    const pack = { version: 1, id: "notes", name: "Notes", preset: "minimal" };
+    expect(() => parseSiteThemePack({ ...pack, tokens: { fontFamily: "serif; }" } })).toThrow("字体");
+    expect(() => parseSiteThemePack({ ...pack, logo: { mime: "image/png", base64: "PGh0bWw+" } })).toThrow("Logo");
+    expect(() => parseSiteThemePack({ ...pack, version: 2 })).toThrow("版本");
+  });
+
   it("slugify 与 relativeHref 支持中英文路径和可重定位相对链接", () => {
     expect(slugify("Hello, World! 2026")).toBe("hello-world-2026");
     expect(slugify("第一章：电流与电路")).toBe("第一章-电流与电路");
@@ -201,6 +241,10 @@ describe("packages/site 静态教程站编译器", () => {
     expect(homeHtml).toContain('data-site-theme="editorial"');
     expect(homeHtml).toContain("初中物理互动教程");
     expect(homeHtml).toContain("开始阅读");
+    expect(homeHtml).toContain('aria-label="课程目录"');
+    const homeDoc = new DOMParser().parseFromString(homeHtml!, "text/html");
+    const chapterLink = homeDoc.querySelector(".site-chapter-index a")?.getAttribute("href");
+    expect(homeDoc.getElementById(chapterLink!.slice(1))?.querySelector("h2")?.textContent).toBe("第一章 电流与电路");
     expect(homeHtml).toContain("电流的形成");
     expect(homeHtml).not.toContain("未完成草稿页");
 
@@ -214,7 +258,10 @@ describe("packages/site 静态教程站编译器", () => {
     expect(page1Html).toBeDefined();
     expect(page1Html).not.toContain("这段隐藏内容不应出现在静态网页中");
     expect(page1Html).toContain("核心定义");
-    expect(page1Html).toContain("本页大纲");
+    expect(page1Html).toContain("本篇大纲");
+    expect(page1Html).toContain('aria-controls="site-nav-drawer"');
+    expect(page1Html).toContain('aria-controls="site-outline-drawer"');
+    expect(page1Html).toContain('<details class="site-sidebar-group" open>');
     expect(page1Html).toContain('class="site-toc-nav"');
     expect(page1Html).toContain('class="tok-keyword"');
     expect(page1Html).toContain("katex");

@@ -76,6 +76,7 @@ export type SiteManifest = {
   title: string;
   description: string;
   theme: SiteConfig["theme"];
+  themeId?: string;
   basePath: string;
   publishedAt: string;
   singleProjectMode: boolean;

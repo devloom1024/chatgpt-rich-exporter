@@ -1,6 +1,7 @@
 import type { SiteConfig } from "@core/contracts";
 import { escapeHtml, escapeXml, joinPublicUrl, relativeHref } from "./slug";
 import type { CompiledSitePage, CompiledSiteProject } from "./types";
+import { getSelectedSiteTheme, getThemeImagePath } from "./theme";
 
 const FOUC_SCHEME_SCRIPT = `<script>try{var s=localStorage.getItem("refolio-site-color-scheme");if(s==="light"||s==="dark")document.querySelector('meta[name="color-scheme"]').content=s;}catch(e){}</script>`;
 
@@ -32,7 +33,18 @@ function renderProjectMark(project: CompiledSiteProject, fromPath: string): stri
   return `<span class="site-project-logo site-project-initial" aria-hidden="true">${escapeHtml(initial)}</span>`;
 }
 
-function renderSiteHeader(config: SiteConfig, fromPath: string, options: { showMobileMenu?: boolean } = {}): string {
+type SiteDrawer = { id: string; label: string; content: string };
+const COURSE_DRAWER = { id: "site-nav-drawer", label: "课程目录" };
+const OUTLINE_DRAWER = { id: "site-outline-drawer", label: "本篇大纲" };
+
+function renderThemeImage(config: SiteConfig, fromPath: string, role: "logo" | "cover"): string {
+  const image = getSelectedSiteTheme(config)?.[role];
+  if (!image) return "";
+  const path = relativeHref(fromPath, getThemeImagePath(role, image));
+  return `<img class="site-theme-${role}" src="${escapeHtml(path)}" alt="">`;
+}
+
+function renderSiteHeader(config: SiteConfig, fromPath: string, drawers: SiteDrawer[]): string {
   const homeHref = relativeHref(fromPath, "index.html");
   const brandLetter = (config.title.trim()[0] || "R").toUpperCase();
   const navLinks = (config.navLinks || [])
@@ -47,11 +59,8 @@ function renderSiteHeader(config: SiteConfig, fromPath: string, options: { showM
     `<header class="site-header">`,
     `  <div class="site-header-inner">`,
     `    <div class="site-brand-wrap">`,
-    options.showMobileMenu
-      ? `      <button type="button" class="site-icon-btn site-mobile-menu-btn" data-site-menu-open aria-label="打开目录导航">${ICON_MENU}</button>`
-      : "",
     `      <a class="site-brand" href="${homeHref}">`,
-    `        <span class="site-brand-mark" aria-hidden="true">${escapeHtml(brandLetter)}</span>`,
+    renderThemeImage(config, fromPath, "logo") || `        <span class="site-brand-mark" aria-hidden="true">${escapeHtml(brandLetter)}</span>`,
     `        <span>${escapeHtml(config.title)}</span>`,
     `      </a>`,
     `    </div>`,
@@ -68,11 +77,14 @@ function renderSiteHeader(config: SiteConfig, fromPath: string, options: { showM
     `      </button>`,
     `    </div>`,
     `  </div>`,
+    drawers.length ? `<nav class="site-reader-actions" aria-label="阅读导航">${drawers.map(({ id, label }) =>
+      `<button type="button" data-site-drawer-open aria-haspopup="dialog" aria-controls="${id}">${ICON_MENU}<span>${label}</span></button>`
+    ).join("")}</nav>` : "",
     `</header>`
   ].filter(Boolean).join("\n");
 }
 
-function renderSharedDialogs(drawerContent?: string): string {
+function renderSharedDialogs(drawers: SiteDrawer[]): string {
   return [
     `<dialog id="site-search-dialog" class="site-dialog site-search-dialog" closedby="any" aria-labelledby="site-search-title">`,
     `  <div class="site-search-box">`,
@@ -92,19 +104,17 @@ function renderSharedDialogs(drawerContent?: string): string {
     `    <img class="site-lightbox-img" data-lightbox-img src="" alt="">`,
     `  </div>`,
     `</dialog>`,
-    drawerContent
-      ? [
-          `<dialog id="site-nav-drawer" class="site-dialog site-drawer-dialog" closedby="any" aria-labelledby="site-drawer-title">`,
-          `  <div class="site-drawer-inner">`,
-          `    <div class="site-drawer-head">`,
-          `      <span id="site-drawer-title">教程目录</span>`,
-          `      <button type="button" class="site-copy-btn" data-dialog-close aria-label="关闭目录">关闭</button>`,
-          `    </div>`,
-          drawerContent,
-          `  </div>`,
-          `</dialog>`
-        ].join("\n")
-      : ""
+    ...drawers.map(({ id, label, content }) => [
+      `<dialog id="${id}" class="site-dialog site-drawer-dialog" closedby="any" aria-labelledby="${id}-title">`,
+      `  <div class="site-drawer-inner">`,
+      `    <div class="site-drawer-head">`,
+      `      <span id="${id}-title">${label}</span>`,
+      `      <button type="button" class="site-copy-btn" data-dialog-close autofocus>关闭</button>`,
+      `    </div>`,
+      content,
+      `  </div>`,
+      `</dialog>`
+    ].join("\n"))
   ].filter(Boolean).join("\n");
 }
 
@@ -114,8 +124,7 @@ function renderHtmlDocument(params: {
   fromPath: string;
   config: SiteConfig;
   body: string;
-  drawerContent?: string;
-  showMobileMenu?: boolean;
+  drawers?: SiteDrawer[];
 }): string {
   const prefix = rootPrefixForPath(params.fromPath);
   const cssHref = relativeHref(params.fromPath, "assets/site.css");
@@ -140,14 +149,16 @@ function renderHtmlDocument(params: {
     `  <meta property="og:type" content="article">`,
     canonicalUrl ? `  <link rel="canonical" href="${escapeHtml(canonicalUrl)}">` : "",
     `  <link rel="stylesheet" href="${cssHref}">`,
+    getSelectedSiteTheme(params.config)
+      ? `  <link rel="stylesheet" href="${relativeHref(params.fromPath, "assets/theme.css")}">` : "",
     "</head>",
     "<body>",
-    renderSiteHeader(params.config, params.fromPath, { showMobileMenu: params.showMobileMenu }),
+    renderSiteHeader(params.config, params.fromPath, params.drawers || []),
     params.body,
     params.config.footerText?.trim()
       ? `<footer class="site-footer">${escapeHtml(params.config.footerText)}</footer>`
       : "",
-    renderSharedDialogs(params.drawerContent),
+    renderSharedDialogs(params.drawers || []),
     `<script src="${searchIndexJsHref}" defer></script>`,
     `<script src="${runtimeHref}" defer></script>`,
     "</body>",
@@ -159,7 +170,7 @@ function renderProjectOutlineSections(project: CompiledSiteProject, fromPath: st
   return [
     `<div class="site-outline-sections">`,
     ...project.sections.map((sec) => [
-      `  <section class="site-outline-section">`,
+      `  <section class="site-outline-section" id="chapter-${escapeHtml(sec.slug)}">`,
       `    <h2>${escapeHtml(sec.title)}</h2>`,
       `    <ul class="site-outline-list">`,
       ...sec.pages.map((page) =>
@@ -172,6 +183,30 @@ function renderProjectOutlineSections(project: CompiledSiteProject, fromPath: st
   ].join("\n");
 }
 
+function renderCourseHomeBody(config: SiteConfig, project: CompiledSiteProject, fromPath: string): string {
+  const description = project.description || config.description;
+  return [
+    `<main class="site-home-main site-course-home">`,
+    `  <nav class="site-chapter-index" aria-label="课程目录">`,
+    `    <p class="site-chapter-index-title">课程目录</p>`,
+    `    <ul>`,
+    ...project.sections.map((section) => `      <li><a href="#chapter-${escapeHtml(section.slug)}">${escapeHtml(section.title)}</a></li>`),
+    `    </ul>`,
+    `  </nav>`,
+    `  <div class="site-course-main">`,
+    `    <section class="site-hero">`,
+    renderThemeImage(config, fromPath, "cover"),
+    `      <div class="site-project-heading">${renderProjectMark(project, fromPath)}<h1>${escapeHtml(project.title)}</h1></div>`,
+    description ? `      <p class="site-hero-desc">${escapeHtml(description)}</p>` : "",
+    project.tags.length ? `      <div class="site-card-tags">${project.tags.map((tag) => `<span class="site-mini-tag">${escapeHtml(tag)}</span>`).join("")}</div>` : "",
+    project.firstPagePath ? `      <a class="site-project-cta" href="${relativeHref(fromPath, project.firstPagePath)}">开始阅读</a>` : "",
+    `    </section>`,
+    renderProjectOutlineSections(project, fromPath),
+    `  </div>`,
+    `</main>`
+  ].filter(Boolean).join("\n");
+}
+
 export function renderHomeHtml(
   config: SiteConfig,
   projects: CompiledSiteProject[],
@@ -181,30 +216,12 @@ export function renderHomeHtml(
 
   if (singleProjectMode && projects.length === 1) {
     const project = projects[0]!;
-    const cta = project.firstPagePath
-      ? `<a class="site-project-cta" href="${relativeHref(fromPath, project.firstPagePath)}">开始阅读</a>`
-      : "";
-    const tagsHtml = project.tags.length > 0
-      ? `<div class="site-card-tags">${project.tags.map((t) => `<span class="site-mini-tag">${escapeHtml(t)}</span>`).join("")}</div>`
-      : "";
-    const body = [
-      `<main class="site-home-main">`,
-      `  <section class="site-hero">`,
-      `    <div class="site-project-heading">${renderProjectMark(project, fromPath)}<h1>${escapeHtml(project.title)}</h1></div>`,
-      `    <p class="site-hero-desc">${escapeHtml(project.description || config.description)}</p>`,
-      tagsHtml,
-      cta,
-      `  </section>`,
-      renderProjectOutlineSections(project, fromPath),
-      `</main>`
-    ].join("\n");
-
     return renderHtmlDocument({
       title: `${project.title} · ${config.title}`,
       description: project.description || config.description,
       fromPath,
       config,
-      body
+      body: renderCourseHomeBody(config, project, fromPath)
     });
   }
 
@@ -246,6 +263,7 @@ export function renderHomeHtml(
   const body = [
     `<main class="site-home-main">`,
     `  <section class="site-hero">`,
+    renderThemeImage(config, fromPath, "cover"),
     `    <h1>${escapeHtml(config.title)}</h1>`,
     config.description ? `    <p class="site-hero-desc">${escapeHtml(config.description)}</p>` : "",
     `  </section>`,
@@ -270,36 +288,12 @@ export function renderProjectIndexHtml(
   project: CompiledSiteProject
 ): string {
   const fromPath = project.indexPath;
-  const cta = project.firstPagePath
-    ? `<a class="site-project-cta" href="${relativeHref(fromPath, project.firstPagePath)}">开始阅读</a>`
-    : "";
-  const tagsHtml = project.tags.length > 0
-    ? `<div class="site-card-tags">${project.tags.map((t) => `<span class="site-mini-tag">${escapeHtml(t)}</span>`).join("")}</div>`
-    : "";
-
-  const body = [
-    `<main class="site-home-main">`,
-    `  <nav class="site-breadcrumbs" aria-label="面包屑">`,
-    `    <a href="${relativeHref(fromPath, "index.html")}">${escapeHtml(config.title)}</a>`,
-    `    <span aria-hidden="true">/</span>`,
-    `    <span>${escapeHtml(project.title)}</span>`,
-    `  </nav>`,
-    `  <section class="site-hero">`,
-    `    <div class="site-project-heading">${renderProjectMark(project, fromPath)}<h1>${escapeHtml(project.title)}</h1></div>`,
-    project.description ? `    <p class="site-hero-desc">${escapeHtml(project.description)}</p>` : "",
-    tagsHtml,
-    cta,
-    `  </section>`,
-    renderProjectOutlineSections(project, fromPath),
-    `</main>`
-  ].filter(Boolean).join("\n");
-
   return renderHtmlDocument({
     title: `${project.title} · ${config.title}`,
     description: project.description || `${project.title} 教程目录`,
     fromPath,
     config,
-    body
+    body: renderCourseHomeBody(config, project, fromPath)
   });
 }
 
@@ -327,15 +321,15 @@ function renderSidebarNav(
     : "";
 
   const groups = project.sections.map((sec) => [
-    `<div class="site-sidebar-group">`,
-    `  <div class="site-sidebar-group-title">${escapeHtml(sec.title)}</div>`,
+    `<details class="site-sidebar-group"${sec.pages.some((p) => p.path === currentPagePath) ? " open" : ""}>`,
+    `  <summary class="site-sidebar-group-title">${escapeHtml(sec.title)}</summary>`,
     `  <ul class="site-sidebar-links">`,
     ...sec.pages.map((p) => {
       const isCurrent = p.path === currentPagePath;
       return `    <li><a class="site-sidebar-link" href="${relativeHref(currentPagePath, p.path)}"${isCurrent ? ' aria-current="page"' : ""}>${escapeHtml(p.title)}</a></li>`;
     }),
     `  </ul>`,
-    `</div>`
+    `</details>`
   ].join("\n")).join("\n");
 
   return [
@@ -358,18 +352,18 @@ export function renderPageHtml(params: {
   const fromPath = page.path;
   const sidebarInner = renderSidebarNav(project, fromPath, allProjects, singleProjectMode);
 
-  const tocHtml = page.headings.length > 0
-    ? [
-        `<aside class="site-toc" aria-label="本页目录">`,
-        `  <div class="site-toc-title">本页大纲</div>`,
-        `  <nav class="site-toc-nav">`,
-        ...page.headings.map((h) =>
-          `    <a class="site-toc-link${h.level === 3 ? " is-h3" : ""}" href="#${escapeHtml(h.id)}">${escapeHtml(h.text)}</a>`
-        ),
-        `  </nav>`,
-        `</aside>`
-      ].join("\n")
-    : `<aside class="site-toc" aria-hidden="true"></aside>`;
+  const tocNav = [
+    `<nav class="site-toc-nav" aria-label="本篇大纲">`,
+    ...page.headings.map((h) =>
+      `  <a class="site-toc-link${h.level === 3 ? " is-h3" : ""}" href="#${escapeHtml(h.id)}">${escapeHtml(h.text)}</a>`
+    ),
+    `</nav>`
+  ].join("\n");
+  const tocHtml = page.headings.length
+    ? `<aside class="site-toc" aria-label="本篇大纲"><div class="site-toc-title">本篇大纲</div>${tocNav}</aside>`
+    : "";
+  const drawers = [{ ...COURSE_DRAWER, content: sidebarInner }];
+  if (tocHtml) drawers.push({ ...OUTLINE_DRAWER, content: tocNav });
 
   const attributionHtml = config.showSourceAttribution && page.sourceAttribution?.length
     ? [
@@ -402,8 +396,8 @@ export function renderPageHtml(params: {
     : relativeHref(fromPath, project.indexPath);
 
   const body = [
-    `<div class="site-reader-shell">`,
-    `  <aside class="site-sidebar" aria-label="教程目录">`,
+    `<div class="site-reader-shell${tocHtml ? " has-outline" : ""}">`,
+    `  <aside class="site-sidebar" aria-label="课程目录">`,
     sidebarInner,
     `  </aside>`,
     `  <main class="site-article-wrap">`,
@@ -418,9 +412,7 @@ export function renderPageHtml(params: {
     `        <h1>${escapeHtml(page.title)}</h1>`,
     page.summary ? `        <p class="site-article-summary">${escapeHtml(page.summary)}</p>` : "",
     `        <div class="site-article-meta">`,
-    `          <span>约 ${page.wordCount} 字</span>`,
     `          <span>预计阅读 ${page.readingMinutes} 分钟</span>`,
-    `          <span>更新于 ${escapeHtml(formatShortDate(project.updatedAt))}</span>`,
     `        </div>`,
     `      </header>`,
     `      <div class="site-prose">`,
@@ -440,8 +432,7 @@ export function renderPageHtml(params: {
     fromPath,
     config,
     body,
-    drawerContent: sidebarInner,
-    showMobileMenu: true
+    drawers
   });
 }
 

@@ -760,8 +760,14 @@ func (h *Handler) handleGetSiteConfig(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (h *Handler) handleSetSiteConfig(w http.ResponseWriter, r *http.Request) {
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	const maxSiteConfigBytes = 8 << 20
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxSiteConfigBytes))
 	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			writeJSONError(w, http.StatusRequestEntityTooLarge, "SITE_CONFIG_TOO_LARGE", "site configuration is too large")
+			return
+		}
 		writeJSONError(w, http.StatusBadRequest, "READ_BODY_FAILED", err.Error())
 		return
 	}
