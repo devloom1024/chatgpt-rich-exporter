@@ -8,8 +8,8 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from "@refolio/ui/components/popover";
+import { scrollToElementInContainer } from "../lib/scroll-to-target";
 import { cn } from "../lib/utils";
-import { pausePreviewMounts } from "./StudioDocumentPreview";
 
 type SourceMessageOutlineProps = {
   messages: Message[];
@@ -28,84 +28,7 @@ function getMessageTargets(reader: HTMLElement) {
 }
 
 function scrollToMessage(reader: HTMLElement, target: HTMLElement, controller: AbortController, onArrival: () => void) {
-  const { signal } = controller;
-  const destination = () => {
-    const offset = target.getBoundingClientRect().top - reader.getBoundingClientRect().top;
-    const max = Math.max(0, reader.scrollHeight - reader.clientHeight);
-    return Math.min(max, Math.max(0, reader.scrollTop + offset - 24));
-  };
-  const top = destination();
-  // Keep provisional heights stable during the animation. Load around the destination on arrival.
-  const resumeMounts = pausePreviewMounts(reader);
-  signal.addEventListener("abort", resumeMounts, { once: true });
-  const release = () => controller.abort();
-  reader.addEventListener("wheel", release, { passive: true, signal });
-  reader.addEventListener("pointerdown", release, { signal });
-  reader.addEventListener("keydown", (event) => {
-    if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " ", "Tab"].includes(event.key)) release();
-  }, { signal });
-
-  const atDestination = () => Math.abs(reader.scrollTop - top) < 2;
-  const finish = () => {
-    if (signal.aborted) return;
-    if (!target.isConnected || target.hidden || !atDestination()) {
-      release();
-      return;
-    }
-    const keepAligned = () => {
-      if (!target.isConnected || target.hidden) {
-        release();
-        return;
-      }
-      const next = destination();
-      if (Math.abs(reader.scrollTop - next) >= 2) reader.scrollTo({ top: next, behavior: "instant" });
-    };
-    keepAligned();
-    target.focus({ preventScroll: true });
-    onArrival();
-    resumeMounts();
-    // Previews and images near the anchor can resize after scrolling has finished.
-    if (typeof ResizeObserver !== "undefined" && target.parentElement) {
-      const observer = new ResizeObserver(keepAligned);
-      observer.observe(target.parentElement);
-      signal.addEventListener("abort", () => observer.disconnect(), { once: true });
-    }
-  };
-
-  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches || atDestination()) {
-    reader.scrollTo({ top, behavior: "instant" });
-    finish();
-    return;
-  }
-
-  const completion: unknown = reader.scrollTo({ top, behavior: "smooth" });
-  if (completion instanceof Promise) {
-    void completion.then(finish);
-    return;
-  }
-
-  if (Reflect.has(reader, "onscrollend")) {
-    reader.addEventListener("scrollend", finish, { once: true, signal });
-    return;
-  }
-
-  // Older WebViews can only report scroll events. Wait for the position to settle.
-  let idleTimer: ReturnType<typeof setTimeout>;
-  const cleanup = () => {
-    clearTimeout(idleTimer);
-    reader.removeEventListener("scroll", restartTimer);
-    signal.removeEventListener("abort", cleanup);
-  };
-  const restartTimer = () => {
-    clearTimeout(idleTimer);
-    idleTimer = setTimeout(() => {
-      cleanup();
-      finish();
-    }, 120);
-  };
-  signal.addEventListener("abort", cleanup, { once: true });
-  reader.addEventListener("scroll", restartTimer, { passive: true });
-  restartTimer();
+  scrollToElementInContainer(reader, target, controller, onArrival, { offsetTop: 24, focusTarget: true });
 }
 
 export function SourceMessageOutline({ messages, displayedMessages, readerRef, onRevealMessages }: SourceMessageOutlineProps) {

@@ -105,6 +105,7 @@ export function EditorView({
 }: EditorViewProps) {
   const activePair = useMemo(() => findPageInProject(project, activePageId), [project, activePageId]);
   const canExport = useMemo(() => countProjectStats(project).includedPages > 0, [project]);
+  const [canvasMode, setCanvasMode] = useState<"edit" | "read">("edit");
   const panelId = useId();
   const inspectorTriggerRef = useRef<HTMLElement | null>(null);
   const sourcesButtonRef = useRef<HTMLButtonElement>(null);
@@ -170,6 +171,17 @@ export function EditorView({
     }
     inspectorTriggerRef.current = null;
     onChangeRightPanelMode("closed");
+  };
+
+  const toggleCanvasMode = () => {
+    setCanvasMode((prev) => {
+      const next = prev === "edit" ? "read" : "edit";
+      if (next === "read" && rightPanelMode !== "closed") {
+        inspectorTriggerRef.current = null;
+        onChangeRightPanelMode("closed");
+      }
+      return next;
+    });
   };
 
   const rightPanel = rightPanelMode !== "closed" && (
@@ -260,13 +272,16 @@ export function EditorView({
         />
 
         <PageCanvas
+          canvasMode={canvasMode}
           actions={
             <EditorToolbar
+              canvasMode={canvasMode}
               rightPanelMode={rightPanelMode}
               rightPanelId={panelId}
               sourcesButtonRef={sourcesButtonRef}
               saveState={saveState}
               lastSavedAt={lastSavedAt}
+              onToggleCanvasMode={toggleCanvasMode}
               onOpenVersionHistory={onOpenVersionHistory}
               onChangeRightPanelMode={onChangeRightPanelMode}
             />

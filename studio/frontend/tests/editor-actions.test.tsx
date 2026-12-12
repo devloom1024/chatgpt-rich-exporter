@@ -5,10 +5,21 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { StudioProject } from "@core/contracts";
 import { addPageToSection, createEmptyProject, movePageInProject } from "@core/project";
 import { TooltipProvider } from "@refolio/ui/components/tooltip";
-import { EDITOR_BODY_MIN_WIDTH, getEditorPaneLayout, OUTLINE_PANE } from "../src/lib/pane-width";
+import { EDITOR_BODY_MIN_WIDTH, getEditorPaneLayout, getPageTocMaxWidth, OUTLINE_PANE, PAGE_TOC_PANE } from "../src/lib/pane-width";
+import { extractPageHeadings } from "../src/lib/page-outline";
 import { EditorView } from "../src/views/EditorView";
 
-const page = { id: "page", title: "测试页面", blocks: [{ id: "block", kind: "markdown" as const, markdown: "测试正文" }] };
+const page = {
+  id: "page",
+  title: "测试页面",
+  blocks: [
+    { id: "h1-dup", kind: "markdown" as const, markdown: "# 测试页面" },
+    { id: "h2-intro", kind: "markdown" as const, markdown: "## 第一节：基础概念" },
+    { id: "block", kind: "markdown" as const, markdown: "测试正文\n\n```py\n# 代码注释不是标题\n```" },
+    { id: "h3-sub", kind: "markdown" as const, markdown: "### 1.1 **核心要点**" },
+    { id: "hidden-blk", kind: "markdown" as const, markdown: "## 跳过章节", included: false }
+  ]
+};
 const nextPage = { id: "next", title: "下一页", blocks: [{ id: "next-block", kind: "markdown" as const, markdown: "下一页正文" }] };
 const project: StudioProject = { ...createEmptyProject("测试项目"), sections: [{ id: "section", title: "测试分组", pages: [page, nextPage] }] };
 const noop = () => {};
@@ -84,7 +95,10 @@ it("keeps source insertion in the header and opens export directly from the outl
   const onExport = vi.fn();
   await withEditor(onExport, async (container) => {
     const toolbar = container.querySelector('[aria-label="编辑器操作"]');
-    expect(Array.from(toolbar!.querySelectorAll("button"), (button) => button.getAttribute("aria-label"))).toEqual(["插入素材"]);
+    expect(Array.from(toolbar!.querySelectorAll("button"), (button) => button.getAttribute("aria-label"))).toEqual([
+      "切换到阅读模式",
+      "插入素材"
+    ]);
 
     const outline = container.querySelector<HTMLElement>('[aria-label="项目目录大纲"]')!;
     await act(async () => getButton(outline, "导出项目").click());
@@ -226,6 +240,74 @@ it("keeps one current page and resets the document scroll position when switchin
     await act(async () => collapseButton.click());
     expect(getButton(container, "展开分组 测试分组").getAttribute("aria-expanded")).toBe("false");
   });
+});
+
+it("extracts headings while skipping duplicate H1 and fenced code comments, and toggles between edit and read modes with TOC", async () => {
+  expect(extractPageHeadings(page, { includeHidden: false }).map((h) => ({ level: h.level, depth: h.depth, text: h.text }))).toEqual([
+    { level: 2, depth: 0, text: "第一节：基础概念" },
+    { level: 3, depth: 1, text: "1.1 核心要点" }
+  ]);
+
+  await withEditor(noop, async (container) => {
+    // Edit mode renders right-side TOC alongside editable controls
+    const editToc = container.querySelector<HTMLElement>('aside[aria-label="本页目录"]');
+    expect(editToc).not.toBeNull();
+    expect(Array.from(editToc!.querySelectorAll("button"), (b) => b.textContent)).toEqual([
+      "第一节：基础概念",
+      "1.1 核心要点",
+      "跳过章节"
+    ]);
+    expect(container.querySelector('input[aria-label="当前页标题"]')).not.toBeNull();
+
+    // Opening right panel hides the TOC to avoid overlap
+    await act(async () => getButton(container, "插入素材").click());
+    expect(container.querySelector('aside[aria-label="本页目录"]')).toBeNull();
+
+    // Switching to read mode closes the panel, hides editing chrome and skipped blocks, and keeps TOC visible
+    await act(async () => getButton(container, "切换到阅读模式").click());
+    expect(container.querySelector('[role="region"][aria-label="插入素材"]')).toBeNull();
+    expect(container.querySelector('input[aria-label="当前页标题"]')).toBeNull();
+    expect(container.querySelector('button[aria-label="打开内容块操作菜单"]')).toBeNull();
+    expect(container.querySelector('button[aria-label="插入素材"]')).toBeNull();
+
+    const readToc = container.querySelector<HTMLElement>('aside[aria-label="本页目录"]');
+    expect(readToc).not.toBeNull();
+    expect(Array.from(readToc!.querySelectorAll("button"), (b) => b.textContent)).toEqual([
+      "第一节：基础概念",
+      "1.1 核心要点"
+    ]);
+
+    // Switching back to edit mode restores editable controls
+    await act(async () => getButton(container, "切换到编辑模式").click());
+    expect(container.querySelector('input[aria-label="当前页标题"]')).not.toBeNull();
+    expect(container.querySelector('button[aria-label="插入素材"]')).not.toBeNull();
+  });
+});
+
+it("resizes the page TOC divider with keyboard, clamps to protect reading width, and resets on 0", async () => {
+  expect(getPageTocMaxWidth(1118)).toBe(298);
+  expect(getPageTocMaxWidth(1400)).toBe(PAGE_TOC_PANE.max);
+  expect(getPageTocMaxWidth(960)).toBe(PAGE_TOC_PANE.min);
+
+  localStorage.removeItem(PAGE_TOC_PANE.key);
+  try {
+    await withEditor(noop, async (container) => {
+      const handle = container.querySelector<HTMLElement>('[role="separator"][aria-label="调整本页目录宽度"]')!;
+      expect(handle).not.toBeNull();
+      expect(handle.getAttribute("aria-valuenow")).toBe(String(PAGE_TOC_PANE.initial));
+
+      // Moving start-edge divider left widens the right-side TOC
+      await pressKey(handle, "ArrowLeft");
+      expect(handle.getAttribute("aria-valuenow")).toBe(String(PAGE_TOC_PANE.initial + 16));
+      expect(localStorage.getItem(PAGE_TOC_PANE.key)).toBe(String(PAGE_TOC_PANE.initial + 16));
+
+      await pressKey(handle, "0");
+      expect(handle.getAttribute("aria-valuenow")).toBe(String(PAGE_TOC_PANE.initial));
+      expect(localStorage.getItem(PAGE_TOC_PANE.key)).toBeNull();
+    });
+  } finally {
+    localStorage.removeItem(PAGE_TOC_PANE.key);
+  }
 });
 
 async function withEditor(onExport: () => void, check: (container: HTMLElement) => Promise<void>) {

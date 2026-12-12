@@ -1,4 +1,4 @@
-import { memo, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -33,6 +33,15 @@ import {
   type NewPageBlockDraft
 } from "@core/project";
 import { hydrateContentBlocksWithAssets } from "../loaders/importer";
+import { extractPageHeadings } from "../lib/page-outline";
+import {
+  clampPaneWidth,
+  getPageTocMaxWidth,
+  PAGE_TOC_PANE,
+  usePaneContainerWidth,
+  usePaneWidthPreference
+} from "../lib/pane-width";
+import { PageOutline } from "./PageOutline";
 import { PreviewSlot, StudioDocumentPreview } from "./StudioDocumentPreview";
 import { Badge } from "@refolio/ui/components/badge";
 import { Button } from "@refolio/ui/components/button";
@@ -48,6 +57,7 @@ import { Textarea } from "@refolio/ui/components/textarea";
 import { cn } from "../lib/utils";
 
 type PageCanvasProps = {
+  canvasMode?: "edit" | "read";
   actions: ReactNode;
   rightPanel: ReactNode;
   project: StudioProject;
@@ -169,28 +179,57 @@ function InlineMarkdownEditor({
 function CanvasLayout({
   heading,
   rightPanel,
+  outline,
+  frameRef,
+  tocWidth,
+  documentRef,
+  isReadMode,
   sidebarOpen,
   pageId,
   children
 }: {
   heading: ReactNode;
   rightPanel: ReactNode;
+  outline?: ReactNode;
+  frameRef?: RefObject<HTMLDivElement | null>;
+  tocWidth?: number;
+  documentRef?: RefObject<HTMLDivElement | null>;
+  isReadMode?: boolean;
   sidebarOpen: boolean;
   pageId?: string;
   children: ReactNode;
 }) {
   return (
-    <section aria-label="单页编辑画布" className="studio-canvas-layout relative grid min-h-0 min-w-0 flex-1 overflow-hidden bg-background">
-      <header className="studio-canvas-heading studio-pane-container studio-scroll-header min-w-0">
-        <div className="studio-canvas-sheet mx-auto pt-6 pb-3">
-          <div className={cn("flex flex-col gap-2 pe-3 sm:ps-[3.125rem]", sidebarOpen ? "ps-3" : "ps-6")}>{heading}</div>
+    <div
+      ref={frameRef}
+      className="studio-canvas-frame flex min-h-0 min-w-0 flex-1 overflow-hidden"
+      style={tocWidth ? ({ "--studio-toc-width": `${tocWidth}px` } as CSSProperties) : undefined}
+    >
+      <section aria-label={isReadMode ? "单页阅读画布" : "单页编辑画布"} className="studio-canvas-layout relative grid min-h-0 min-w-0 flex-1 overflow-hidden bg-background">
+        <header className="studio-canvas-heading studio-pane-container studio-scroll-header min-w-0">
+          <div className="studio-canvas-sheet mx-auto pt-6 pb-3" data-mode={isReadMode ? "read" : undefined}>
+            <div
+              className={
+                isReadMode
+                  ? cn("flex flex-col gap-2", !sidebarOpen && "ps-6 sm:ps-0")
+                  : cn("flex flex-col gap-2 pe-3 sm:ps-[3.125rem]", sidebarOpen ? "ps-3" : "ps-6")
+              }
+            >
+              {heading}
+            </div>
+          </div>
+        </header>
+        <div
+          key={pageId ? `doc-${pageId}` : "doc-empty"}
+          ref={documentRef}
+          className="studio-canvas-document studio-pane-container studio-scroll-region min-h-0 min-w-0 overflow-y-auto"
+        >
+          {children}
         </div>
-      </header>
-      <div key={pageId} className="studio-canvas-document studio-pane-container studio-scroll-region min-h-0 min-w-0 overflow-y-auto">
-        {children}
-      </div>
-      {rightPanel}
-    </section>
+        {outline}
+        {rightPanel}
+      </section>
+    </div>
   );
 }
 
@@ -217,6 +256,7 @@ const PageBlockPreview = memo(function PageBlockPreview({
 });
 
 export function PageCanvas({
+  canvasMode = "edit",
   actions,
   rightPanel,
   sidebarOpen,
@@ -243,11 +283,26 @@ export function PageCanvas({
 }: PageCanvasProps) {
   const blockControlId = useId();
   const [inlineEditBlockId, setInlineEditBlockId] = useState<string | null>(null);
+  const documentRef = useRef<HTMLDivElement>(null);
+  const { ref: canvasFrameRef, width: canvasFrameWidth } = usePaneContainerWidth();
+  const tocPreference = usePaneWidthPreference(PAGE_TOC_PANE);
+  const tocMax = getPageTocMaxWidth(canvasFrameWidth);
+  const tocWidth = clampPaneWidth(
+    tocPreference.preview ?? tocPreference.preferred ?? PAGE_TOC_PANE.initial,
+    PAGE_TOC_PANE.min,
+    tocMax
+  );
+  const isReadMode = canvasMode === "read";
   const sourceList = useMemo(() => Object.values(sources), [sources]);
 
   useEffect(() => {
     setInlineEditBlockId(null);
-  }, [activePage?.id]);
+  }, [activePage?.id, isReadMode]);
+
+  const pageHeadings = useMemo(
+    () => extractPageHeadings(activePage, { includeHidden: !isReadMode && !hideHiddenBlocks }),
+    [activePage, isReadMode, hideHiddenBlocks]
+  );
 
   const projectHeading = (
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
@@ -308,21 +363,30 @@ export function PageCanvas({
   }
 
   const hiddenCount = activePage.blocks.filter((b) => b.included === false).length;
+  const visibleBlocksInReadMode = isReadMode
+    ? activePage.blocks.filter((b) => b.included !== false)
+    : activePage.blocks;
 
   const pageHeading = (
     <div className="flex flex-col gap-2 border-b border-(--studio-chrome-border) pb-2">
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
-        <input
-          type="text"
-          value={activePage.title}
-          onChange={(e) => onRenamePage(activePage.id, e.target.value)}
-          placeholder="输入页面标题…"
-          aria-label="当前页标题"
-          className="min-w-0 flex-[1_1_12rem] border-0 bg-transparent p-0 text-xl font-bold tracking-tight text-foreground outline-none placeholder:text-muted-foreground/45 focus-visible:underline sm:text-[26px]"
-        />
+        {isReadMode ? (
+          <h1 className="min-w-0 flex-[1_1_12rem] text-xl font-bold tracking-tight text-foreground sm:text-[26px]">
+            {activePage.title || "未命名页面"}
+          </h1>
+        ) : (
+          <input
+            type="text"
+            value={activePage.title}
+            onChange={(e) => onRenamePage(activePage.id, e.target.value)}
+            placeholder="输入页面标题…"
+            aria-label="当前页标题"
+            className="min-w-0 flex-[1_1_12rem] border-0 bg-transparent p-0 text-xl font-bold tracking-tight text-foreground outline-none placeholder:text-muted-foreground/45 focus-visible:underline sm:text-[26px]"
+          />
+        )}
         {actions}
       </div>
-      {hiddenCount > 0 && (
+      {!isReadMode && hiddenCount > 0 && (
         <button
           type="button"
           onClick={onToggleHideHidden}
@@ -335,11 +399,54 @@ export function PageCanvas({
     </div>
   );
 
+  const pageOutline = !rightPanel && pageHeadings.length > 0 ? (
+    <PageOutline
+      key={`toc-${activePage.id}`}
+      headings={pageHeadings}
+      scrollContainerRef={documentRef}
+      divider={{
+        width: tocWidth,
+        min: PAGE_TOC_PANE.min,
+        max: tocMax,
+        onPreview: tocPreference.setPreview,
+        onSave: tocPreference.save
+      }}
+    />
+  ) : null;
+
   return (
-    <CanvasLayout heading={pageHeading} rightPanel={rightPanel} sidebarOpen={sidebarOpen} pageId={activePage.id}>
-      <div className="studio-canvas-sheet mx-auto pt-3 pb-20">
+    <CanvasLayout
+      heading={pageHeading}
+      rightPanel={rightPanel}
+      outline={pageOutline}
+      frameRef={canvasFrameRef}
+      tocWidth={tocWidth}
+      documentRef={documentRef}
+      isReadMode={isReadMode}
+      sidebarOpen={sidebarOpen}
+      pageId={activePage.id}
+    >
+      <div className="studio-canvas-sheet mx-auto pt-3 pb-20" data-mode={isReadMode ? "read" : undefined}>
         {/* Block Flow */}
-        {activePage.blocks.length === 0 ? (
+        {isReadMode ? (
+          visibleBlocksInReadMode.length === 0 ? (
+            <p className="py-12 text-center text-sm text-muted-foreground">本页暂无可阅读内容</p>
+          ) : (
+            <div className="space-y-3">
+              {visibleBlocksInReadMode.map((block) => (
+                <div key={block.id} data-canvas-block-id={block.id} className="min-w-0 py-0.5">
+                  {block.kind === "dil-widget" || (block.kind === "markdown" && block.markdown.length > 2500) ? (
+                    <PreviewSlot estimatedHeight={block.kind === "dil-widget" ? 640 : 320}>
+                      <PageBlockPreview block={block} assetUrlMap={assetUrlMap} />
+                    </PreviewSlot>
+                  ) : (
+                    <PageBlockPreview block={block} assetUrlMap={assetUrlMap} />
+                  )}
+                </div>
+              ))}
+            </div>
+          )
+        ) : activePage.blocks.length === 0 ? (
           <div className="ms-0 rounded-xl border border-dashed border-border bg-sidebar/45 px-6 py-12 text-center sm:ms-[3.125rem] sm:me-3">
             <p className="text-sm font-medium text-foreground">本页暂无内容</p>
             <p className="mt-1 text-xs text-muted-foreground">
@@ -381,6 +488,7 @@ export function PageCanvas({
               return (
                 <div
                   key={block.id}
+                  data-canvas-block-id={block.id}
                   className="group relative flex items-start gap-1.5"
                 >
                   {/* Left-margin tactile block gutter (+ and ⋮⋮ menu) */}
