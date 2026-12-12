@@ -13,6 +13,7 @@
   --studio-sidebar-width: 16rem;
   --studio-page-width: 60rem;
   --studio-reading-width: 48rem;
+  --studio-form-width: 40rem;
   --studio-chrome-border: color-mix(in srgb, var(--border) 55%, transparent);
 }
 
@@ -383,19 +384,37 @@
 }
 
 .studio-canvas-sheet {
-  max-inline-size: 52rem;
-  padding-inline: 1.25rem;
+  --studio-canvas-pad: 1rem;
+  --studio-canvas-gutter: 0rem;
+  --studio-canvas-end-balance: 0rem;
+  --studio-canvas-surface-pad: 0.75rem;
+  max-inline-size: calc(
+    var(--studio-reading-width)
+    + 2 * var(--studio-canvas-pad)
+    + var(--studio-canvas-gutter)
+    + var(--studio-canvas-end-balance)
+    + 2 * var(--studio-canvas-surface-pad)
+  );
+  padding-inline-start: var(--studio-canvas-pad);
+  padding-inline-end: calc(var(--studio-canvas-pad) + var(--studio-canvas-end-balance));
+}
+
+@media (min-width: 40rem) {
+  .studio-canvas-sheet {
+    --studio-canvas-gutter: 2.375rem;
+  }
 }
 
 @container (min-width: 680px) {
   .studio-canvas-sheet {
-    padding-inline: 2.75rem;
+    --studio-canvas-pad: 1.75rem;
   }
 }
 
-@container (min-width: 860px) {
+@container (min-width: 900px) {
   .studio-canvas-sheet {
-    padding-inline: 4rem;
+    --studio-canvas-pad: 2rem;
+    --studio-canvas-end-balance: var(--studio-canvas-gutter);
   }
 }
 

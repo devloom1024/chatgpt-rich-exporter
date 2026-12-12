@@ -99,7 +99,7 @@ export function ProjectDetailsView({ macDesktop, sources, sourceIds, project, on
 
   return (
     <div className="studio-scroll-region min-h-0 flex-1 overflow-y-auto bg-background px-4 pt-6 pb-10 sm:px-8">
-      <div className="mx-auto flex max-w-(--studio-reading-width) flex-col gap-6">
+      <div className="mx-auto flex max-w-(--studio-form-width) flex-col gap-6">
         <header className={cn("wails-drag-bar flex items-center gap-2", macDesktop && "ps-4")}>
           <Button variant="ghost" size="icon" aria-label="返回" disabled={saving} onClick={onCancel}>
             <ArrowLeft aria-hidden="true" />

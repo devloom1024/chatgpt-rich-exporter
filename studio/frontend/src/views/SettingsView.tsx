@@ -194,7 +194,7 @@ export function SettingsView({
         </aside>
 
         <div ref={detailRef} className="studio-scroll-region min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-6 sm:px-8">
-          <div className="mx-auto max-w-(--studio-reading-width) text-sm">
+          <div className="mx-auto max-w-(--studio-form-width) text-sm">
             {activeSection === "appearance" && (
               <section aria-labelledby="settings-appearance-heading" className="flex flex-col gap-5">
                 <header>

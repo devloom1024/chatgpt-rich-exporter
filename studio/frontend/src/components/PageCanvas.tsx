@@ -340,7 +340,7 @@ export function PageCanvas({
       <div className="studio-canvas-sheet mx-auto pt-3 pb-20">
         {/* Block Flow */}
         {activePage.blocks.length === 0 ? (
-          <div className="ml-0 rounded-xl border border-dashed border-border bg-sidebar/45 px-6 py-12 text-center sm:ml-9">
+          <div className="ms-0 rounded-xl border border-dashed border-border bg-sidebar/45 px-6 py-12 text-center sm:ms-[3.125rem] sm:me-3">
             <p className="text-sm font-medium text-foreground">本页暂无内容</p>
             <p className="mt-1 text-xs text-muted-foreground">
               插入手写内容块，或从全局素材库挑选消息拆解加入。
@@ -501,7 +501,7 @@ export function PageCanvas({
                     }}
                     className={`relative min-w-0 flex-1 rounded-lg px-3 py-1.5 transition-colors focus-visible:outline-2 focus-visible:outline-ring ${
                       isInlineEditing
-                        ? "px-0 py-1 sm:ml-9"
+                        ? "px-0 py-1 sm:ms-[2.375rem]"
                         : isSelected
                           ? "bg-accent/35 ring-1 ring-primary/30"
                           : isHidden
@@ -573,7 +573,7 @@ export function PageCanvas({
             })}
 
             {/* Slim inline append strip directly beneath last block */}
-            <div className="mt-6 flex flex-wrap items-center gap-1 border-t border-border/70 pt-3 text-xs text-muted-foreground opacity-80 transition-opacity hover:opacity-100 focus-within:opacity-100 sm:ml-9">
+            <div className="mt-6 flex flex-wrap items-center gap-1 border-t border-border/70 pt-3 text-xs text-muted-foreground opacity-80 transition-opacity hover:opacity-100 focus-within:opacity-100 sm:ms-[3.125rem] sm:me-3">
               <span className="mr-1 text-[11px]">插入</span>
               <Button
                 size="xs"
